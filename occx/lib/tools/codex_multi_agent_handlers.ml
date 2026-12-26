@@ -1379,3 +1379,69 @@ let handle_spawn_v2 host ~source payload =
                                                        Json.String nickname
                                                    | None -> Json.Null )
                                                ]))))))))))
+
+(* v2 registry handlers: collaboration namespace, Function
+   payloads only.  The invocation source reaches the message
+   and spawn handlers (direct function calls encrypt,
+   plaintext/code-mode sources stay plaintext), so these are
+   runtimes with handle_invocation, not plain handlers. *)
+let v2_registry_handlers ~message_host ~spawn_host ~spawn_options
+    ~wait_options =
+  let wrap_spec = function
+    | Spec.Function tool ->
+        Spec.Namespace
+          {
+            Spec.name = Multi.multi_agent_v2_namespace;
+            description = Multi.multi_agent_v2_namespace_description;
+            tools = [ Spec.Namespace_function tool ];
+          }
+    | spec -> spec
+  in
+  let make name spec handle =
+    let handler : Registry.handler =
+      {
+        Registry.tool_name =
+          Spec.namespaced Multi.multi_agent_v2_namespace name;
+        spec = wrap_spec spec;
+        supports_parallel_tool_calls = false;
+        handle =
+          (fun payload ->
+            match handle Registry.Direct_source payload with
+            | Ok output -> Ok output
+            | Error err ->
+                Error (Registry.function_call_error_to_string err));
+      }
+    in
+    Registry.make_runtime
+      ~matches_kind:matches_function_payload
+      ~handle_invocation:(fun invocation ->
+        handle invocation.Registry.source invocation.Registry.payload)
+      handler
+  in
+  let wait : v2_wait_options =
+    {
+      min_timeout_ms = wait_options.Multi.min_timeout_ms;
+      max_timeout_ms = wait_options.Multi.max_timeout_ms;
+      default_timeout_ms = wait_options.Multi.default_timeout_ms;
+    }
+  in
+  [
+    make "spawn_agent"
+      (Multi.create_spawn_agent_tool_v2 spawn_options)
+      (fun source payload -> handle_spawn_v2 spawn_host ~source payload);
+    make "send_message" (Multi.create_send_message_tool ())
+      (fun source payload ->
+        handle_message_tool_v2 message_host ~source ~mode:Queue_only
+          payload);
+    make "followup_task" (Multi.create_followup_task_tool ())
+      (fun source payload ->
+        handle_message_tool_v2 message_host ~source ~mode:Trigger_turn
+          payload);
+    make "wait_agent" (Multi.create_wait_agent_tool_v2 wait_options)
+      (fun _source payload ->
+        handle_wait_v2 message_host ~options:wait payload);
+    make "list_agents" (Multi.create_list_agents_tool ())
+      (fun _source payload -> handle_list_agents_v2 message_host payload);
+    make "interrupt_agent" (Multi.create_interrupt_agent_tool_v2 ())
+      (fun _source payload -> handle_interrupt_v2 message_host payload);
+  ]

@@ -2514,3 +2514,109 @@ codex_tools_selftest 2204/2204, all dune -j 2, no
 regression.  ococ overlap: none (opencode has no
 apply_patch invocation interception, no-follow or
 committed-delta surface); registered only.
+
+## Unit-test surface fifth round (tools, 2026-12-26)
+
+Denominator expands into the shell-command crate, whose
+test surface was unregistered: bash.rs 23,
+command_safety/is_dangerous_command.rs 7 and
+powershell.rs 9, 39 named cases, all truly run in the new
+codex_shell_command_upstream_unit_test_selftest (51/51:
+39 named + 5 resident probes + 7 wiring probes).  The
+tools unit-test registry rises 396 -> 435 named cases,
+pinned 435/435 in this denominator.  One script fixture
+inside forced_rm_in_complex_shell_syntax_is_dangerous is
+truncated/redacted in the reference tree and cannot
+reproduce its upstream assertion from the given input;
+the other seven scripts of that case are pinned and the
+fixture is registered here, not fake-pinned.  Still
+unregistered in shell-command (163 of 202): parse_command
+83, windows_dangerous_commands 40, shell_snapshot_tests
+28, powershell_parser 6 + tree-sitter tests 2,
+shell_detect 4; plus core/src/tools remainder, codex-mcp
+and other crates.  Occurrence caliber unchanged (frozen,
+equivalent-deduction residual about 14,714).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| bash plain-command lowering (bash.rs) | 23 | pure semantic (direct text lowering, no host CST) | 一致 after fix 1 |
+| dangerous-command match (is_dangerous_command.rs) | 7 | pure semantic, fail-open priority | 一致 after fix 2 |
+| powershell extract/lower/prefix (powershell.rs) | 9 | pure semantic (direct lowering; the two cfg(windows) cases lower identically as text) | 一致 after fix 3 |
+
+Fixes (tools partition only):
+1. word_only_commands accepted a trailing &&/||/| (ls &&
+   lowered to [[ls]]), a quoted/concatenated/number command
+   name ("ls" -l, l"s", 123) and an empty concatenation
+   (echo ""''), and rejected blank lines; all inverted
+   against bash.rs (command_name must be a plain word node,
+   empty concatenation is not a word, trailing operator is
+   a parse error, newline is a separator/continuation).
+   Direct entry points parse_shell_script_into_commands_
+   direct / parse_shell_lc_plain_commands_direct added.
+2. Fail-open: dangerous_command_match needed a host
+   tree-sitter CST that nothing supplies, so a forced rm
+   nested in a pipeline/if/for/substitution/trap script was
+   never caught through this partition.  New
+   codex_shell_literal_command_scan extracts literal
+   commands directly over script text under the upstream
+   acceptance rules (dynamic words/redirections omitted,
+   non-literal command name contributes nothing, structural
+   syntax errors reject the whole script, heredoc/case/
+   substitution bodies scanned); the dangerous fallback
+   uses it when no CST is supplied, with
+   dangerous_command_match_direct as the production entry.
+3. PowerShell script lowering likewise needed a host CST;
+   parse_powershell_script_into_plain_commands_direct /
+   parse_powershell_command_into_plain_commands_direct
+   split top-level chains and lower each segment with the
+   existing per-command rules, rejecting dynamic segments.
+
+Wiring gaps from earlier rounds, rechecked:
+- no-follow verified-action: FIXED in this partition.
+  The registry apply_patch handler now passes
+  follow_symlinks = not escalated (runtimes/apply_patch.rs),
+  so an escalated sandbox-bypass retry never writes
+  through a symlink leaf/ancestor; pinned by probe
+  (escalated leaves the target untouched, non-escalated
+  still follows).
+- v2 multi-agent handlers: FIXED in this partition.
+  v2_registry_handlers registers the collaboration
+  namespace (spawn/send_message/followup_task/wait/list/
+  interrupt, invocation source reaching message/spawn);
+  assembly selects v1 vs v2 by host.multi_agent_version
+  (default V1, Disabled registers neither) with
+  unavailable-host defaults refusing execution as collab
+  manager unavailable.  Root must still fill the version
+  from config/model and supply the real v2 hosts.
+- exec hook payload: FIXED in this partition.  Assembly
+  dispatch now builds dispatch hooks from host
+  pre_tool_use_hook / post_tool_use_hook: pre runs with
+  the bash payload and resolved hook cwd before execution
+  (block stops the call, updated input rewrites only cmd,
+  write_stdin has no pre payload), post receives the
+  completed exec payload recorded per call id (block
+  rejects the result).  Root must still supply the hook
+  runner (config/trust/process execution); None keeps
+  dispatch unchanged.
+- standalone CLI stdin dispatch: still root/bin-owned,
+  outside this partition (bin dispatch does not read
+  stdin); registered, not fake-wired.
+
+Resident negative probes: quoted/concatenated/number
+command name not plain; empty concatenation rejected;
+trailing pipe/or rejected with continuation accepted;
+forced rm in heredoc substitution and case body caught,
+quoted/comment rm not flagged; dynamic PowerShell segment
+stays opaque; escalated apply_patch symlink probe; v2
+tools absent under the v1 default; pre hook blocks exec
+before the marker file is created.  Prior probes
+unchanged and green.
+
+Selftest: codex_shell_command_upstream_unit_test_selftest
+51/51, codex_tools_upstream_unit_test_selftest 113/113,
+codex_apply_patch_upstream_unit_test_selftest 72/72,
+codex_tools_selftest 2204/2204, all dune -j 2, no
+regression.  ococ overlap: none (opencode has no
+word-only plain-command lowering, dangerous-command
+literal scan or collaboration v2 surface to reuse);
+registered only.

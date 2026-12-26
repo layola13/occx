@@ -155,6 +155,28 @@ let server_tool_approval_mode server tool_name =
 
 (* ---- host injection ---- *)
 
+(* PreToolUse / PostToolUse hook engine injection (registry.rs
+   dispatch hooks): the root supplies the hook runner (config,
+   trust, process execution); this partition computes the
+   per-handler payloads and applies block/rewrite outcomes.
+   None = no hooks configured, dispatch is unchanged. *)
+type pre_tool_use_hook_outcome =
+  | Hook_continue of Json.t option (* updated hook input *)
+  | Hook_blocked of string
+
+type post_tool_use_hook_payload = {
+  hook_cwd : string option;
+  hook_tool_name : string;
+  hook_tool_use_id : string;
+  hook_parent_tool_use_id : string option;
+  hook_input : Json.t;
+  hook_response : Json.t;
+}
+
+type post_tool_use_hook_outcome =
+  | Hook_post_continue
+  | Hook_post_blocked of string option (* feedback message *)
+
 type host = {
   cwd : string;
   client_version : string;
@@ -261,6 +283,24 @@ type host = {
   multi_agent_host : Multi_agent_handlers.host option;
   multi_agent_spawn_options : Multi_agents.spawn_agent_tool_options;
   multi_agent_wait_options : Multi_agents.wait_agent_timeout_options;
+  (* turn_context.multi_agent_version (spec_plan.rs): V1
+     registers the multi_agent_v1 namespace, V2/V3 the
+     collaboration namespace; the root fills this from
+     config/model, default V1 *)
+  multi_agent_version : Multi_agents.multi_agent_version;
+  (* v2 hosts (AgentControl v2 surface); None = specs
+     exposed, execution refused until the root supplies *)
+  multi_agent_v2_message_host : Multi_agent_handlers.v2_host option;
+  multi_agent_v2_spawn_host : Multi_agent_handlers.v2_spawn_host option;
+  pre_tool_use_hook :
+    (tool_name:string ->
+    hook_name:string ->
+    input:Json.t ->
+    cwd:string option ->
+    pre_tool_use_hook_outcome)
+    option;
+  post_tool_use_hook :
+    (post_tool_use_hook_payload -> post_tool_use_hook_outcome) option;
   (* hosted web_search (hosted_spec.rs): mode None or
      Disabled suppresses; root supplies config mode +
      provider capability + model tool type *)
@@ -346,6 +386,11 @@ let default_host ~cwd =
       Multi_agents.default_spawn_agent_tool_options;
     multi_agent_wait_options =
       Multi_agents.default_wait_agent_timeout_options;
+    multi_agent_version = Multi_agents.V1;
+    multi_agent_v2_message_host = None;
+    multi_agent_v2_spawn_host = None;
+    pre_tool_use_hook = None;
+    post_tool_use_hook = None;
     (* zero-config oracle probe: web_search cached *)
     web_search_mode = Some `Cached;
     web_search_text_and_image = false;
@@ -491,7 +536,7 @@ let sandbox_denial (output : Exec.exec_output) =
        "read-only file system"; "seccomp"; "sandbox"; "landlock";
        "failed to write file" ])
 
-let exec_command_handler host manager : Registry.handler =
+let exec_command_handler host manager ~record_output : Registry.handler =
   {
     Registry.tool_name = Exec.exec_command_tool_name;
     spec =
@@ -590,6 +635,7 @@ let exec_command_handler host manager : Registry.handler =
                     match result with
                     | Error e -> Error (Exec.exec_command_failed_message e)
                     | Ok output ->
+                        record_output output;
                         host.on_command args.Exec.cmd output.Exec.raw_output
                           output.Exec.exit_code;
                         Ok
@@ -601,7 +647,7 @@ let exec_command_handler host manager : Registry.handler =
         | _ -> Error Exec.exec_command_unsupported_payload_message);
   }
 
-let write_stdin_handler manager : Registry.handler =
+let write_stdin_handler manager ~record_output : Registry.handler =
   {
     Registry.tool_name = Exec.write_stdin_tool_name;
     spec = Exec.write_stdin_handler_spec;
@@ -616,6 +662,7 @@ let write_stdin_handler manager : Registry.handler =
                 match Exec.run_write_stdin manager args with
                 | Error e -> Error (Exec.write_stdin_failed_message e)
                 | Ok output ->
+                    record_output output;
                     Ok
                       {
                         Registry.text = Exec.response_text output;
@@ -726,9 +773,23 @@ let apply_patch_handler host : Registry.handler =
       (fun payload ->
         match payload with
         | Registry.Custom_payload { input } -> (
-            let apply () =
+            let apply ~escalated =
+              (* runtimes/apply_patch.rs: follow_symlinks =
+                 !attempt.is_escalated() -- only reject links
+                 when an otherwise-required sandbox was
+                 bypassed, so an escalated retry never writes
+                 through a symlink leaf or ancestor *)
+              let options : Patch.apply_patch_options =
+                { Patch.follow_symlinks = not escalated }
+              in
               let stdout, stderr, result =
-                Patch.apply_patch_text input host.cwd
+                Patch.apply_patch_text_with_options input options
+                  host.cwd
+              in
+              let result =
+                match result with
+                | Ok (affected, _delta) -> Ok affected
+                | Error failure -> Error failure.Patch.error
               in
               match result with
               | Ok _ ->
@@ -745,7 +806,7 @@ let apply_patch_handler host : Registry.handler =
                 (* Sandboxed attempt denied: retry only after an
                    escalated approval (orchestrator.rs). *)
                 match host.approve_patch ~patch:input ~escalated:true with
-                | Ok () -> apply ()
+                | Ok () -> apply ~escalated:true
                 | Error _ ->
                     Ok
                       {
@@ -762,7 +823,7 @@ let apply_patch_handler host : Registry.handler =
             | None -> (
                 match host.approve_patch ~patch:input ~escalated:false with
                 | Error e -> Error e
-                | Ok () -> apply ()))
+                | Ok () -> apply ~escalated:false))
         | _ -> Error Patch.apply_patch_unsupported_payload_message);
   }
 
@@ -1206,6 +1267,19 @@ type assembly = {
      dispatch_model_call_with_item_id so the model_call
      record shape root literals construct stays stable *)
   pending_item_id : string ref;
+  (* completed exec outputs by call id, for PostToolUse
+     payload construction at dispatch *)
+  exec_outputs : (string, Exec.exec_output) Hashtbl.t;
+  host_cwd : string;
+  pre_tool_use_hook :
+    (tool_name:string ->
+    hook_name:string ->
+    input:Json.t ->
+    cwd:string option ->
+    pre_tool_use_hook_outcome)
+    option;
+  post_tool_use_hook :
+    (post_tool_use_hook_payload -> post_tool_use_hook_outcome) option;
   mcp_call_meta :
     server:string ->
     tool:string ->
@@ -1537,13 +1611,76 @@ let hosted_web_search_spec host =
                 else None);
            })
 
+let unavailable_v2_message_host : Multi_agent_handlers.v2_host =
+  let unavailable =
+    Error (Registry.Respond_to_model "collab manager unavailable")
+  in
+  {
+    resolve_agent_target = (fun _ -> unavailable);
+    send_message =
+      (fun ~target:_ ~message:_ ~mode:_ ->
+        Error (Multi_agents.Unsupported_operation "thread manager dropped"));
+    emit_activity = (fun ~agent_thread_id:_ ~agent_path:_ -> ());
+    wait_activity = (fun ~timeout_ms:_ -> `Timed_out);
+    list_agents = (fun ~path_prefix:_ -> []);
+    interrupt_agent =
+      (fun _ ->
+        Error (Multi_agents.Unsupported_operation "thread manager dropped"));
+  }
+
+let unavailable_v2_spawn_host : Multi_agent_handlers.v2_spawn_host =
+  {
+    expose_spawn_environment_ids = false;
+    hide_spawn_agent_metadata = false;
+    spawn_v2 =
+      (fun ~task_name:_ ~message:_ ~fork_mode:_ ~agent_type:_ ~model:_
+           ~reasoning_effort:_ ~service_tier:_ ~environment_ids:_ ->
+        Error "collab manager unavailable");
+  }
+
 let build host =
   let registry = Registry.create_registry () in
   let manager = Exec.create_manager () in
+  let exec_outputs = Hashtbl.create 16 in
   if host.shell_enabled then begin
-    Registry.register_trusted registry (exec_command_handler host manager);
-    if host.unified_exec && not host.one_shot_exec then
-      Registry.register_trusted registry (write_stdin_handler manager)
+    (* runtimes so the completed exec_output is recorded
+       under the invocation call id for the PostToolUse
+       payload; a fresh handler per invocation keeps the
+       recording exact under parallel calls *)
+    let exec_runtime =
+      Registry.make_runtime
+        ~handle_invocation:(fun invocation ->
+          let handler =
+            exec_command_handler host manager
+              ~record_output:(fun output ->
+                Hashtbl.replace exec_outputs invocation.Registry.call_id
+                  output)
+          in
+          match handler.Registry.handle invocation.Registry.payload with
+          | Ok output -> Ok output
+          | Error message ->
+              Error (Registry.function_call_error_of_string message))
+        (exec_command_handler host manager ~record_output:(fun _ -> ()))
+    in
+    Registry.register_runtime_trusted registry exec_runtime;
+    if host.unified_exec && not host.one_shot_exec then begin
+      let write_stdin_runtime =
+        Registry.make_runtime
+          ~handle_invocation:(fun invocation ->
+            let handler =
+              write_stdin_handler manager
+                ~record_output:(fun output ->
+                  Hashtbl.replace exec_outputs invocation.Registry.call_id
+                    output)
+            in
+            match handler.Registry.handle invocation.Registry.payload with
+            | Ok output -> Ok output
+            | Error message ->
+                Error (Registry.function_call_error_of_string message))
+          (write_stdin_handler manager ~record_output:(fun _ -> ()))
+      in
+      Registry.register_runtime_trusted registry write_stdin_runtime
+    end
   end;
   (* connect MCP servers (stdio command or streamable-HTTP
      url), catalogue tools across all servers before
@@ -1684,15 +1821,31 @@ let build host =
   if host.view_image_enabled then
     Registry.register_trusted registry (view_image_handler host);
   if host.multi_agent_enabled then begin
-    let multi_host =
-      Option.value host.multi_agent_host
-        ~default:unavailable_multi_agent_host
-    in
-    List.iter
-      (Registry.register_trusted registry)
-      (Multi_agent_handlers.v1_registry_handlers multi_host
-         ~call_id:"" ~spawn_options:host.multi_agent_spawn_options
-         ~wait_options:host.multi_agent_wait_options)
+    if Multi_agents.multi_agent_version_uses_v2_runtime
+         host.multi_agent_version
+    then
+      List.iter
+        (Registry.register_runtime_trusted registry)
+        (Multi_agent_handlers.v2_registry_handlers
+           ~message_host:
+             (Option.value host.multi_agent_v2_message_host
+                ~default:unavailable_v2_message_host)
+           ~spawn_host:
+             (Option.value host.multi_agent_v2_spawn_host
+                ~default:unavailable_v2_spawn_host)
+           ~spawn_options:host.multi_agent_spawn_options
+           ~wait_options:host.multi_agent_wait_options)
+    else if host.multi_agent_version <> Multi_agents.Disabled then begin
+      let multi_host =
+        Option.value host.multi_agent_host
+          ~default:unavailable_multi_agent_host
+      in
+      List.iter
+        (Registry.register_trusted registry)
+        (Multi_agent_handlers.v1_registry_handlers multi_host
+           ~call_id:"" ~spawn_options:host.multi_agent_spawn_options
+           ~wait_options:host.multi_agent_wait_options)
+    end
   end;
   let pending_mcp_call = ref ("", "") in
   List.iter
@@ -1740,6 +1893,10 @@ let build host =
        | None -> []);
     pending_mcp_call;
     pending_item_id = ref "";
+    exec_outputs;
+    host_cwd = host.cwd;
+    pre_tool_use_hook = host.pre_tool_use_hook;
+    post_tool_use_hook = host.post_tool_use_hook;
     mcp_call_meta = host.mcp_call_meta;
     close =
       (fun () ->
@@ -1937,6 +2094,123 @@ let payload_for_call registry tool_name call =
           | _ -> Registry.Function_payload { arguments = call.arguments })
       | None -> Registry.Function_payload { arguments = call.arguments })
 
+(* Dispatch hooks from the host hook engine: PreToolUse
+   runs before the handler with the handler's payload
+   (exec_command: bash name, {command} input, resolved hook
+   cwd; write_stdin has no pre payload), a block stops the
+   call before execution, and an updated input rewrites
+   only the cmd argument (with_updated_hook_input).
+   PostToolUse receives the completed exec payload; a block
+   rejects the result, not the completed execution. *)
+let dispatch_hooks_of_assembly assembly : Registry.dispatch_hooks =
+  let pre_tool_use (invocation : Registry.invocation) =
+    match assembly.pre_tool_use_hook with
+    | None -> Registry.Pre_continue None
+    | Some hook -> (
+        let tool_name = invocation.Registry.tool_name.Spec.name in
+        match invocation.Registry.payload with
+        | Registry.Function_payload { arguments }
+          when tool_name = "exec_command" -> (
+            match Exec.exec_pre_tool_use_payload arguments with
+            | None -> Registry.Pre_continue None
+            | Some (hook_name, input) ->
+                let cwd =
+                  match
+                    Exec.exec_pre_tool_use_cwd
+                      ~environments:
+                        [
+                          {
+                            Exec.environment_id = "";
+                            environment_cwd_uri =
+                              "file://" ^ assembly.host_cwd;
+                            environment_is_remote = false;
+                          };
+                        ]
+                      arguments
+                  with
+                  | Ok cwd -> cwd
+                  | Error _ -> None
+                in
+                match hook ~tool_name ~hook_name ~input ~cwd with
+                | Hook_blocked message -> Registry.Pre_blocked message
+                | Hook_continue None -> Registry.Pre_continue None
+                | Hook_continue (Some updated) -> (
+                    match Json.member "command" updated with
+                    | Some (Json.String command) -> (
+                        match Json.of_string arguments with
+                        | Ok (Json.Object fields) ->
+                            let fields =
+                              ("cmd", Json.String command)
+                              :: List.filter
+                                   (fun (name, _) -> name <> "cmd")
+                                   fields
+                            in
+                            Registry.Pre_continue
+                              (Some
+                                 (Registry.Function_payload
+                                    {
+                                      arguments =
+                                        Json.to_string
+                                          (Json.Object fields);
+                                    }))
+                        | _ ->
+                            Registry.Pre_failed
+                              (Registry.Respond_to_model
+                                 "exec_command arguments must be an \
+                                  object"))
+                    | _ ->
+                        Registry.Pre_failed
+                          (Registry.Respond_to_model
+                             "hook returned updatedInput without \
+                              string field `command`")))
+        | _ -> Registry.Pre_continue None)
+  in
+  let post_tool_use (invocation : Registry.invocation) _output =
+    match assembly.post_tool_use_hook with
+    | None -> Ok None
+    | Some hook -> (
+        match
+          Hashtbl.find_opt assembly.exec_outputs
+            invocation.Registry.call_id
+        with
+        | None -> Ok None
+        | Some exec_output -> (
+            Hashtbl.remove assembly.exec_outputs
+              invocation.Registry.call_id;
+            match
+              Exec.exec_post_tool_use_payload
+                ~call_id:invocation.Registry.call_id exec_output
+            with
+            | None -> Ok None
+            | Some payload -> (
+                match
+                  hook
+                    {
+                      hook_cwd = payload.Exec.post_tool_cwd;
+                      hook_tool_name = payload.Exec.post_tool_name;
+                      hook_tool_use_id = payload.Exec.post_tool_use_id;
+                      hook_parent_tool_use_id =
+                        payload.Exec.post_parent_tool_use_id;
+                      hook_input = payload.Exec.post_tool_input;
+                      hook_response = payload.Exec.post_tool_response;
+                    }
+                with
+                | Hook_post_continue -> Ok None
+                | Hook_post_blocked feedback ->
+                    Ok
+                      (Some
+                         {
+                           Registry.should_block = true;
+                           feedback_message = feedback;
+                           additional_contexts = [];
+                         }))))
+  in
+  {
+    Registry.default_dispatch_hooks with
+    Registry.pre_tool_use;
+    post_tool_use;
+  }
+
 let dispatch_model_call_result assembly call =
   assembly.pending_mcp_call :=
     (call.call_id, !(assembly.pending_item_id));
@@ -1969,7 +2243,7 @@ let dispatch_model_call_result assembly call =
       in
       (match
          Registry.dispatch_any assembly.registry
-           Registry.default_dispatch_hooks invocation
+           (dispatch_hooks_of_assembly assembly) invocation
        with
        | Ok result -> Ok result.Registry.output
        | Error err -> Error (Registry.function_call_error_to_string err))

@@ -1086,6 +1086,97 @@ let parse_powershell_command_into_plain_commands parse_powershell command =
 let parse_powershell_script_into_plain_commands parse_powershell script =
   try_parse_powershell_commands parse_powershell script
 
+(* Direct text lowering (no host CST): split the script on
+   top-level &&/||/;/| chain operators outside quotes and
+   lower each segment with lower_command_text, the same
+   per-command rules the tree path applies.  An empty
+   segment, an unterminated quote, a unicode alias or a
+   segment that does not lower rejects the whole script
+   (opaque, never a guessed command list). *)
+let parse_powershell_script_into_plain_commands_direct script =
+  if has_powershell_unicode_alias script then None
+  else
+    let n = String.length script in
+    let segments = ref [] in
+    let start = ref 0 in
+    let failed = ref false in
+    let rec go i =
+      if i >= n then ()
+      else
+        match script.[i] with
+        | '\'' ->
+            let rec scan j =
+              if j >= n then None
+              else if script.[j] = '\'' then
+                if j + 1 < n && script.[j + 1] = '\'' then scan (j + 2)
+                else Some (j + 1)
+              else scan (j + 1)
+            in
+            (match scan (i + 1) with
+             | None -> failed := true
+             | Some next -> go next)
+        | '"' ->
+            let rec scan j =
+              if j >= n then None
+              else if script.[j] = '`' then scan (j + 2)
+              else if script.[j] = '"' then Some (j + 1)
+              else scan (j + 1)
+            in
+            (match scan (i + 1) with
+             | None -> failed := true
+             | Some next -> go next)
+        | '&' when i + 1 < n && script.[i + 1] = '&' ->
+            segments :=
+              String.sub script !start (i - !start) :: !segments;
+            start := i + 2;
+            go (i + 2)
+        | '|' ->
+            let width =
+              if i + 1 < n && script.[i + 1] = '|' then 2 else 1
+            in
+            segments :=
+              String.sub script !start (i - !start) :: !segments;
+            start := i + width;
+            go (i + width)
+        | ';' | '\n' ->
+            segments :=
+              String.sub script !start (i - !start) :: !segments;
+            start := i + 1;
+            go (i + 1)
+        | _ -> go (i + 1)
+    in
+    go 0;
+    if !failed then None
+    else
+      let segments =
+        List.rev (String.sub script !start (n - !start) :: !segments)
+      in
+      let rec lower_all acc = function
+        | [] -> Some (List.rev acc)
+        | segment :: rest ->
+            if String.trim segment = "" then None
+            else
+              match lower_command_text segment with
+              | Error _ -> None
+              | Ok words ->
+                  if
+                    words = []
+                    || List.exists (fun w -> w = "") words
+                    || (match words with
+                        | first :: _ ->
+                            String.lowercase_ascii first = "using"
+                        | [] -> false)
+                  then None
+                  else lower_all (words :: acc) rest
+      in
+      lower_all [] segments
+
+let parse_powershell_command_into_plain_commands_direct command =
+  match extract_powershell_command command with
+  | None -> None
+  | Some (_, script) ->
+      parse_powershell_script_into_plain_commands_direct script
+
 let prefix_powershell_script_with_utf8 command =
   match extract_powershell_command command with
   | None -> command
@@ -1206,9 +1297,23 @@ let rec dangerous_command_match_with_depth ~parse_bash ~host ~platform
     with
     | Some _ as matched -> matched
     | None -> (
-        (* literal commands nested in control flow/substitutions *)
-        let literal_match =
+        (* literal commands nested in control flow/substitutions;
+           with no host CST the direct text scan supplies them
+           under the same acceptance rules, so a forced rm
+           nested in a pipeline/if/for/substitution is still
+           caught instead of silently passing *)
+        let literal_commands =
           match parse_shell_lc_literal_commands parse_bash command with
+          | Some _ as found -> found
+          | None -> (
+              match extract_bash_command command with
+              | None -> None
+              | Some (_, script) ->
+                  Codex_shell_literal_command_scan
+                  .literal_commands_of_script script)
+        in
+        let literal_match =
+          match literal_commands with
           | None -> None
           | Some commands ->
               List.find_map
@@ -1286,6 +1391,15 @@ let dangerous_command_match ~parse_bash ~host command =
 let dangerous_command_match_for_platform ~parse_bash ~host ~platform command =
   dangerous_command_match_with_depth ~parse_bash ~host ~platform
     ~wrapper_depth:0 command
+
+(* Production entry with no host parser: direct argv rules
+   plus the direct literal-command scan for shell scripts. *)
+let dangerous_command_match_direct ~host command =
+  dangerous_command_match ~parse_bash:(fun _ -> None) ~host command
+
+let dangerous_command_match_for_platform_direct ~host ~platform command =
+  dangerous_command_match_for_platform ~parse_bash:(fun _ -> None) ~host
+    ~platform command
 
 let dangerous_powershell_words_match ~host ~platform command =
   if platform = Platform_windows && host.powershell_words_dangerous command

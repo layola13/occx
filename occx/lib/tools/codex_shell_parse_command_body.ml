@@ -101,12 +101,31 @@ let word_only_commands script =
   let current = ref [] in
   let word = Buffer.create 16 in
   let word_started = ref false in
+  let word_parts = ref 0 in
+  let word_plain_chunk = ref false in
+  (* set after &&/||/|: another command must follow (a
+     newline may intervene, a ; or end of script may not) *)
+  let expect_command = ref false in
   let failed = ref false in
+  let all_digits text =
+    text <> ""
+    && String.for_all (fun c -> c >= '0' && c <= '9') text
+  in
   let flush_word () =
     if !word_started then begin
-      current := !current @ [ Buffer.contents word ];
+      let text = Buffer.contents word in
+      (* an empty concatenation (""'') is not a word upstream;
+         a single empty quoted string is *)
+      if !word_parts > 1 && text = "" then failed := true;
+      (* command_name must be a plain word node upstream: a
+         quoted, concatenated or number command name rejects *)
+      if !current = [] && (not !word_plain_chunk || all_digits text)
+      then failed := true;
+      current := !current @ [ text ];
       Buffer.clear word;
-      word_started := false
+      word_started := false;
+      word_parts := 0;
+      word_plain_chunk := false
     end
   in
   let flush_command () =
@@ -117,6 +136,13 @@ let word_only_commands script =
       current := []
     end
   in
+  let begin_part plain =
+    incr word_parts;
+    if !word_parts = 1 then word_plain_chunk := plain
+    else word_plain_chunk := false;
+    word_started := true;
+    expect_command := false
+  in
   let rec go i =
     if !failed || i >= n then ()
     else
@@ -125,31 +151,48 @@ let word_only_commands script =
       | ' ' | '\t' | '\r' ->
           flush_word ();
           go (i + 1)
-      | '\n' | ';' ->
-          flush_command ();
+      | '\n' ->
+          (* blank lines are separators, not empty commands;
+             after &&/||/| a newline is a continuation *)
+          if not !expect_command then begin
+            flush_word ();
+            if !current <> [] then begin
+              commands := !commands @ [ !current ];
+              current := []
+            end
+          end;
           go (i + 1)
+      | ';' ->
+          if !expect_command then failed := true
+          else begin
+            flush_command ();
+            go (i + 1)
+          end
       | '&' ->
           if i + 1 < n && script.[i + 1] = '&' then begin
             flush_command ();
+            expect_command := true;
             go (i + 2)
           end
           else failed := true
       | '|' ->
           if i + 1 < n && script.[i + 1] = '|' then begin
             flush_command ();
+            expect_command := true;
             go (i + 2)
           end
           else begin
             flush_command ();
+            expect_command := true;
             go (i + 1)
           end
       | '\'' -> (
           match String.index_from_opt script (i + 1) '\'' with
           | None -> failed := true
           | Some closing ->
+              begin_part false;
               Buffer.add_string word
                 (String.sub script (i + 1) (closing - i - 1));
-              word_started := true;
               go (closing + 1))
       | '"' -> (
           let rec scan j =
@@ -165,9 +208,9 @@ let word_only_commands script =
           match scan (i + 1) with
           | None -> failed := true
           | Some closing ->
+              begin_part false;
               Buffer.add_string word
                 (String.sub script (i + 1) (closing - i - 1));
-              word_started := true;
               go (closing + 1))
       | '(' | ')' | '<' | '>' | '`' | '$' -> failed := true
       | _ ->
@@ -185,39 +228,53 @@ let word_only_commands script =
           let chunk = String.sub script i (stop - i) in
           if not (literal_word_ok chunk) then failed := true
           else begin
+            begin_part true;
             Buffer.add_string word chunk;
-            word_started := true;
             go stop
           end
   in
   go 0;
-  if !failed then None
+  if !failed || !expect_command then None
   else begin
     flush_word ();
-    if !current <> [] then commands := !commands @ [ !current ];
-    (* variable assignment prefix and empty positions reject *)
-    if
-      List.exists
-        (function
-          | [] -> true
-          | first :: _ ->
-              contains_sub first "="
-              && (let eq = String.index first '=' in
-                  eq > 0
-                  && String.for_all
-                       (fun c ->
-                         (c >= 'a' && c <= 'z')
-                         || (c >= 'A' && c <= 'Z')
-                         || (c >= '0' && c <= '9')
-                         || c = '_')
-                       (String.sub first 0 eq)))
-        !commands
-    then None
-    else Some !commands
+    if !failed then None
+    else begin
+      if !current <> [] then commands := !commands @ [ !current ];
+      (* variable assignment prefix and empty positions reject *)
+      if
+        List.exists
+          (function
+            | [] -> true
+            | first :: _ ->
+                contains_sub first "="
+                && (let eq = String.index first '=' in
+                    eq > 0
+                    && String.for_all
+                         (fun c ->
+                           (c >= 'a' && c <= 'z')
+                           || (c >= 'A' && c <= 'Z')
+                           || (c >= '0' && c <= '9')
+                           || c = '_')
+                         (String.sub first 0 eq)))
+          !commands
+      then None
+      else Some !commands
+    end
   end
 
 let try_parse_word_only_commands_sequence script =
   word_only_commands script
+
+(* bash.rs entry points over the direct text lowering (no
+   host CST): parse_shell_script_into_commands and
+   parse_shell_lc_plain_commands. *)
+let parse_shell_script_into_commands_direct script =
+  word_only_commands script
+
+let parse_shell_lc_plain_commands_direct command =
+  match Ts.extract_bash_command command with
+  | None -> None
+  | Some (_, script) -> word_only_commands script
 
 (* ---- helpers ---- *)
 

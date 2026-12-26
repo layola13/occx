@@ -46,6 +46,7 @@
   codex_mcp_name_approval
   codex_shell_spawn_environment
   codex_plugin_bundle
+  codex_shell_literal_command_scan
   codex_tree_sitter
   codex_tree_sitter_grammar
   codex_tree_sitter_lr
@@ -577,4 +578,9 @@
 (test
  (name codex_apply_patch_upstream_unit_test_selftest)
  (modules codex_apply_patch_upstream_unit_test_selftest)
+ (libraries codex_tools unix))
+
+(test
+ (name codex_shell_command_upstream_unit_test_selftest)
+ (modules codex_shell_command_upstream_unit_test_selftest)
  (libraries codex_tools unix))
