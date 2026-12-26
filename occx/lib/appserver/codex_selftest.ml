@@ -33298,6 +33298,169 @@ for line in sys.stdin:
       && any75 {|"memories":true|} enable_ok));
 
 
+  (* deepening round 76 (dispatch round 75): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS);
+     review/feedback/memory/timeline/revert/clean production
+     arms wired fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_review_feedback_memory_production_wiring_semantics
+   in
+   let contains76 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any76 needle lines = List.exists (contains76 needle) lines in
+   check "deepening76 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 6);
+   check "negative probe feedback decode drops nothing silently"
+     (M.feedback_of_params (J.Object [])
+      = Error "missing field `classification`"
+      && (match
+            M.feedback_of_params
+              (J.Object
+                 [
+                   ("classification", J.String "bug");
+                   ("tags", J.Object [ ("k", J.Number "1") ]);
+                 ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.feedback_of_params
+              (J.Object
+                 [
+                   ("classification", J.String "bug");
+                   ("extraLogFiles", J.Array [ J.Number "1" ]);
+                 ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.feedback_of_params
+              (J.Object
+                 [
+                   ("classification", J.String "bug");
+                   ("includeLogs", J.Null);
+                 ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.model_request_share_of_params
+              (J.Object
+                 [ ("modelRequestShare", J.Object []) ])
+          with
+          | Error "missing field `userId`" -> true
+          | _ -> false));
+   check "negative probe review delivery inline-only, decode order"
+     (M.review_delivery_of_params
+        (J.Object [ ("delivery", J.String "detached") ])
+      = Error "unknown variant `detached`, expected `inline`"
+      && M.review_delivery_of_params
+           (J.Object [ ("delivery", J.String "inline") ])
+         = Ok ()
+      && M.review_decode_of_params (J.Object [])
+         = Error "missing field `threadId`"
+      && M.memory_status_minimum_of_params
+           (J.Object
+              [ ("minConsolidatedThreads", J.String "20") ])
+         = Error
+             "invalid type for `minConsolidatedThreads`: expected u32"
+      && (match
+            M.timeline_page_of_params
+              (J.Object [ ("limit", J.Number "-1") ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && M.revert_before_turn_of_params
+           (J.Object [ ("threadId", J.String "t") ])
+         = Error "missing field `beforeTurnId`");
+   let home76 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest76-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home76 0o755 with Unix.Unix_error _ -> ());
+   let config76 = { S.default_config with codex_home = home76 } in
+   let session = S.create_session config76 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest76","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc76 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let save_path76 = Filename.concat home76 "feedback.zip" in
+   let save_bad_tags =
+     rpc76 2 "feedback/save"
+       (Printf.sprintf
+          {|{"classification":"bug","savePath":"%s","tags":{"k":1}}|}
+          save_path76)
+   in
+   let save_no_class =
+     rpc76 3 "feedback/save"
+       (Printf.sprintf {|{"savePath":"%s"}|} save_path76)
+   in
+   check "negative probe feedback/save malformed rejects, no archive"
+     (any76 "expected a string" save_bad_tags
+      && any76 "missing field `classification`" save_no_class
+      && not (Sys.file_exists save_path76));
+   let upload_bad_files =
+     rpc76 4 "feedback/upload"
+       {|{"classification":"bug","extraLogFiles":[42]}|}
+   in
+   let upload_bad_share =
+     rpc76 5 "feedback/upload"
+       {|{"classification":"bug","modelRequestShare":{"userId":"u"}}|}
+   in
+   check "negative probe feedback/upload malformed rejects pre-permit"
+     (any76 "expected path" upload_bad_files
+      && any76 "missing field `chatgptAccountId`" upload_bad_share);
+   let review_detached =
+     rpc76 6 "review/start"
+       {|{"threadId":"no-such-thread","target":{"type":"uncommittedChanges"},"delivery":"detached"}|}
+   in
+   let review_no_target =
+     rpc76 7 "review/start" {|{"threadId":"no-such-thread"}|}
+   in
+   check "negative probe review/start decode before thread load"
+     (any76 "unknown variant `detached`" review_detached
+      && any76 "missing field `target`" review_no_target
+      && not (any76 "turn/started" review_detached));
+   let memory_bad =
+     rpc76 8 "memory/status" {|{"minConsolidatedThreads":"20"}|}
+   in
+   let memory_ok =
+     rpc76 9 "memory/status" {|{"minConsolidatedThreads":20}|}
+   in
+   check "negative probe memory/status wrong-typed minimum rejects"
+     (any76 "expected u32" memory_bad
+      && not (any76 "v2Ready" memory_bad)
+      && any76 "v2Ready" memory_ok);
+   let timeline_bad =
+     rpc76 10 "thread/timeline/list"
+       {|{"threadId":"no-such-thread","limit":-1}|}
+   in
+   let revert_missing =
+     rpc76 11 "thread/revert" {|{"threadId":"no-such-thread"}|}
+   in
+   let clean_bad =
+     rpc76 12 "thread/backgroundTerminals/clean" {|{"threadId":42}|}
+   in
+   check "negative probe timeline/revert/clean strict decode first"
+     (any76 "expected u32" timeline_bad
+      && any76 "missing field `beforeTurnId`" revert_missing
+      && any76 "expected a string" clean_bad));
+
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

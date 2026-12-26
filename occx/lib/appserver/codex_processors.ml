@@ -42,6 +42,8 @@ module Search_git_wiring =
   Codex_appserver_search_git_mcp_status_production_wiring_semantics
 module Provider_wiring =
   Codex_appserver_provider_catalog_production_wiring_semantics
+module Review_feedback_wiring =
+  Codex_appserver_review_feedback_memory_production_wiring_semantics
 
 
 type command_session = {
@@ -4790,9 +4792,13 @@ let dispatch ctx id wire raw_params =
          the threshold plus a valid v2 summary artifact.  The
          sqlite consolidated count stays behind the decision
          core (0 locally). *)
+      match
+        Review_feedback_wiring.memory_status_minimum_of_params params
+      with
+      | Error message -> invalid id message
+      | Ok minimum_opt ->
       let minimum =
-        Live_runtime.memory_status_minimum
-          (int_field params "minConsolidatedThreads")
+        Live_runtime.memory_status_minimum minimum_opt
       in
       match Live_runtime.memory_status_minimum_error minimum with
       | Some message -> invalid_params id message
@@ -6011,8 +6017,15 @@ let dispatch ctx id wire raw_params =
                          ("data", J.Array []);
                          ("nextCursor", J.Null);
                        ])))
-  | "thread/backgroundTerminals/clean" ->
-      with_thread ctx id params (fun _ -> empty id)
+  | "thread/backgroundTerminals/clean" -> (
+      (* strict decode (deepening76): threadId required String
+         before load; wrong type is not "missing field". *)
+      match
+        Review_feedback_wiring.background_clean_thread_of_params params
+      with
+      | Error message -> invalid id message
+      | Ok _thread_id ->
+          with_thread ctx id params (fun _ -> empty id))
   | "thread/backgroundTerminals/terminate" -> (
       (* thread_background_terminals_terminate_inner: processId
          parses as i32 before load_thread; response {terminated} *)
@@ -6049,7 +6062,13 @@ let dispatch ctx id wire raw_params =
       | Ok _ ->
           with_thread ctx id params (fun _ ->
               ok id (J.Object [ ("terminated", J.Bool false) ])))
-  | "thread/revert" ->
+  | "thread/revert" -> (
+      (* strict decode (deepening76): threadId + beforeTurnId
+         required Strings decode before load and before the
+         ephemeral/paginated guards. *)
+      match Review_feedback_wiring.revert_before_turn_of_params params with
+      | Error message -> invalid id message
+      | Ok before_turn_id ->
       with_thread ctx id params (fun thread ->
           (* thread_revert_response: ephemeral + paginated guards,
              shutdown drain (status notLoaded), receipt retire
@@ -6062,10 +6081,7 @@ let dispatch ctx id wire raw_params =
           else if thread.Store.history_mode <> "paginated" then
             invalid id
               "thread/revert only supports paginated threads"
-          else
-            match str_field params "beforeTurnId" with
-            | None -> invalid id "missing field `beforeTurnId`"
-            | Some before_turn_id -> (
+          else (
                 let rec split acc = function
                   | [] -> None
                   | (turn : Store.turn) :: rest ->
@@ -6156,16 +6172,21 @@ let dispatch ctx id wire raw_params =
                            [
                              ("thread", thread_json ctx thread);
                              ("itemsBackwardsCursor", J.Null);
-                           ])))
+                           ]))))
   | "thread/timeline/list" -> (
       (* thread_timeline_list: id parse, paginated-store
          validate (missing/ephemeral/legacy/unmaterialized ->
          -32601 unsupported; archived -> invalid request),
          cursor key validation, newest-first entries in
-         rollout-ordinal order (store timeline_page) *)
-      match str_field params "threadId" with
-      | None -> invalid id "missing field `threadId`"
-      | Some thread_id -> (
+         rollout-ordinal order (store timeline_page).
+         Strict decode (deepening76): cursor/limit wrong types
+         reject instead of paging from the start. *)
+      match
+        ( Review_feedback_wiring.required_string params "threadId",
+          Review_feedback_wiring.timeline_page_of_params params )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok thread_id, Ok (cursor, limit) -> (
           match thread_id_parse_error thread_id with
           | Some message -> invalid id message
           | None -> (
@@ -6181,9 +6202,7 @@ let dispatch ctx id wire raw_params =
                         | Some path -> Sys.file_exists path
                         | None -> false) -> (
                   match
-                    Store.timeline_page thread
-                      ~cursor:(str_field params "cursor")
-                      ~limit:(int_field params "limit")
+                    Store.timeline_page thread ~cursor ~limit
                   with
                   | Error message -> invalid id message
                   | Ok (entries, next_cursor) ->
@@ -8427,23 +8446,22 @@ let dispatch ctx id wire raw_params =
           (Account_marketplace.remote_control_disabled_status_json
              ctx.codex_home)
   | "mock/experimentalMethod" -> empty id
-  | "review/start" ->
+  | "review/start" -> (
       (* Review surface (deep round): target validation verbatim,
          delivery inline|detached (detached still runs on the
          supplied thread upstream; a separate thread is started
          by the client first), review turn via core hook. *)
+      (* strict decode (deepening76): threadId/target/delivery
+         decode before load; delivery only `inline` (unknown
+         variants reject instead of starting a review turn). *)
+      match Review_feedback_wiring.review_decode_of_params params with
+      | Error message -> invalid id message
+      | Ok target_json ->
       with_thread ctx id params (fun thread ->
           let module Sem = Permissions_history.Processors_semantics in
-          let target_json =
-            Option.value (J.find "target" params) ~default:J.Null
-          in
           match Sem.review_target_of_json target_json with
           | Error message -> invalid id message
           | Ok _target ->
-              let _delivery =
-                Sem.review_delivery_of_string
-                  (str_field params "delivery")
-              in
               let turn =
                 Store.start_turn ctx.store thread target_json
               in
@@ -8467,7 +8485,7 @@ let dispatch ctx id wire raw_params =
                        ("threadId", J.String thread.Store.id);
                        ( "turn",
                          Store.turn_json ~view:Store.Not_loaded turn );
-                     ]))
+                     ])))
   | "thread/realtime/listVoices" ->
       (* turn_processor.rs thread_realtime_list_voices:
          RealtimeVoicesList::builtin() verbatim (protocol.rs;
@@ -8521,48 +8539,36 @@ let dispatch ctx id wire raw_params =
          event, logs/extraLogFiles attachments, atomic
          no-clobber ZIP with manifest; collection of rollout /
          thread-index / doctor attachments is the feedback
-         backend behind this arm.  Typed params (flatten
-         FeedbackParams + savePath) already validated by
-         codex_params in codex_server dispatch. *)
-      match str_field params "savePath" with
-      | None -> invalid id "missing field `savePath`"
-      | Some save_path -> (
+         backend behind this arm.  Strict decode
+         (deepening76): flattened FeedbackParams + savePath
+         reject malformed entries instead of dropping them
+         from the archive. *)
+      match
+        ( Review_feedback_wiring.feedback_of_params params,
+          Review_feedback_wiring.required_string params "savePath" )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok feedback, Ok save_path -> (
           match Archive.validate_save_path save_path with
           | Error error -> [ respond_error id error ]
           | Ok saved_path -> (
               match
-                Archive.validate_thread_id (str_field params "threadId")
+                Archive.validate_thread_id feedback.thread_id
               with
               | Error error -> [ respond_error id error ]
               | Ok () ->
-                  let classification =
-                    Option.value (str_field params "classification")
-                      ~default:""
-                  in
-                  let reason = str_field params "reason" in
+                  let classification = feedback.classification in
+                  let reason = feedback.reason in
                   let thread_id =
-                    match str_field params "threadId" with
+                    match feedback.thread_id with
                     | Some thread_id -> thread_id
                     | None ->
                         (* snapshot thread_id fallback upstream:
                            "no-active-thread-{new ThreadId}" *)
                         "no-active-thread-" ^ Store.fresh_id ctx.store "fb"
                   in
-                  let include_logs =
-                    Option.value (bool_field params "includeLogs")
-                      ~default:false
-                  in
-                  let client_tags =
-                    match J.find "tags" params with
-                    | Some (J.Object fields) ->
-                        List.filter_map
-                          (fun (k, v) ->
-                            match v with
-                            | J.String value -> Some (k, value)
-                            | _ -> None)
-                          fields
-                    | _ -> []
-                  in
+                  let include_logs = feedback.include_logs in
+                  let client_tags = feedback.tags in
                   let tags =
                     Archive.upload_tags ~thread_id ~classification
                       ~cli_version:ctx.cli_version ~session_source:None
@@ -8574,19 +8580,10 @@ let dispatch ctx id wire raw_params =
                       ~thread_id ~classification ~reason ~tags
                   in
                   let extra_attachment_paths =
-                    match J.find "extraLogFiles" params with
-                    | Some (J.Array items) ->
-                        List.filter_map
-                          (function
-                            | J.String path ->
-                                Some
-                                  {
-                                    Archive.path;
-                                    filename_override = None;
-                                  }
-                            | _ -> None)
-                          items
-                    | _ -> []
+                    List.map
+                      (fun path ->
+                        { Archive.path; filename_override = None })
+                      feedback.extra_log_files
                   in
                   let extra_attachments =
                     if include_logs then

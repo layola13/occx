@@ -53,6 +53,8 @@
 
 module J = Codex_json
 module R = Codex_rpc
+module Review_feedback_wiring =
+  Codex_appserver_review_feedback_memory_production_wiring_semantics
 
 (* ---------- shared helpers ---------- *)
 
@@ -1778,12 +1780,21 @@ let feedback_enabled env =
   | None -> true
 
 let feedback_upload env state params =
+  (* strict decode (deepening76): flattened FeedbackParams +
+     modelRequestShare reject malformed entries before the
+     enabled check / concurrency permit, as serde decode
+     precedes the processor upstream. *)
+  match
+    ( Review_feedback_wiring.feedback_of_params params,
+      Review_feedback_wiring.model_request_share_of_params params )
+  with
+  | Error message, _ | _, Error message ->
+      no_notify (invalid message)
+  | Ok feedback, Ok _share ->
   if not (feedback_enabled env) then
     no_notify (invalid "sending feedback is disabled by configuration")
   else
-  match str params "classification" with
-  | None -> no_notify (missing "classification")
-  | Some _classification ->
+      let _classification = feedback.classification in
       if state.feedback_uploads_in_progress
          >= Turn_metadata_mcp.feedback_max_concurrent_uploads
       then
@@ -1798,7 +1809,7 @@ let feedback_upload env state params =
               },
             [] )
       else
-        let thread_id = str params "threadId" in
+        let thread_id = feedback.thread_id in
         let valid_thread_id =
           match thread_id with
           | None -> true
