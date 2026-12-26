@@ -2174,3 +2174,92 @@ unmatched-brace wordings; dict | dict merge; bytes() builtin absent;
 float/int literal parsing too lax (underscores/whitespace/hex) with
 error wording/traceback gaps; traceback truncation splitting
 multibyte chars.
+
+## Unit-test surface expansion round 87 (tools, 2026-12-26)
+
+Occurrence caliber frozen this round (not advanced, no
+family clearing): old caliber 35,178 / 64,250 remaining
+after round 86; equivalent-deduction true residual about
+14,714 (range about 14,684-15,056; the round-85 figure
+was about 14,957).  This round expands the upstream
+unit-test assertion registry instead, semantic 1:1 only
+(input -> output/state/error), no test-code transcription,
+no cross-track sums.
+
+Denominator for this expansion: the tools crate carries
+112 #[test] cases and the execpolicy crate 38 (recount
+2026-12-26, upstream 52baeae).  Fix round 16 had
+registered 66 of the tools crate (tool_spec 10 +
+tool_search 5 + mcp_tool 6 + tool_output 1 + json_schema
+44) and 31 of execpolicy (basic.rs; plus 2 cli execpolicy
+cases outside the crate).  This round registers the
+remaining 46 tools-crate cases and 7 execpolicy cases,
+53 in all, so both crates are now fully registered
+(112/112 and 38/38).  Registered total across the round-16
+groups rises 274 -> 327 cases; pinned in selftest
+173 -> 226; root-owned/excluded unchanged at 101
+(goal/handlers/multi_agents host integration, listed in
+the round-16 table).  Not in this denominator and still
+unregistered: apply-patch remainder 69 of 95 (invocation
+28, suite/tool 22, lib 13, no_follow 3, cli 2, scenarios
+1), core/src/tools, codex-mcp, shell-command and other
+crates' test surfaces.
+
+| cluster | upstream source | registered | pinned | verdict |
+| --- | --- | --- | --- | --- |
+| code_mode | tools/src/code_mode_tests.rs | 10 | 10 | 一致 |
+| responses_api | tools/src/responses_api_tests.rs | 7 | 7 | 一致 after fix 2 |
+| indirect prefixes | tools/src/indirect_namespace_prefixes_tests.rs | 5 | 5 | 一致 (state semantics; prompt rendering owned by code-mode description surface) |
+| image_detail | tools/src/image_detail_tests.rs | 4 | 4 | 一致 |
+| request_plugin_install | tools/src/request_plugin_install_tests.rs | 3 | 3 | 一致 |
+| output_schema | tools/src/output_schema_tests.rs | 3 | 3 | 一致 |
+| json_schema policy fixtures | tools/tests/json_schema_policy_fixtures.rs | 2 | 2 | 一致 on synthetic schemas (preserved/pruned/dropped + oversized compaction semantics; upstream fixture data not vendored) |
+| tool_discovery | tools/src/tool_discovery_tests.rs | 2 | 2 | 一致 |
+| tool_definition | tools/src/tool_definition_tests.rs | 2 | 2 | 一致 |
+| response_history | tools/src/response_history.rs inline | 2 | 2 | 一致 |
+| dynamic_tool | tools/src/dynamic_tool_tests.rs | 2 | 2 | 一致 |
+| tool_config | tools/src/tool_config_tests.rs | 1 | 1 | 一致 after fix 1 |
+| json_schema types | tools/src/json_schema/types_tests.rs | 1 | 1 | 一致 |
+| json_schema compaction | tools/src/json_schema/compaction_tests.rs | 1 | 1 | 一致 |
+| catalog message | tools/src/catalog_tool_message_tests.rs | 1 | 1 | 一致 |
+| execpolicy amend | execpolicy/src/amend.rs tests | 6 | 6 | 一致 on line/contents semantics; locked FS append effect is the sandbox line's surface |
+| execpolicy migration | execpolicy/src/sandbox_migration_tests.rs | 1 | 1 | 一致 on strip/marker semantics; one-shot FS effect is the sandbox line's surface |
+
+Fixes (tools partition only):
+1. request_user_input available_modes order: feature on
+   now yields [Default; Plan] (TUI-visible order), was
+   [Plan; Default] in codex_request_user_input (the
+   surface-body and host-supply copies already agreed
+   with upstream).
+2. responses_api conversions
+   (mcp_tool_to_responses_api_tool, deferred variant,
+   agent_plugin variant) took an unannotated tool_name
+   that OCaml label inference resolved to
+   responses_api_namespace, not tool_name; annotated
+   Spec.tool_name.  No production caller exists yet for
+   these three conversions (wiring gap registered, not
+   fake-wired): registry assembly reaches MCP specs via
+   Mcp.mcp_tool_to_spec.
+
+Negative probes resident in selftest: encrypted MCP
+argument must error instead of falling back to the open
+object schema; unsupported model cannot smuggle Original
+image detail and sanitize rewrites only Original to High;
+conflict messages name selector keys without leaking
+prefix values; wildcard network-rule host rejected with
+upstream wording; banned allow rules stripped
+case-insensitively while prompt/deny/longer-prefix/
+network rules survive; execpolicy forbidden binds under
+an allow-all heuristic; apply_patch checked_directory
+fails closed on a missing directory; exec freeform spec
+is never a nested code-mode tool and web_search collects
+no code-mode definitions (wiring reachability per spec
+kind).  Hook main/sub-path triggering was pinned in
+round 16 group E and the sandbox wiring scan; unchanged
+this round.
+
+ococ overlap: none in the new surface (opencode has no
+indirect-prefix, code-mode catalog or execpolicy amend
+surface to reuse); registered only.  Selftest
+2135 -> 2203/2203 (one transient pty/watch failure under
+multi-track load, green on rerun; no regression).

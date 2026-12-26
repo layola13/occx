@@ -1097,10 +1097,11 @@ let send_message_runtime namespace messages ~emit_started ~emit_completed
    code-mode async messaging applies. *)
 
 let available_modes ~default_mode_request_user_input_feature =
-  let modes = [ Extra.Plan_mode ] in
+  (* TUI_VISIBLE_COLLABORATION_MODES order: Default before
+     Plan (tool_config_tests). *)
   if default_mode_request_user_input_feature then
-    modes @ [ Extra.Default_mode ]
-  else modes
+    [ Extra.Default_mode; Extra.Plan_mode ]
+  else [ Extra.Plan_mode ]
 
 type exposure_plan = {
   blocking_exposure : Registry.tool_exposure option;

@@ -31,7 +31,7 @@ let dynamic_tool_to_responses_api_tool tool =
 
 (* mcp_tool_to_responses_api_tool: renamed to the callable
    name, MCP schema budget recorded on the parameters *)
-let mcp_tool_to_responses_api_tool tool_name info schema_max_bytes =
+let mcp_tool_to_responses_api_tool (tool_name : Spec.tool_name) info schema_max_bytes =
   let definition =
     Mcp.parse_mcp_tool ?schema_max_bytes info
     |> fun definition -> Mcp.definition_renamed definition tool_name.Spec.name
@@ -49,7 +49,7 @@ let mcp_tool_to_responses_api_tool tool_name info schema_max_bytes =
 let parse_mcp_tool_with_schema_max_bytes info max_bytes =
   Mcp.parse_mcp_tool ~schema_max_bytes:max_bytes info
 
-let mcp_tool_to_deferred_responses_api_tool tool_name info =
+let mcp_tool_to_deferred_responses_api_tool (tool_name : Spec.tool_name) info =
   Mcp.parse_mcp_tool info
   |> fun definition -> Mcp.definition_renamed definition tool_name.Spec.name
   |> Mcp.definition_into_deferred
@@ -58,7 +58,7 @@ let mcp_tool_to_deferred_responses_api_tool tool_name info =
 (* agent_plugin_mcp_tool_to_responses_api_tool: a serialized
    declaration over 8_000 bytes falls back to an open object
    schema, unless encrypted arguments make that an error *)
-let agent_plugin_mcp_tool_to_responses_api_tool tool_name info =
+let agent_plugin_mcp_tool_to_responses_api_tool (tool_name : Spec.tool_name) info =
   let declaration =
     Mcp.parse_agent_plugin_mcp_tool info
     |> fun definition -> Mcp.definition_renamed definition tool_name.Spec.name

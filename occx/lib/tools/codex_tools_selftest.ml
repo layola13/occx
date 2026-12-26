@@ -25518,6 +25518,1558 @@ let () =
          | Error _ -> true
          | Ok _ -> false))
 
+(* ---- upstream unit-test transcription (tools/src
+   {catalog_tool_message,image_detail,dynamic_tool,
+   tool_definition,tool_config,tool_discovery,
+   output_schema}_tests.rs), semantic 1:1 ---- *)
+let () =
+  let module RUI = Codex_tools.Codex_request_user_input in
+  let json_exn s =
+    match Json.of_string s with Ok v -> v | Error e -> failwith e
+  in
+  (* catalog_overrides_preserve_tool_fields_and_encryption_
+     with_independent_fallbacks *)
+  let bundled_params =
+    match
+      Schema.parse_catalog_tool_parameters
+        {|{"type":"object","properties":{"text":{"type":"string","encrypted":true},"title":{"type":"string","encrypted":true},"path":{"type":"string"}}}|}
+    with
+    | Ok schema -> schema
+    | Error e -> failwith e
+  in
+  let bundled : Spec.responses_api_tool =
+    {
+      Spec.name = "example";
+      description = "Bundled guidance.";
+      strict = true;
+      defer_loading = Some true;
+      parameters = bundled_params;
+      output_schema = Some (json_exn {|{"type":"string"}|});
+    }
+  in
+  check "utest catalog none identity"
+    (Extra.with_catalog_tool_message bundled None = bundled);
+  let catalog_params =
+    {|{"type":"object","properties":{"text":{"type":"string","description":"Catalog guidance.","encrypted":false},"title":{"type":"string"},"path":{"type":"string"}}}|}
+  in
+  let expected_params =
+    match
+      Schema.parse_catalog_tool_parameters
+        {|{"type":"object","properties":{"text":{"type":"string","description":"Catalog guidance.","encrypted":true},"title":{"type":"string","encrypted":true},"path":{"type":"string"}}}|}
+    with
+    | Ok schema -> schema
+    | Error e -> failwith e
+  in
+  let catalog_cases =
+    [
+      (None, None, None);
+      (Some "", None, None);
+      (None, Some catalog_params, Some expected_params);
+      ( Some "  Catalog {{literal}} guidance.\n",
+        Some catalog_params,
+        Some expected_params );
+      (Some "Catalog guidance.", Some "invalid JSON", None);
+      (None, Some {|{"type":"string"}|}, None);
+      ( None,
+        Some
+          {|{"type":"object","properties":{"text":{"type":"unsupported"}}}|},
+        None );
+      ( Some "",
+        Some {|{"type":"object","properties":{"title":{"type":"string"}}}|},
+        None );
+      ( Some "Catalog guidance.",
+        Some {|{"type":"object","properties":{"text":{"type":"string"}}}|},
+        None );
+    ]
+  in
+  List.iteri
+    (fun i (description, parameters, expected_schema) ->
+      let expected =
+        let tool =
+          match description with
+          | Some d -> { bundled with Spec.description = d }
+          | None -> bundled
+        in
+        match expected_schema with
+        | Some schema -> { tool with Spec.parameters = schema }
+        | None -> tool
+      in
+      check
+        (Printf.sprintf "utest catalog overrides case %d" i)
+        (Extra.with_catalog_tool_message bundled
+           (Some { Extra.description; parameters })
+         = expected))
+    catalog_cases;
+  (* image_detail_tests: normalize (sanitize below) *)
+  check "utest image explicit original allowed"
+    (Extra.normalize_output_image_detail ~can_request_original:true
+       (Some Extra.Original)
+     = Some Extra.Original
+    && Extra.normalize_output_image_detail ~can_request_original:true None
+       = None);
+  check "utest image explicit original dropped without support"
+    (Extra.normalize_output_image_detail ~can_request_original:false
+       (Some Extra.Original)
+     = None);
+  check "utest image explicit non-original preserved"
+    (List.for_all
+       (fun detail ->
+         Extra.normalize_output_image_detail ~can_request_original:true
+           (Some detail)
+         = Some detail)
+       [ Extra.Auto; Extra.Low; Extra.High ]);
+  (* negative probe: unsupported model must not smuggle
+     Original through, and must not rewrite Auto/Low/High *)
+  check "utest image negative probe original blocked"
+    (Extra.normalize_output_image_detail ~can_request_original:false
+       (Some Extra.Original)
+     = None
+    && Extra.normalize_output_image_detail ~can_request_original:false
+         (Some Extra.High)
+       = Some Extra.High);
+  (* dynamic_tool_tests *)
+  let dynamic_expected input_schema defer_loading : Mcp.tool_definition =
+    {
+      Mcp.name = "lookup_ticket";
+      description = "Fetch a ticket";
+      input_schema;
+      output_schema = None;
+      defer_loading;
+    }
+  in
+  check "utest parse_dynamic_tool sanitizes input schema"
+    (Mcp.parse_dynamic_tool
+       {
+         Mcp.name = "lookup_ticket";
+         description = "Fetch a ticket";
+         input_schema =
+           json_exn
+             {|{"properties":{"id":{"description":"Ticket identifier"}}}|};
+         output_schema = None;
+         defer_loading = false;
+       }
+     = dynamic_expected
+         {
+           (Spec.schema_object [ ("id", Spec.empty_schema) ] None None)
+           with
+           Spec.code_mode_hints =
+             [
+               {
+                 Spec.hint_path = "";
+                 hint_inferred_type = true;
+                 hint_minimum = None;
+                 hint_maximum = None;
+               };
+             ];
+         }
+         false);
+  check "utest parse_dynamic_tool preserves defer_loading"
+    (Mcp.parse_dynamic_tool
+       {
+         Mcp.name = "lookup_ticket";
+         description = "Fetch a ticket";
+         input_schema = json_exn {|{"type":"object","properties":{}}|};
+         output_schema = None;
+         defer_loading = true;
+       }
+     = dynamic_expected (Spec.schema_object [] None None) true);
+  (* tool_definition_tests *)
+  let definition : Mcp.tool_definition =
+    {
+      Mcp.name = "lookup_order";
+      description = "Look up an order";
+      input_schema = Spec.schema_object [] None None;
+      output_schema = Some (json_exn {|{"type":"object"}|});
+      defer_loading = false;
+    }
+  in
+  check "utest tool_definition renamed overrides name only"
+    (Mcp.definition_renamed definition "mcp__orders__lookup_order"
+     = { definition with Mcp.name = "mcp__orders__lookup_order" });
+  check "utest tool_definition into_deferred"
+    (Mcp.definition_into_deferred definition
+     = { definition with Mcp.output_schema = None; defer_loading = true });
+  (* tool_config_tests *)
+  check "utest request_user_input modes follow feature"
+    (RUI.available_modes ~default_mode_request_user_input_feature:false
+     = [ Extra.Plan_mode ]
+    && RUI.available_modes ~default_mode_request_user_input_feature:true
+       = [ Extra.Default_mode; Extra.Plan_mode ]);
+  (* tool_discovery_tests *)
+  check "utest discoverable enums wire names"
+    (Mcp.discoverable_tool_type_to_string Mcp.Connector = "connector"
+    && Mcp.discoverable_tool_action_to_string Mcp.Install = "install");
+  let connector =
+    Mcp.Discoverable_connector
+      {
+        Mcp.id = "connector_google_calendar";
+        name = "Google Calendar";
+        description = Some "Plan events and schedules.";
+        install_url = Some "https://example.test/google-calendar";
+      }
+  in
+  let plugin =
+    Mcp.Discoverable_plugin
+      {
+        Mcp.id = "slack@openai-curated";
+        remote_plugin_id = None;
+        name = "Slack";
+        description = Some "Search Slack messages";
+        has_skills = true;
+        mcp_server_names = [ "slack" ];
+        app_connector_ids = [ "connector_slack" ];
+      }
+  in
+  check "utest tui filter omits plugins keeps connector"
+    (Mcp.filter_discoverable_tools_for_client [ connector; plugin ]
+       (Some "codex-tui")
+     = [ connector ]);
+  (* negative probe: only the TUI client loses plugins;
+     other/absent clients keep the full list *)
+  check "utest discovery negative probe non-tui keeps plugins"
+    (Mcp.filter_discoverable_tools_for_client [ connector; plugin ]
+       (Some "other-client")
+     = [ connector; plugin ]
+    && Mcp.filter_discoverable_tools_for_client [ connector; plugin ] None
+       = [ connector; plugin ]);
+  (* output_schema_tests: materializing_mcp_output_
+     preserves_json_and_keeps_mutations_private (the lazy
+     storage type itself is not represented; see COVERAGE) *)
+  let raw =
+    json_exn
+      {|{"properties":{"z":{"enum":[9007199254740993,1.0]},"a":{"type":"string"}},"required":["z","a"]}|}
+  in
+  let materialized = Mcp.mcp_call_tool_result_output_schema raw in
+  let structured schema =
+    match Json.member "properties" schema with
+    | Some props -> Json.member "structuredContent" props
+    | None -> None
+  in
+  check "utest output schema materializes structuredContent"
+    (structured materialized = Some raw
+    && contains (Json.to_string materialized) "9007199254740993");
+  let mutated =
+    match materialized with
+    | Json.Object fields ->
+        Json.Object
+          (List.map
+             (fun (k, v) ->
+               if k = "properties" then
+                 ( k,
+                   Json.Object [ ("structuredContent", Json.Null) ] )
+               else (k, v))
+             fields)
+    | other -> other
+  in
+  check "utest output schema mutations stay private"
+    (structured mutated = Some Json.Null
+    && structured (Mcp.mcp_call_tool_result_output_schema raw) = Some raw)
+
+(* ---- upstream unit-test semantics round 87 (tools line):
+   tools/src/{code_mode,responses_api,
+   indirect_namespace_prefixes,request_plugin_install,
+   response_history}_tests.rs + response_history.rs inline
+   tests + json_schema/{types,compaction}_tests.rs +
+   tools/tests/json_schema_policy_fixtures.rs (synthetic
+   schemas, fixture data not vendored) +
+   execpolicy/src/amend.rs tests +
+   execpolicy/src/sandbox_migration_tests.rs.
+   Semantic 1:1 only: same input -> output/state/error
+   assertions over occx surfaces, no test-code copy.
+   Companion section above pins catalog/image/dynamic/
+   tool_definition/tool_config/discovery/output_schema. *)
+let () =
+  let module Surface = Codex_tools.Codex_tools_surface_body in
+  let module Runtime = Codex_tools.Codex_code_mode_runtime in
+  let module Ts = Codex_tools.Codex_json_schema_typescript_body in
+  let module Schema = Codex_tools.Codex_json_schema in
+  let module Ns = Codex_tools.Codex_namespace_prefixes in
+  let module EP = Codex_tools.Codex_execpolicy_body in
+  let json_exn s =
+    match Json.of_string s with Ok v -> v | Error e -> failwith e
+  in
+  let pointer value path =
+    List.fold_left
+      (fun acc key ->
+        match acc with Some v -> Json.member key v | None -> None)
+      (Some value) path
+  in
+  let info_of name description input_schema output_schema : Mcp.tool_info =
+    {
+      Mcp.server_name = "srv";
+      raw_tool_name = name;
+      callable_namespace = "srv";
+      callable_name = name;
+      namespace_description = None;
+      description = Some description;
+      input_schema;
+      output_schema;
+      supports_parallel_tool_calls = false;
+      connector_id = None;
+      environment_id = None;
+    }
+  in
+  let order_schema =
+    json_exn
+      {|{"type":"object","properties":{"order_id":{"type":"string"}},"required":["order_id"],"additionalProperties":false}|}
+  in
+  let order_params =
+    Spec.schema_object
+      [ ("order_id", Spec.schema_string None) ]
+      (Some [ "order_id" ])
+      (Some (Spec.Additional_bool false))
+  in
+  (* ---- code_mode_tests ---- *)
+  check "upstream code_mode input_schema_uses_the_larger_budget"
+    (let default = 16_000 in
+     List.for_all
+       (fun (mcp, code_mode, expected) ->
+         Surface.effective_input_schema_max_bytes mcp code_mode = expected)
+       [
+         (None, None, default);
+         (Some 5_000, Some 1_000, default);
+         (None, Some 1_000, default);
+         (Some 30_000, Some 20_000, 30_000);
+         (Some 20_000, Some 30_000, 30_000);
+       ]);
+  check "upstream code_mode materializes_mcp_output_schemas"
+    (let output =
+       json_exn
+         {|{"type":"object","properties":{"ok":{"type":"boolean"}}}|}
+     in
+     let info =
+       info_of "lookup_order" "Look up an order"
+         (json_exn {|{"type":"object"}|})
+         (Some output)
+     in
+     let parsed =
+       Surface.mcp_tool_to_responses_api_tool (Spec.plain "lookup_order")
+         info None
+     in
+     let eager =
+       {
+         parsed with
+         Spec.output_schema =
+           Some (Mcp.mcp_call_tool_result_output_schema output);
+       }
+     in
+     Surface.collect_code_mode_tool_definitions
+       [ Spec.Function parsed ] Runtime.default_schema_options
+       Runtime.Legacy
+     = Surface.collect_code_mode_tool_definitions
+         [ Spec.Function eager ] Runtime.default_schema_options
+         Runtime.Legacy);
+  check "upstream code_mode restores_only_omitted_mcp_types"
+    (let source =
+       json_exn
+         {|{"type":"object","properties":{"a/~":{"allOf":[{"properties":{}},{"type":"object","properties":{}}]}}}|}
+     in
+     let options =
+       {
+         Runtime.default_schema_options with
+         Runtime.composition = Ts.Intersect_siblings;
+       }
+     in
+     let schema = Schema.parse_external_tool_input_schema source in
+     let dynamic =
+       Mcp.parse_dynamic_tool
+         {
+           Mcp.name = "sample";
+           description = "Read sample data.";
+           input_schema = source;
+           output_schema = None;
+           defer_loading = true;
+         }
+     in
+     let responses =
+       Spec.schema_to_json (Schema.parse_tool_input_schema source)
+     in
+     Surface.input_schema_with_hints options schema = source
+     && Surface.input_schema_with_hints options dynamic.Mcp.input_schema
+        = source
+     && Spec.schema_to_json schema = responses
+     && Surface.input_schema_with_hints Runtime.default_schema_options
+          schema
+        = responses
+     && (Schema.parse_external_tool_input_schema ~max_bytes:1 source)
+          .Spec.code_mode_hints
+        = []);
+  check "upstream code_mode catalog_formats_same_composed_arguments"
+    (let parameters =
+       Schema.parse_external_tool_input_schema
+         (json_exn
+            {|{"type":"object","properties":{"age":{"anyOf":[{"type":"integer","minimum":0},{"type":"null"}]}},"required":["age"],"anyOf":[{"properties":{"email":{"type":"string"}},"required":["email"]},{"properties":{"phone":{"type":"string"}},"required":["phone"]}]}|})
+     in
+     let spec =
+       Spec.Function
+         {
+           Spec.name = "signup";
+           description = "Sign up.";
+           strict = false;
+           defer_loading = None;
+           parameters;
+           output_schema =
+             Some (json_exn {|{"type":"integer","minimum":0}|});
+         }
+     in
+     List.for_all
+       (fun (composition, args) ->
+         let options =
+           { Runtime.default_schema_options with Runtime.composition }
+         in
+         let legacy =
+           Surface.collect_code_mode_tool_definitions [ spec ] options
+             Runtime.Legacy
+         in
+         let structured =
+           Surface.collect_code_mode_tool_definitions [ spec ] options
+             Runtime.Structured
+         in
+         let signature =
+           Printf.sprintf "signup(args: %s): Promise<number>;" args
+         in
+         match (legacy, structured) with
+         | [ legacy ], [ structured ] ->
+             structured.Runtime.signature = Some signature
+             && legacy.Runtime.description
+                = Printf.sprintf
+                    "Sign up.\n\nexec tool declaration:\n```ts\ndeclare \
+                     const tools: { %s };\n```"
+                    signature
+         | _ -> false)
+       [
+         (Ts.Legacy, "{ email: string; } | { phone: string; }");
+         ( Ts.Intersect_siblings,
+           "{ age: number /* minimum: 0 */ | null; } & ({ email: \
+            string; } | { phone: string; })" );
+       ]);
+  check "upstream code_mode tool_names_no_default_prefix"
+    (let name_of = Codex_tools.Codex_code_mode_tools.code_mode_name_for_tool_name in
+     name_of (Spec.plain "apply_patch") = "apply_patch"
+     && name_of (Spec.namespaced "functions" "apply_patch")
+        = "apply_patch"
+     && name_of (Spec.namespaced "editor" "apply_patch")
+        = "editor__apply_patch");
+  check "upstream code_mode augment_augments_function_tools"
+    (let tool : Spec.responses_api_tool =
+       {
+         Spec.name = "lookup_order";
+         description = "Look up an order";
+         strict = false;
+         defer_loading = Some true;
+         parameters = order_params;
+         output_schema =
+           Some
+             (json_exn
+                {|{"type":"object","properties":{"ok":{"type":"boolean"}},"required":["ok"]}|});
+       }
+     in
+     Surface.augment_tool_spec_for_code_mode (Spec.Function tool)
+       Runtime.default_schema_options
+     = Spec.Function
+         {
+           tool with
+           Spec.description =
+             "Look up an order\n\nexec tool declaration:\n```ts\n\
+              declare const tools: { lookup_order(args: { order_id: \
+              string; }): Promise<{ ok: boolean; }>; };\n```";
+         });
+  check "upstream code_mode augment_preserves_exec_description"
+    (let spec =
+       Spec.Freeform
+         {
+           Spec.name = "exec";
+           description = "Run code";
+           defer_loading = None;
+           format =
+             {
+               Spec.format_type = "grammar";
+               syntax = "lark";
+               definition = "start: \"exec\"";
+             };
+         }
+     in
+     Surface.augment_tool_spec_for_code_mode spec
+       Runtime.default_schema_options
+     = spec);
+  check "upstream code_mode definition_returns_augmented_nested"
+    (let spec =
+       Spec.Freeform
+         {
+           Spec.name = "apply_patch";
+           description = "Apply a patch";
+           defer_loading = None;
+           format =
+             {
+               Spec.format_type = "grammar";
+               syntax = "lark";
+               definition = "start: \"patch\"";
+             };
+         }
+     in
+     match Surface.tool_spec_to_code_mode_tool_definition spec with
+     | Some definition ->
+         definition.Runtime.name = "apply_patch"
+         && definition.Runtime.tool_name = Spec.plain "apply_patch"
+         && definition.Runtime.kind = Runtime.Freeform_kind
+         && definition.Runtime.input_schema = None
+         && definition.Runtime.signature = None
+         && definition.Runtime.input_schema_max_bytes = None
+         && definition.Runtime.output_schema = None
+         && definition.Runtime.description
+            = "Apply a patch\n\nexec tool declaration:\n```ts\n\
+               declare const tools: { apply_patch(input: string): \
+               Promise<unknown>; };\n```"
+     | None -> false);
+  check "upstream code_mode definition_namespaced_custom_tools"
+    (let spec =
+       Spec.Namespace
+         {
+           Spec.name = "editor";
+           description = "Editing tools";
+           tools =
+             [
+               Spec.Namespace_custom
+                 {
+                   Spec.name = "apply_patch";
+                   description = "Apply a patch";
+                   defer_loading = None;
+                   format =
+                     {
+                       Spec.format_type = "grammar";
+                       syntax = "lark";
+                       definition = "start: \"patch\"";
+                     };
+                 };
+             ];
+         }
+     in
+     match Surface.tool_spec_to_code_mode_tool_definition spec with
+     | Some definition ->
+         definition.Runtime.name = "editor__apply_patch"
+         && definition.Runtime.tool_name
+            = Spec.namespaced "editor" "apply_patch"
+         && definition.Runtime.kind = Runtime.Freeform_kind
+         && definition.Runtime.description
+            = "Apply a patch\n\nexec tool declaration:\n```ts\n\
+               declare const tools: { editor__apply_patch(input: \
+               string): Promise<unknown>; };\n```"
+     | None -> false);
+  check "upstream code_mode tool_search_callable_definition"
+    (let spec =
+       Spec.Tool_search
+         {
+           execution = "client";
+           description = "Native tool discovery";
+           parameters =
+             Spec.schema_object
+               [ ("query", Spec.schema_string None) ]
+               (Some [ "query" ])
+               (Some (Spec.Additional_bool false));
+         }
+     in
+     match Surface.tool_spec_to_code_mode_tool_definition spec with
+     | Some definition ->
+         definition.Runtime.name = "tool_search"
+         && definition.Runtime.tool_name = Spec.plain "tool_search"
+         && definition.Runtime.input_schema
+            = Some
+                (json_exn
+                   {|{"type":"object","properties":{"query":{"type":"string"}},"required":["query"],"additionalProperties":false}|})
+         && definition.Runtime.input_schema_max_bytes = Some 16_000
+         && contains definition.Runtime.description
+              "tool_search(args: { query: string; })"
+         && contains definition.Runtime.description
+              "tools[result.name](arguments)"
+         && not
+              (contains definition.Runtime.description
+                 "Native tool discovery")
+     | None -> false);
+  (* ---- responses_api_tests ---- *)
+  check "upstream responses_api freeform_deferral_wire_shape"
+    (let tool : Spec.freeform_tool =
+       {
+         Spec.name = "apply_patch";
+         description = "Apply a patch";
+         defer_loading = None;
+         format =
+           {
+             Spec.format_type = "grammar";
+             syntax = "lark";
+             definition = "start: \"patch\"";
+           };
+       }
+     in
+     Spec.freeform_tool_to_json tool
+     = json_exn
+         {|{"name":"apply_patch","description":"Apply a patch","format":{"type":"grammar","syntax":"lark","definition":"start: \"patch\""}}|}
+     && Spec.freeform_tool_to_json
+          { tool with Spec.defer_loading = Some true }
+        = json_exn
+            {|{"name":"apply_patch","description":"Apply a patch","defer_loading":true,"format":{"type":"grammar","syntax":"lark","definition":"start: \"patch\""}}|});
+  check "upstream responses_api definition_omits_false_defer"
+    (let definition : Mcp.tool_definition =
+       {
+         Mcp.name = "lookup_order";
+         description = "Look up an order";
+         input_schema = order_params;
+         output_schema = Some (json_exn {|{"type":"object"}|});
+         defer_loading = false;
+       }
+     in
+     Surface.tool_definition_to_responses_api_tool definition
+     = {
+         Spec.name = "lookup_order";
+         description = "Look up an order";
+         strict = false;
+         defer_loading = None;
+         parameters = order_params;
+         output_schema = Some (json_exn {|{"type":"object"}|});
+       });
+  check "upstream responses_api dynamic_preserves_defer_loading"
+    (Surface.dynamic_tool_to_responses_api_tool
+       {
+         Mcp.name = "lookup_order";
+         description = "Look up an order";
+         input_schema = order_schema;
+         output_schema = None;
+         defer_loading = true;
+       }
+     = {
+         Spec.name = "lookup_order";
+         description = "Look up an order";
+         strict = false;
+         defer_loading = Some true;
+         parameters = order_params;
+         output_schema = None;
+       });
+  check "upstream responses_api mcp_deferred_sets_defer_loading"
+    (Surface.mcp_tool_to_deferred_responses_api_tool
+       (Spec.namespaced "mcp__codex_apps__" "lookup_order")
+       (info_of "lookup_order" "Look up an order" order_schema None)
+     = {
+         Spec.name = "lookup_order";
+         description = "Look up an order";
+         strict = false;
+         defer_loading = Some true;
+         parameters = order_params;
+         output_schema = None;
+       });
+  check "upstream responses_api agent_plugin_oversized_fallback"
+    (let properties =
+       List.init 1_024 (fun index ->
+           ( Printf.sprintf "property_%d" index,
+             Json.Object [ ("type", Json.String "string") ] ))
+     in
+     let info =
+       info_of "oversized" "Large schema"
+         (Json.Object
+            [
+              ("type", Json.String "object");
+              ("properties", Json.Object properties);
+            ])
+         None
+     in
+     (match
+        Surface.agent_plugin_mcp_tool_to_responses_api_tool
+          (Spec.plain "oversized") info
+      with
+      | Ok tool ->
+          tool.Spec.parameters
+          = Spec.schema_object [] None (Some (Spec.Additional_bool true))
+      | Error _ -> false)
+     (* negative probe: an encrypted argument must not be
+        silently dropped by the open-object fallback *)
+     && (let info =
+           info_of "oversized" "Large schema"
+             (json_exn
+                {|{"type":"object","properties":{"text":{"type":"string","encrypted":true}}}|})
+             None
+         in
+         match
+           Surface.agent_plugin_mcp_tool_to_responses_api_tool
+             (Spec.plain (String.make 8_000 'x'))
+             info
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+  check "upstream responses_api legacy_accepts_oversized_schema"
+    (let properties =
+       List.init 1_024 (fun index ->
+           ( Printf.sprintf "property_%d" index,
+             Json.Object [ ("type", Json.String "string") ] ))
+     in
+     let input_schema =
+       Json.Object
+         [
+           ("type", Json.String "object");
+           ("properties", Json.Object properties);
+         ]
+     in
+     let schema_bytes = String.length (Json.to_string input_schema) in
+     let info = info_of "oversized" "Large legacy schema" input_schema None in
+     schema_bytes > 16_000
+     && List.for_all
+          (fun (server_limit, expected_limit, expected_type) ->
+            let tool =
+              Surface.mcp_tool_to_responses_api_tool
+                (Spec.plain "oversized") info server_limit
+            in
+            match
+              Surface.tool_spec_to_code_mode_tool_definition
+                (Spec.Function tool)
+            with
+            | Some definition ->
+                definition.Runtime.input_schema_max_bytes
+                = Some expected_limit
+                && contains definition.Runtime.description expected_type
+            | None -> false)
+          [
+            (None, 16_000, "args: unknown");
+            (Some schema_bytes, schema_bytes, "property_1023?: string;");
+          ]);
+  check "upstream responses_api loadable_namespace_serializes"
+    (Spec.spec_to_json
+       (Spec.loadable_to_tool_spec
+          (Spec.Loadable_namespace
+             {
+               Spec.name = "mcp__codex_apps__calendar";
+               description = "Plan events";
+               tools =
+                 [
+                   Spec.Namespace_function
+                     {
+                       Spec.name = "create_event";
+                       description = "Create a calendar event.";
+                       strict = false;
+                       defer_loading = Some true;
+                       parameters = Spec.schema_object [] None None;
+                       output_schema = None;
+                     };
+                 ];
+             }))
+     = json_exn
+         {|{"type":"namespace","name":"mcp__codex_apps__calendar","description":"Plan events","tools":[{"type":"function","name":"create_event","description":"Create a calendar event.","strict":false,"defer_loading":true,"parameters":{"type":"object","properties":{}}}]}|});
+  (* ---- indirect_namespace_prefixes_tests ---- *)
+  let prefixes ?namespaces ?builtin ?servers () : Ns.indirect_description_prefixes
+      =
+    {
+      Ns.namespaces;
+      builtin_tool_namespaces = builtin;
+      mcp_servers = servers;
+    }
+  in
+  let cm_tool tool_name : Ns.code_mode_tool_definition =
+    { Ns.tool_name; description = "Tool guidance." }
+  in
+  check "upstream indirect plain_tools_join_functions_only_with_prefix"
+    (let fresh_tools () =
+       [
+         cm_tool (Spec.plain "plain");
+         cm_tool (Spec.namespaced "functions" "namespaced");
+       ]
+     in
+     let fresh_namespaces () =
+       [
+         ( "functions",
+           {
+             Ns.name = "functions";
+             description = "Original namespace guidance.";
+           } );
+       ]
+     in
+     let unchanged configured =
+       let tools = fresh_tools () in
+       let namespaces = fresh_namespaces () in
+       match
+         Ns.make_indirect configured ~namespaces:[] ~builtin_tools:[]
+       with
+       | Error _ -> false
+       | Ok resolved ->
+           let namespaces' =
+             Ns.apply_exec_prompt resolved tools namespaces
+           in
+           (match tools with
+            | [ plain; _ ] -> plain.Ns.tool_name = Spec.plain "plain"
+            | _ -> false)
+           && (match namespaces' with
+               | [ ("functions", entry) ] ->
+                   entry.Ns.description
+                   = "Original namespace guidance."
+               | _ -> false)
+     in
+     List.for_all unchanged
+       [
+         None;
+         Some (prefixes ());
+         Some (prefixes ~namespaces:[] ());
+         Some (prefixes ~namespaces:[ ("functions", " \n") ] ());
+         Some
+           (prefixes
+              ~namespaces:[ ("unavailable", "Unused guidance.") ]
+              ());
+       ]
+     &&
+     let tools = fresh_tools () in
+     let namespaces = fresh_namespaces () in
+     match
+       Ns.make_indirect
+         (Some
+            (prefixes
+               ~namespaces:[ ("functions", "Catalog guidance.") ]
+               ()))
+         ~namespaces:[] ~builtin_tools:[]
+     with
+     | Error _ -> false
+     | Ok resolved ->
+         let namespaces' = Ns.apply_exec_prompt resolved tools namespaces in
+         (match tools with
+          | [ plain; _ ] ->
+              plain.Ns.tool_name = Spec.namespaced "functions" "plain"
+          | _ -> false)
+         && (match namespaces' with
+             | [ ("functions", entry) ] ->
+                 entry.Ns.description
+                 = "Catalog guidance.\n\nOriginal namespace guidance."
+             | _ -> false)
+         &&
+         (* builtin-only prefix: header created, member
+            descriptions untouched, flat list untouched,
+            search coalesces under one prefixed header *)
+         let builtin_only =
+           prefixes ~builtin:[ ("functions", "Catalog guidance.") ] ()
+         in
+         (match
+            Ns.make_indirect (Some builtin_only) ~namespaces:[]
+              ~builtin_tools:[ Spec.plain "plain" ]
+          with
+          | Error _ -> false
+          | Ok resolved ->
+              let tools = fresh_tools () in
+              let namespaces' = Ns.apply_exec_prompt resolved tools [] in
+              let flat = fresh_tools () in
+              Ns.apply_code_mode resolved flat ~namespace_instructions:[];
+              let search =
+                Ns.apply_search resolved
+                  [
+                    Spec.Loadable_namespace
+                      {
+                        Spec.name = "functions";
+                        description = "Shared namespace.";
+                        tools =
+                          [
+                            Spec.Namespace_function
+                              {
+                                Spec.name = "plain";
+                                description = "Tool guidance.";
+                                strict = false;
+                                defer_loading = Some true;
+                                parameters =
+                                  Spec.schema_object [] None
+                                    (Some (Spec.Additional_bool false));
+                                output_schema = None;
+                              };
+                          ];
+                      };
+                  ]
+              in
+              (match namespaces' with
+               | [ ("functions", entry) ] ->
+                   entry.Ns.description = "Catalog guidance."
+               | _ -> false)
+              && List.for_all
+                   (fun (tool : Ns.code_mode_tool_definition) ->
+                     tool.Ns.description = "Tool guidance.")
+                   tools
+              && List.for_all
+                   (fun (tool : Ns.code_mode_tool_definition) ->
+                     tool.Ns.description = "Tool guidance.")
+                   flat
+              && (match search with
+                  | [ Spec.Loadable_namespace ns ] ->
+                      ns.Spec.description
+                      = "Catalog guidance.\n\nShared namespace."
+                      && (match ns.Spec.tools with
+                          | [ Spec.Namespace_function tool ] ->
+                              tool.Spec.description = "Tool guidance."
+                          | _ -> false)
+                  | _ -> false)
+              &&
+              (* shared server guidance agrees; different
+                 guidance conflicts with both sources named *)
+              let shared servers =
+                {
+                  builtin_only with
+                  Ns.mcp_servers = Some servers;
+                }
+              in
+              (match
+                 Ns.make_indirect
+                   (Some
+                      (shared [ ("calendar", " Catalog guidance. ") ]))
+                   ~namespaces:[ ("calendar", "functions") ]
+                   ~builtin_tools:[ Spec.plain "plain" ]
+               with
+               | Ok resolved ->
+                   let tools = fresh_tools () in
+                   (match Ns.apply_exec_prompt resolved tools [] with
+                    | [ ("functions", entry) ] ->
+                        entry.Ns.description = "Catalog guidance."
+                    | _ -> false)
+               | Error _ -> false)
+              && (match
+                    Ns.make_indirect
+                      (Some
+                         (shared
+                            [ ("calendar", "Different guidance.") ]))
+                      ~namespaces:[ ("calendar", "functions") ]
+                      ~builtin_tools:[ Spec.plain "plain" ]
+                  with
+                  | Error conflict ->
+                      Ns.conflict_message conflict
+                      = "Conflicting indirect description prefixes for \
+                         namespace `functions`: \
+                         `mcp_servers.calendar` and \
+                         `builtin_tool_namespaces.functions`"
+                  | Ok _ -> false)
+              && (match
+                    Ns.make_indirect
+                      (Some
+                         (prefixes ~namespaces:[ ("functions", " ") ]
+                            ~builtin:
+                              [ ("functions", "Catalog guidance.") ]
+                            ()))
+                      ~namespaces:[]
+                      ~builtin_tools:[ Spec.plain "plain" ]
+                  with
+                  | Error conflict ->
+                      Ns.conflict_message conflict
+                      = "Conflicting indirect description prefixes for \
+                         namespace `functions`: \
+                         `namespaces.functions` and \
+                         `builtin_tool_namespaces.functions`"
+                  | Ok _ -> false)));
+  check "upstream indirect flat_descriptions_trimmed_prefixes"
+    (match
+       Ns.make_indirect
+         (Some
+            (prefixes
+               ~namespaces:
+                 [ ("functions", " \nFunction guidance.\t ") ]
+               ()))
+         ~namespaces:[] ~builtin_tools:[]
+     with
+     | Error _ -> false
+     | Ok resolved ->
+         let tools =
+           [
+             {
+               Ns.tool_name = Spec.plain "inspect";
+               description = "Inspect.";
+             };
+           ]
+         in
+         Ns.apply_code_mode resolved tools ~namespace_instructions:[];
+         (match tools with
+          | [ tool ] ->
+              tool.Ns.description = "Function guidance.\n\nInspect."
+          | _ -> false));
+  check "upstream indirect matching_prefixes_cover_each_namespace_once"
+    (let apps = [ "gmail"; "calendar"; "drive"; "slack" ] in
+     let tools =
+       List.map
+         (fun app ->
+           {
+             Ns.tool_name =
+               Spec.namespaced ("mcp__codex_apps__" ^ app) "search";
+             description = "Search.";
+           })
+         apps
+     in
+     let namespaces =
+       List.map
+         (fun app -> ("codex_apps", "mcp__codex_apps__" ^ app))
+         apps
+       @ [
+           ("codex_apps", "mcp__codex_apps__gmail");
+           ("apps_alias", "mcp__codex_apps__gmail");
+         ]
+     in
+     match
+       Ns.make_indirect
+         (Some
+            (prefixes
+               ~namespaces:
+                 [ ("mcp__codex_apps__gmail", "App guidance.") ]
+               ~servers:
+                 [
+                   ("codex_apps", " App guidance. ");
+                   ("apps_alias", "App guidance.\n");
+                 ]
+               ()))
+         ~namespaces ~builtin_tools:[]
+     with
+     | Error _ -> false
+     | Ok resolved ->
+         Ns.apply_code_mode resolved tools ~namespace_instructions:[];
+         List.for_all
+           (fun (tool : Ns.code_mode_tool_definition) ->
+             tool.Ns.description = "App guidance.\n\nSearch.")
+           tools);
+  check "upstream indirect conflicting_ns_server_report_keys"
+    (List.for_all
+       (fun (namespace_prefix, server_prefix) ->
+         match
+           Ns.make_indirect
+             (Some
+                (prefixes
+                   ~namespaces:
+                     [ ("mcp__reports_one", namespace_prefix) ]
+                   ~servers:[ ("reports.one", server_prefix) ]
+                   ()))
+             ~namespaces:[ ("reports.one", "mcp__reports_one") ]
+             ~builtin_tools:[]
+         with
+         | Error conflict ->
+             let message = Ns.conflict_message conflict in
+             message
+             = "Conflicting indirect description prefixes for \
+                namespace `mcp__reports_one`: \
+                `namespaces.mcp__reports_one` and \
+                `mcp_servers.reports.one`"
+             && not (contains message "guidance")
+         | Ok _ -> false)
+       [
+         ("Namespace guidance.", "Server guidance.");
+         ("", "Server guidance.");
+         ("Namespace guidance.", " \n");
+       ]);
+  check "upstream indirect conflicting_servers_report_shared_namespace"
+    (match
+       Ns.make_indirect
+         (Some
+            (prefixes
+               ~servers:
+                 [
+                   ("reports.one", "First guidance.");
+                   ("reports.two", "Second guidance.");
+                 ]
+               ()))
+         ~namespaces:
+           [ ("reports.one", "shared"); ("reports.two", "shared") ]
+         ~builtin_tools:[]
+     with
+     | Error conflict ->
+         Ns.conflict_message conflict
+         = "Conflicting indirect description prefixes for namespace \
+            `shared`: `mcp_servers.reports.one` and \
+            `mcp_servers.reports.two`"
+     | Ok _ -> false);
+  (* ---- request_plugin_install_tests ---- *)
+  let connector_tool =
+    Mcp.Discoverable_connector
+      {
+        Mcp.id = "connector_calendar_example";
+        name = "Google Calendar";
+        description = Some "Plan events and schedules.";
+        install_url = Some "https://example.test/google-calendar";
+      }
+  in
+  check "upstream request_plugin_install elicitation_shape"
+    (let request =
+       Surface.build_request_plugin_install_elicitation_request
+         "Plan and reference events from your calendar" connector_tool
+         "request_plugin_install_connector-calendar"
+     in
+     request.Surface.message
+     = "Plan and reference events from your calendar"
+     && request.Surface.requested_schema
+        = json_exn {|{"type":"object","properties":{}}|}
+     && request.Surface.meta
+        = Some
+            (json_exn
+               {|{"codex_approval_kind":"tool_suggestion","persist":"always","tool_type":"connector","suggest_type":"install","suggest_reason":"Plan and reference events from your calendar","tool_id":"connector_calendar_example","tool_name":"Google Calendar","install_url":"https://example.test/google-calendar"}|}));
+  check "upstream request_plugin_install injects_plugin_metadata"
+    (let plugin =
+       Mcp.Discoverable_plugin
+         {
+           Mcp.id = "sample@openai-curated-remote";
+           remote_plugin_id = Some "plugins~Plugin_sample";
+           name = "Sample Plugin";
+           description = Some "Includes skills, MCP servers, and apps.";
+           has_skills = true;
+           mcp_server_names = [ "sample-docs" ];
+           app_connector_ids = [ "connector_calendar" ];
+         }
+     in
+     let request =
+       Surface.build_request_plugin_install_elicitation_request
+         "Use the sample plugin's skills and MCP server" plugin
+         "request_plugin_install_install-sample"
+     in
+     request.Surface.message
+     = "Use the sample plugin's skills and MCP server"
+     && request.Surface.requested_schema
+        = json_exn {|{"type":"object","properties":{}}|}
+     && request.Surface.meta
+        = Some
+            (json_exn
+               {|{"codex_approval_kind":"tool_suggestion","persist":"always","tool_type":"plugin","suggest_type":"install","suggest_reason":"Use the sample plugin's skills and MCP server","tool_id":"sample@openai-curated-remote","tool_name":"Sample Plugin","suggestion_id":"request_plugin_install_install-sample","remote_plugin_id":"plugins~Plugin_sample","app_connector_ids":["connector_calendar"]}|}));
+  check "upstream request_plugin_install meta_shape"
+    (let meta =
+       Surface.build_request_plugin_install_meta
+         "Find and reference emails from your inbox"
+         (Mcp.Discoverable_connector
+            {
+              Mcp.id = "connector_gmail_example";
+              name = "Gmail";
+              description = None;
+              install_url = Some "https://example.test/gmail";
+            })
+         "request_plugin_install_connector-gmail"
+     in
+     meta.Surface.codex_approval_kind = "tool_suggestion"
+     && meta.Surface.persist = "always"
+     && meta.Surface.tool_type = Mcp.Connector
+     && meta.Surface.suggest_type = Mcp.Install
+     && meta.Surface.suggest_reason
+        = "Find and reference emails from your inbox"
+     && meta.Surface.tool_id = "connector_gmail_example"
+     && meta.Surface.tool_name = "Gmail"
+     && meta.Surface.suggestion_id = None
+     && meta.Surface.install_url = Some "https://example.test/gmail"
+     && meta.Surface.remote_plugin_id = None
+     && meta.Surface.app_connector_ids = None);
+  (* ---- response_history inline tests ---- *)
+  let history_message role text : Surface.history_item =
+    {
+      Surface.role;
+      is_user_message = role = "user";
+      content =
+        [
+          (if role = "assistant" then Surface.History_output_text text
+           else Surface.History_input_text text);
+        ];
+    }
+  in
+  check "upstream response_history retains_tail_through_latest_user"
+    (Surface.retain_tail_from_last_n_user_messages
+       [
+         history_message "system" "system";
+         history_message "user" "old user";
+         history_message "assistant" "old assistant";
+         history_message "user" "previous user";
+         history_message "assistant" "previous assistant";
+         history_message "user" "current user";
+         history_message "assistant" "later assistant";
+       ]
+       2
+     = [
+         history_message "user" "previous user";
+         history_message "assistant" "previous assistant";
+         history_message "user" "current user";
+       ]
+     (* negative probes: zero count and no user message
+        retain nothing *)
+     && Surface.retain_tail_from_last_n_user_messages
+          [ history_message "user" "only" ] 0
+        = []
+     && Surface.retain_tail_from_last_n_user_messages
+          [ history_message "assistant" "only" ] 2
+        = []);
+  check "upstream response_history truncates_assistant_across_items"
+    (let long_assistant = String.make 16 'a' in
+     Surface.truncate_assistant_output_text_to_token_budget
+       [
+         history_message "user" "previous user";
+         history_message "assistant" long_assistant;
+         history_message "assistant" "after budget";
+         history_message "user" "current user";
+       ]
+       2
+     = [
+         history_message "user" "previous user";
+         history_message "assistant"
+           (Codex_tools.Codex_truncation.truncate_text long_assistant
+              (Codex_tools.Codex_truncation.Tokens 2));
+         history_message "user" "current user";
+       ]);
+  (* ---- json_schema types/compaction tests ---- *)
+  check "upstream json_schema serializes_encrypted_marker"
+    (Spec.schema_to_json
+       (Spec.with_encrypted
+          (Spec.schema_string (Some "Secret value")))
+     = json_exn
+         {|{"type":"string","description":"Secret value","encrypted":true}|});
+  check "upstream json_schema collapse_deep_traverses_children"
+    (let leaf =
+       {|{"type":"object","properties":{"leaf":{"type":"string"}}}|}
+     in
+     let nested =
+       Printf.sprintf
+         {|{"type":"object","properties":{"nested":%s}}|} leaf
+     in
+     let schema =
+       json_exn
+         (Printf.sprintf
+            {|{"type":"object","properties":{"object_parent":{"type":"object","properties":{"complex":%s,"scalar":{"type":"string"}}},"array_parent":{"type":"array","items":%s},"map_parent":{"type":"object","additionalProperties":%s},"union_parent":{"anyOf":[%s,{"type":"string"}]}}}|}
+            nested nested nested nested)
+     in
+     let collapsed =
+       Printf.sprintf
+         {|{"type":"object","properties":{"nested":{}}}|}
+     in
+     Schema.collapse_deep_schema_objects 0 schema
+     = json_exn
+         (Printf.sprintf
+            {|{"type":"object","properties":{"object_parent":{"type":"object","properties":{"complex":%s,"scalar":{"type":"string"}}},"array_parent":{"type":"array","items":%s},"map_parent":{"type":"object","additionalProperties":%s},"union_parent":{"anyOf":[%s,{"type":"string"}]}}}|}
+            collapsed collapsed collapsed collapsed));
+  (* ---- json_schema_policy_fixtures (synthetic schemas;
+     same preserved/pruned/dropped + compaction semantics,
+     upstream fixture data not vendored) ---- *)
+  check "upstream json_schema_policy fixtures_convert"
+    (let input_schema =
+       json_exn
+         {|{"type":"object","properties":{"name":{"type":"string","title":"Name"},"parent":{"$ref":"#/$defs/Parent"}},"$defs":{"Parent":{"type":"object","properties":{"id":{"type":"string"}}},"Unused":{"type":"object","properties":{"x":{"type":"string"}}}}}|}
+     in
+     let tool =
+       Surface.mcp_tool_to_responses_api_tool
+         (Spec.namespaced "fixture_source" "create_page")
+         (info_of "create_page" "Create a page" input_schema None)
+         None
+     in
+     let parameters = Spec.schema_to_json tool.Spec.parameters in
+     tool.Spec.name = "create_page"
+     && tool.Spec.description = "Create a page"
+     && not tool.Spec.strict
+     && pointer parameters [ "type" ] = Some (Json.String "object")
+     && (match pointer parameters [ "properties" ] with
+         | Some (Json.Object _) -> true
+         | _ -> false)
+     && pointer parameters [ "properties"; "name"; "type" ]
+        = Some (Json.String "string")
+     && pointer parameters [ "$defs"; "Parent"; "type" ]
+        = Some (Json.String "object")
+     && pointer parameters [ "$defs"; "Unused" ] = None
+     && pointer input_schema [ "properties"; "name"; "title" ] <> None
+     && pointer parameters [ "properties"; "name"; "title" ] = None);
+  check "upstream json_schema_policy oversized_triggers_compaction"
+    (let big_properties =
+       List.init 240 (fun index ->
+           ( Printf.sprintf "field_%d" index,
+             Json.Object [ ("type", Json.String "string") ] ))
+     in
+     let input_schema =
+       Json.Object
+         [
+           ("type", Json.String "object");
+           ("description", Json.String "Oversized root guidance.");
+           ( "properties",
+             Json.Object
+               [
+                 ( "parent",
+                   Json.Object
+                     [
+                       ("$ref", Json.String "#/$defs/Parent");
+                       ( "description",
+                         Json.String "Parent guidance." );
+                     ] );
+                 ( "children",
+                   Json.Object
+                     [
+                       ("type", Json.String "array");
+                       ( "items",
+                         Json.Object
+                           [ ("$ref", Json.String "#/$defs/Parent") ] );
+                     ] );
+                 ( "markdown",
+                   Json.Object [ ("type", Json.String "string") ] );
+                 ( "properties",
+                   Json.Object [ ("type", Json.String "object") ] );
+               ] );
+           ( "$defs",
+             Json.Object
+               [
+                 ( "Parent",
+                   Json.Object
+                     [
+                       ("type", Json.String "object");
+                       ("properties", Json.Object big_properties);
+                     ] );
+               ] );
+         ]
+     in
+     let input_bytes = String.length (Json.to_string input_schema) in
+     let tool =
+       Surface.mcp_tool_to_responses_api_tool
+         (Spec.namespaced "fixture_source" "create_page")
+         (info_of "create_page" "Create a page" input_schema None)
+         None
+     in
+     let parameters = Spec.schema_to_json tool.Spec.parameters in
+     String.length (Json.to_string parameters) < input_bytes
+     && pointer parameters [ "description" ] = None
+     && pointer parameters [ "properties"; "parent"; "description" ]
+        = None
+     && pointer parameters [ "$defs" ] = None
+     && pointer parameters [ "properties"; "parent" ]
+        = Some (Json.Object [])
+     && pointer parameters [ "properties"; "children"; "items" ]
+        = Some (Json.Object [])
+     && pointer parameters [ "properties"; "markdown"; "type" ]
+        = Some (Json.String "string")
+     && pointer parameters [ "properties"; "properties"; "type" ]
+        = Some (Json.String "object"));
+  (* ---- execpolicy amend tests (pure line/contents
+     semantics; the locked FS append itself is the sandbox
+     line's effect surface) ---- *)
+  let append_contents contents line =
+    EP.append_locked_line_contents contents line
+  in
+  check "upstream execpolicy amend appends_and_creates_directories"
+    (match EP.amend_allow_prefix_line [ "echo"; "Hello, world!" ] with
+     | Ok line ->
+         line
+         = "prefix_rule(pattern=[\"echo\", \"Hello, world!\"], \
+            decision=\"allow\")"
+         && append_contents "" line = Some (line ^ "\n")
+         && EP.policy_path_parent "rules/default.rules" = Some "rules"
+     | Error _ -> false);
+  check "upstream execpolicy amend without_duplicate_newline"
+    (let seed = "prefix_rule(pattern=[\"ls\"], decision=\"allow\")\n" in
+     match EP.amend_allow_prefix_line [ "echo"; "Hello, world!" ] with
+     | Ok line ->
+         append_contents seed line
+         = Some
+             (seed
+             ^ "prefix_rule(pattern=[\"echo\", \"Hello, world!\"], \
+                decision=\"allow\")\n")
+     | Error _ -> false);
+  check "upstream execpolicy amend inserts_missing_newline"
+    (let seed = "prefix_rule(pattern=[\"ls\"], decision=\"allow\")" in
+     match EP.amend_allow_prefix_line [ "echo"; "Hello, world!" ] with
+     | Ok line ->
+         append_contents seed line
+         = Some
+             (seed
+             ^ "\nprefix_rule(pattern=[\"echo\", \"Hello, world!\"], \
+                decision=\"allow\")\n")
+     | Error _ -> false);
+  check "upstream execpolicy amend appends_network_rule"
+    (match
+       EP.amend_network_rule_line "Api.GitHub.com" EP.Https EP.Allow
+         (Some "Allow https_connect access to api.github.com")
+     with
+     | Ok line ->
+         line
+         = "network_rule(host=\"api.github.com\", \
+            protocol=\"https\", decision=\"allow\", \
+            justification=\"Allow https_connect access to \
+            api.github.com\")"
+         && append_contents "" line = Some (line ^ "\n")
+     | Error _ -> false);
+  check "upstream execpolicy amend appends_prefix_and_network_rules"
+    (match
+       ( EP.amend_allow_prefix_line [ "curl" ],
+         EP.amend_network_rule_line "api.github.com" EP.Https EP.Allow
+           (Some "Allow https_connect access to api.github.com") )
+     with
+     | Ok prefix_line, Ok network_line -> (
+         match append_contents "" prefix_line with
+         | Some contents ->
+             append_contents contents network_line
+             = Some
+                 ("prefix_rule(pattern=[\"curl\"], \
+                   decision=\"allow\")\n"
+                 ^ "network_rule(host=\"api.github.com\", \
+                    protocol=\"https\", decision=\"allow\", \
+                    justification=\"Allow https_connect access to \
+                    api.github.com\")\n")
+         | None -> false)
+     | _ -> false);
+  check "upstream execpolicy amend rejects_wildcard_network_host"
+    (match
+       EP.amend_network_rule_line "*.example.com" EP.Https EP.Allow None
+     with
+     | Error error ->
+         EP.amend_error_display error
+         = "invalid network rule: invalid rule: network_rule host \
+            must be a specific host; wildcards are not allowed"
+     | Ok _ -> false);
+  (* sandbox_migration: banned allow rules stripped once;
+     prompt/deny and longer prefixes kept, case-insensitive
+     token match, network rules untouched, marker v1 *)
+  check "upstream execpolicy migration removes_banned_allow_once"
+    (let banned =
+       [ [ "cmd.exe"; "/k" ]; [ "git" ]; [ "pwsh"; "-ec" ]; [ "pwsh"; "-f" ] ]
+     in
+     let contents =
+       "prefix_rule(pattern=[\"git\"], decision=\"allow\")\n\
+        prefix_rule(pattern=[\"git\"], decision=\"prompt\")\n\
+        prefix_rule(pattern=[\"git\"], decision=\"deny\")\n\
+        prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\")\n\
+        prefix_rule(pattern=[\"CMD.EXE\", \"/K\"], decision=\"allow\")\n\
+        prefix_rule(pattern=[\"PWSH\", \"-EC\"], decision=\"allow\")\n\
+        prefix_rule(pattern=[\"PwSh\", \"-F\"], decision=\"allow\")\n\
+        network_rule(host=\"api.github.com\", protocol=\"https\", \
+        decision=\"allow\")\n"
+     in
+     EP.strip_banned_allow_rules contents banned
+     = "prefix_rule(pattern=[\"git\"], decision=\"prompt\")\n\
+        prefix_rule(pattern=[\"git\"], decision=\"deny\")\n\
+        prefix_rule(pattern=[\"git\", \"status\"], decision=\"allow\")\n\
+        network_rule(host=\"api.github.com\", protocol=\"https\", \
+        decision=\"allow\")\n"
+     && EP.migration_marker_contents = "v1\n"
+     && EP.migration_marker_filename = ".sandbox_migration");
+  (* image_detail sanitize + output_schema remaining
+     cases (companion section pins normalize/materialize) *)
+  check "upstream image_detail sanitize_original_falls_back_high"
+    (let items =
+       [
+         Surface.Output_text_item "header";
+         Surface.Output_image_item
+           {
+             image_url = "data:image/png;base64,AAA";
+             detail = Some Extra.Original;
+           };
+         Surface.Output_image_item
+           {
+             image_url = "data:image/png;base64,BBB";
+             detail = Some Extra.Low;
+           };
+       ]
+     in
+     Surface.sanitize_original_image_detail ~can_request_original:false
+       items
+     = [
+         Surface.Output_text_item "header";
+         Surface.Output_image_item
+           {
+             image_url = "data:image/png;base64,AAA";
+             detail = Some Extra.High;
+           };
+         Surface.Output_image_item
+           {
+             image_url = "data:image/png;base64,BBB";
+             detail = Some Extra.Low;
+           };
+       ]
+     && Surface.sanitize_original_image_detail
+          ~can_request_original:true items
+        = items);
+  check "upstream output_schema lazy_materialized_compare_both_ways"
+    (let populated =
+       match
+         json_exn
+           {|{"type":"object","properties":{"result":{"type":"string"}}}|}
+       with
+       | Json.Object fields -> fields
+       | _ -> []
+     in
+     List.for_all
+       (fun structured_content ->
+         let lazy_schema =
+           Surface.tool_output_schema_from_mcp_output_schema
+             structured_content
+         in
+         let materialized =
+           Surface.tool_output_schema_of_value
+             (Surface.tool_output_schema_to_value lazy_schema)
+         in
+         let different =
+           Surface.tool_output_schema_of_value
+             (match Surface.tool_output_schema_to_value lazy_schema with
+              | Json.Object fields ->
+                  Json.Object
+                    (List.map
+                       (fun (key, value) ->
+                         if key = "properties" then
+                           match value with
+                           | Json.Object props ->
+                               ( key,
+                                 Json.Object
+                                   (List.map
+                                      (fun (name, schema) ->
+                                        if name = "structuredContent"
+                                        then
+                                          ( name,
+                                            json_exn
+                                              {|{"type":"null"}|} )
+                                        else (name, schema))
+                                      props) )
+                           | other -> (key, other)
+                         else (key, value))
+                       fields)
+              | other -> other)
+         in
+         Surface.tool_output_schema_equal materialized lazy_schema
+         && Surface.tool_output_schema_equal lazy_schema materialized
+         && not (Surface.tool_output_schema_equal different lazy_schema)
+         && not (Surface.tool_output_schema_equal lazy_schema different)
+         && Surface.tool_output_schema_into_value lazy_schema
+            = Surface.tool_output_schema_into_value materialized)
+       [ None; Some []; Some populated ]);
+  check "upstream output_schema consuming_unique_reuses_storage"
+    (let value = json_exn {|{"description":"An output schema"}|} in
+     let schema = Surface.tool_output_schema_of_value value in
+     Surface.tool_output_schema_into_value schema == value);
+  (* ---- wiring reachability + negative probes (standing
+     criteria): every tool spec kind converts or is
+     explicitly non-nested, exec/wait never nested,
+     execpolicy forbidden binds under allow-all heuristic,
+     apply_patch checked_directory fails closed ---- *)
+  check "round87 wiring spec_kinds_reach_code_mode_or_excluded"
+    (let function_spec = fn_tool "probe_tool" "Probe" in
+     Surface.tool_spec_to_code_mode_tool_definition function_spec <> None
+     && Surface.tool_spec_to_code_mode_tool_definition
+          (Spec.Freeform
+             {
+               Spec.name = "exec";
+               description = "Run code";
+               defer_loading = None;
+               format =
+                 {
+                   Spec.format_type = "grammar";
+                   syntax = "lark";
+                   definition = "start: \"exec\"";
+                 };
+             })
+        = None
+     && Surface.collect_code_mode_tool_definitions
+          [
+            Spec.Web_search
+              {
+                external_web_access = None;
+                indexed_web_access = None;
+                filters = None;
+                user_location = None;
+                search_context_size = None;
+                search_content_types = None;
+              };
+          ]
+          Runtime.default_schema_options Runtime.Legacy
+        = []);
+  check "round87 negative probe execpolicy forbidden binds"
+    (let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \"forbidden\", \
+            justification = \"destructive command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         (EP.policy_check ~windows:false policy
+            [ "rm"; "-rf"; "/some/important/folder" ]
+            (fun _ -> EP.Allow))
+           .EP.evaluation_decision
+         = EP.Forbidden);
+  check "round87 negative probe apply_patch directory fail_closed"
+    (match Patch.checked_directory "/nonexistent-occx-r87-dir-xyz" with
+     | Error _ -> true
+     | Ok _ -> false)
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
