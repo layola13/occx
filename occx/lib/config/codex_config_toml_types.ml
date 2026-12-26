@@ -3251,22 +3251,38 @@ and check_value path check value =
         err path "tui.mouse_scroll_speed must be a finite positive number"
       else Ok ()
   | FMouseScrollSpeed, v -> invalid_type path v "f64"
-  | FStatusLineProvider, T.String _ -> Ok ()
+  (* StatusLineSelection is #[serde(untagged)]
+     Builtin(BuiltinStatusLine) / Mcp(StatusLineProviderId)
+     (round 82): only "default" (or its datetime spelling)
+     decodes the builtin arm and only a strict {server,
+     tool} table -- StatusLineProviderId carries a real
+     deny_unknown_fields, datetime spellings decode as
+     strings -- decodes the provider arm; every other
+     shape or inner failure is swallowed into the untagged
+     wording.  Previously any string was accepted, a bad
+     table was "struct StatusLineProviderSelection", and
+     datetime server / tool spellings were rejected. *)
+  | FStatusLineProvider, (T.String "default" | T.Datetime ("default", _))
+    ->
+      Ok ()
   | FStatusLineProvider, T.Table fields ->
-      if
-        List.length fields = 2
-        && (match List.assoc_opt "server" fields with
-            | Some (T.String _) -> true
-            | _ -> false)
-        && (match List.assoc_opt "tool" fields with
-            | Some (T.String _) -> true
-            | _ -> false)
-      then Ok ()
+      let rec go seen = function
+        | [] -> List.mem "server" seen && List.mem "tool" seen
+        | (k, v) :: rest ->
+            (k = "server" || k = "tool")
+            && (not (List.mem k seen))
+            && (match v with T.String _ | T.Datetime _ -> true | _ -> false)
+            && go (k :: seen) rest
+      in
+      if go [] fields then Ok ()
       else
         err path
-          "invalid type: map, expected struct StatusLineProviderSelection"
-  | FStatusLineProvider, v ->
-      invalid_type path v "enum StatusLineSelection"
+          "data did not match any variant of untagged enum \
+           StatusLineSelection"
+  | FStatusLineProvider, _ ->
+      err path
+        "data did not match any variant of untagged enum \
+         StatusLineSelection"
   | FEnum variants, T.String s ->
       if List.mem s variants then Ok ()
       else unknown_variant path s variants
@@ -3839,10 +3855,15 @@ and check_value path check value =
   | FStructMapOf (struct_name, _, _), v ->
       invalid_type path v ("struct " ^ struct_name)
   | FFlattenIntMap expected, T.Table entries ->
-      (* flatten map: serde_path_to_error stops at the parent *)
+      (* ModelAvailabilityNuxConfig.shown_count is the sole
+         FFlattenIntMap use: a flatten HashMap, so
+         serde_path_to_error stops at the parent, and a
+         non-table is the struct wording, not "a map"
+         (round 82) *)
       check_map_values path entries (fun _k v ->
           check_value path (FInt expected) v)
-  | FFlattenIntMap _, v -> invalid_type path v "a map"
+  | FFlattenIntMap _, v ->
+      invalid_type path v "struct ModelAvailabilityNuxConfig"
   | FWebSearchTool, T.Boolean _ -> Ok ()
   | FWebSearchTool, T.Table entries ->
       let fields =
@@ -5242,7 +5263,8 @@ let validate_field root (key, value) =
    the nested config-TOML structs plus projects /
    forced_chatgpt_workspace_id; round 80: tools / audio /
    realtime; round 81: agents / notice /
-   sandbox_workspace_write) are duplicate-field errors
+   sandbox_workspace_write; round 82: analytics / feedback /
+   windows / tui) are duplicate-field errors
    before the second value decodes, as serde's generated
    visitor does; previously both sightings were checked and
    extraction kept the first.  An ill-typed first sighting
@@ -5266,6 +5288,10 @@ let nested_config_root_fields =
     "agents";
     "notice";
     "sandbox_workspace_write";
+    "analytics";
+    "feedback";
+    "windows";
+    "tui";
   ]
 
 let validate_fields_in_document_order root entries =

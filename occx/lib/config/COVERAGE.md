@@ -10957,3 +10957,96 @@ the consumer; duplicated ConfigToml root fields outside
 the pinned clusters keep their existing checked-twice /
 first-wins extraction behaviour pending their own pins;
 schemars shapes stay with the schema track.
+
+## Completeness deepening round 82 (2026-12-26)
+
+Registry unchanged this round (unit-surface files' check
+names untouched; one upstream-unit expectation updated to
+the untagged wording below; counts from the test run):
+the six unit-surface files register 640 check names, all
+unique (upstream 147, requirements 160, loader 92, misc
+135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check
+names (366 total).  One new semantic file
+(codex_config_tui_auxiliary_toml.ml, 513 lines).
+
+Cluster: config/src/types.rs WindowsToml /
+AnalyticsConfigToml / FeedbackConfigToml / Notifications /
+TuiNotificationSettings / ModelAvailabilityNuxConfig /
+QuickDial / StatusLineProviderId / StatusLineSelection /
+BuiltinStatusLine typed serde surface (previously only
+the generic field-check table).  Exact pins in three new
+checks (~140 assertion arms: empty tables decode to the
+derived defaults incl. materialized Enabled(true) / Auto /
+Unfocused notification settings; full windows / analytics /
+feedback / notification tables incl. datetime sandbox
+spelling, renamed notification keys with the Rust field
+names ignored as unknown, unknown keys ignored repeated
+and ill-typed; duplicated known fields at every struct
+before the second value with ill-typed-first precedence;
+non-table struct wording for all seven structs;
+Notifications untagged boolean / custom-list / empty-list
+arms with bare-string, mixed-list, table and integer
+shapes swallowed into the untagged wording; nux flatten
+map sorted last-wins with every sighting decoded and u32
+edges; QuickDial required input with present-field errors
+beating missing, presets BTreeMap sorted last-wins, and
+validate empty / unicode-whitespace-only / shell-prefix /
+8,000-byte arms in upstream order; StatusLineProviderId
+real deny_unknown_fields wording, missing server / tool
+in declaration order, duplicate and ill-typed fields;
+BuiltinStatusLine single-variant unknown-variant wording;
+StatusLineSelection untagged builtin / datetime-default /
+strict provider table with bogus-string, unknown / missing
+/ duplicated provider fields and integer / list / boolean
+shapes all swallowed; encode declaration order with None
+skipping and materialized notification settings always
+encoding, decode/encode round-trips; derived Debug for
+every struct and untagged variant; wiring through
+Ty.decode for the valid full cluster document, per-field
+path + message pins incl. profiles.*.analytics / windows,
+flattened notification keys at the tui path with a direct
+theme error beating an earlier buffered notifications
+error, duplicated analytics / feedback / windows / tui
+root fields before the second value with ill-typed-first
+precedence, and extractor strictness below).
+
+Production fixes from the deepened pins: the
+status_line_provider field check accepted any string
+(only "default" decodes upstream), reported a bad
+provider table as "struct StatusLineProviderSelection"
+instead of the untagged StatusLineSelection wording,
+rejected datetime server / tool spellings, and worded
+other shapes as "enum StatusLineSelection" (now the full
+untagged semantics); a non-table model_availability_nux
+was "a map" instead of "struct
+ModelAvailabilityNuxConfig"; and duplicated analytics /
+feedback / windows / tui fields at the ConfigToml root
+were checked twice and extracted first-wins instead of
+duplicate-field.  The typed decode/encode/Debug/Default/
+validate bodies had no exact struct-level bodies; all
+added in the new file with upstream semantics, reusing
+the round-73 WindowsSandboxModeToml and round-75
+NotificationMethod / NotificationCondition bodies.  One
+upstream-unit expectation updated to the untagged wording
+(check names and counts unchanged).
+
+ococ overlap registration (registration only, no
+linking): ococ has no windows / analytics / feedback /
+TUI-auxiliary config-TOML struct surface.  Nothing
+verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 366, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered, 0
+blocked.  Long tail, honestly: the Tui struct itself
+(effects / rendering / keymap / scalar fields) and the
+single-digit preset slot rule stay with their consumers
+pending their own pins; HashMap shown_count order is
+canonical sorted here as it is not observable upstream;
+duplicated ConfigToml root fields outside the pinned
+clusters keep their existing checked-twice / first-wins
+extraction behaviour pending their own pins; schemars
+shapes stay with the schema track.

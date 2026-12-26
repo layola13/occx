@@ -2555,10 +2555,12 @@ let () =
      &&
      match load_in home ~packaged ~strict:true () with
      | Error e ->
-         (* upstream diagnostic: (path, range.start.line) = (path, 2) *)
+         (* upstream diagnostic: (path, range.start.line) = (path, 2);
+            round 82: StatusLineSelection is untagged, so the
+            message is the untagged wording, not "expected enum" *)
          e
          = packaged
-           ^ ":2:24: invalid type: integer `42`, expected enum \
+           ^ ":2:24: data did not match any variant of untagged enum \
               StatusLineSelection\n  |\n2 | status_line_provider = 42\n\
               \  |                        ^^"
      | Ok _ -> false);

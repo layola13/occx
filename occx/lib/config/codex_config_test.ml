@@ -24640,5 +24640,729 @@ all "inv" (fun src -> err src = gateway_err)
             | None -> false)
         | Error _ -> false));
 
+  check "round82 windows analytics feedback notifications decode wording"
+    (let module A = Codex_config.Codex_config_tui_auxiliary_toml in
+     let module Mode = Codex_config.Codex_config_mode_enums_toml in
+     let module TE = Codex_config.Codex_config_tui_tools_enums_toml in
+     let table entries = T.Table entries in
+     (* empty tables decode to the derived defaults *)
+     A.decode_windows_toml (table []) = Ok A.default_windows_toml
+     && A.decode_analytics_config_toml (table [])
+        = Ok A.default_analytics_config_toml
+     && A.decode_feedback_config_toml (table [])
+        = Ok A.default_feedback_config_toml
+     && A.decode_tui_notification_settings (table [])
+        = Ok A.default_tui_notification_settings
+     && A.default_notifications = A.Enabled true
+     && A.default_tui_notification_settings.A.tns_method
+        = TE.Notification_auto
+     && A.default_tui_notification_settings.A.tns_condition
+        = TE.Unfocused
+     (* full tables, datetime enum spelling, unknown ignored *)
+     && A.decode_windows_toml
+          (table
+             [
+               ("allow_mxc", T.Boolean false);
+               ("sandbox", T.Datetime ("mxc", T.Local_date));
+               ("bogus", T.Integer 1L);
+               ("bogus", T.String "x");
+             ])
+        = Ok
+            {
+              A.wt_sandbox = Some Mode.Sandbox_mxc;
+              wt_allow_mxc = Some false;
+            }
+     && A.decode_analytics_config_toml
+          (table [ ("enabled", T.Boolean false); ("bogus", T.Integer 1L) ])
+        = Ok { A.an_enabled = Some false }
+     && A.decode_feedback_config_toml
+          (table [ ("enabled", T.Boolean true) ])
+        = Ok { A.fb_enabled = Some true }
+     (* shape / ill-typed / unknown-variant wordings *)
+     && A.decode_windows_toml (T.Boolean true)
+        = Error "invalid type: boolean `true`, expected struct WindowsToml"
+     && A.decode_analytics_config_toml (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected struct AnalyticsConfigToml"
+     && A.decode_feedback_config_toml (T.Array [])
+        = Error "invalid type: sequence, expected struct FeedbackConfigToml"
+     && A.decode_windows_toml (table [ ("sandbox", T.String "bogus") ])
+        = Error
+            "unknown variant `bogus`, expected one of `elevated`, \
+             `unelevated`, `mxc`"
+     && A.decode_windows_toml (table [ ("allow_mxc", T.String "yes") ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && A.decode_analytics_config_toml
+          (table [ ("enabled", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a boolean"
+     (* duplicated known fields before the second value *)
+     && A.decode_windows_toml
+          (table
+             [
+               ("sandbox", T.String "elevated");
+               ("sandbox", T.Integer 1L);
+             ])
+        = Error "duplicate field `sandbox`"
+     && A.decode_windows_toml
+          (table
+             [
+               ("allow_mxc", T.String "yes");
+               ("allow_mxc", T.Boolean true);
+             ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && A.decode_feedback_config_toml
+          (table
+             [ ("enabled", T.Boolean true); ("enabled", T.Boolean false) ])
+        = Error "duplicate field `enabled`"
+     (* Notifications untagged arms *)
+     && A.decode_notifications (T.Boolean false) = Ok (A.Enabled false)
+     && A.decode_notifications
+          (T.Array
+             [ T.String "agent-turn-complete"; T.Datetime ("2026-01-02", T.Local_date) ])
+        = Ok (A.Custom [ "agent-turn-complete"; "2026-01-02" ])
+     && A.decode_notifications (T.Array []) = Ok (A.Custom [])
+     && A.decode_notifications (T.String "bogus")
+        = Error
+            "data did not match any variant of untagged enum Notifications"
+     && A.decode_notifications (T.Array [ T.String "x"; T.Integer 1L ])
+        = Error
+            "data did not match any variant of untagged enum Notifications"
+     && A.decode_notifications (table [])
+        = Error
+            "data did not match any variant of untagged enum Notifications"
+     && A.decode_notifications (T.Integer 1L)
+        = Error
+            "data did not match any variant of untagged enum Notifications"
+     (* notification settings: renamed keys, defaults materialize *)
+     && A.decode_tui_notification_settings
+          (table
+             [
+               ("notifications", T.Array [ T.String "foo" ]);
+               ("notification_method", T.String "bel");
+               ("notification_condition", T.String "always");
+               (* Rust field names are unknown keys, ignored *)
+               ("method", T.Integer 1L);
+               ("condition", T.Integer 1L);
+             ])
+        = Ok
+            {
+              A.tns_notifications = A.Custom [ "foo" ];
+              tns_method = TE.Bel;
+              tns_condition = TE.Condition_always;
+            }
+     && A.decode_tui_notification_settings
+          (table [ ("notification_method", T.String "bogus") ])
+        = Error
+            "unknown variant `bogus`, expected one of `auto`, `osc9`, \
+             `osc777`, `bel`"
+     && A.decode_tui_notification_settings
+          (table [ ("notifications", T.String "bogus") ])
+        = Error
+            "data did not match any variant of untagged enum Notifications"
+     && A.decode_tui_notification_settings
+          (table
+             [
+               ("notifications", T.Boolean true);
+               ("notifications", T.String "bogus");
+             ])
+        = Error "duplicate field `notifications`"
+     && A.decode_tui_notification_settings
+          (table
+             [
+               ("notification_condition", T.String "always");
+               ("notification_condition", T.String "unfocused");
+             ])
+        = Error "duplicate field `notification_condition`"
+     && A.decode_tui_notification_settings (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             TuiNotificationSettings");
+
+  check "round82 nux quickdial statusline decode encode validate"
+    (let module A = Codex_config.Codex_config_tui_auxiliary_toml in
+     let table entries = T.Table entries in
+     let untagged =
+       Error
+         "data did not match any variant of untagged enum \
+          StatusLineSelection"
+     in
+     (* ModelAvailabilityNuxConfig flatten map *)
+     A.decode_model_availability_nux_config (table [])
+     = Ok A.default_model_availability_nux_config
+     && A.decode_model_availability_nux_config
+          (table
+             [
+               ("gpt-foo", T.Integer 2L);
+               ("gpt-bar", T.Integer 4L);
+               ("gpt-foo", T.Integer 4294967295L);
+             ])
+        = Ok
+            {
+              A.man_shown_count =
+                [ ("gpt-bar", 4L); ("gpt-foo", 4294967295L) ];
+            }
+     && A.decode_model_availability_nux_config
+          (table [ ("gpt-foo", T.Integer 0L) ])
+        = Ok { A.man_shown_count = [ ("gpt-foo", 0L) ] }
+     && A.decode_model_availability_nux_config
+          (table
+             [ ("gpt-foo", T.String "yes"); ("gpt-foo", T.Integer 1L) ])
+        = Error "invalid type: string \"yes\", expected u32"
+     && A.decode_model_availability_nux_config
+          (table [ ("gpt-foo", T.Integer 4294967296L) ])
+        = Error "invalid value: integer `4294967296`, expected u32"
+     && A.decode_model_availability_nux_config
+          (table [ ("gpt-foo", T.Integer (-1L)) ])
+        = Error "invalid value: integer `-1`, expected u32"
+     && A.decode_model_availability_nux_config (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected struct \
+             ModelAvailabilityNuxConfig"
+     (* QuickDial required input, unknown ignored, duplicates *)
+     && A.decode_quick_dial
+          (table
+             [
+               ("label", T.Datetime ("2026-01-02", T.Local_date));
+               ("input", T.String "hi");
+               ("bogus", T.Integer 1L);
+               ("bogus", T.Boolean true);
+             ])
+        = Ok { A.qd_input = "hi"; qd_label = Some "2026-01-02" }
+     && A.decode_quick_dial (table [ ("label", T.String "x") ])
+        = Error "missing field `input`"
+     && A.decode_quick_dial (table [ ("label", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a string"
+     && A.decode_quick_dial
+          (table
+             [ ("input", T.String "a"); ("input", T.Integer 1L) ])
+        = Error "duplicate field `input`"
+     && A.decode_quick_dial (T.String "hi")
+        = Error "invalid type: string \"hi\", expected struct QuickDial"
+     && A.decode_quick_dials
+          (table
+             [
+               ("2", table [ ("input", T.String "two") ]);
+               ("1", table [ ("input", T.String "one") ]);
+               ("2", table [ ("input", T.String "dos") ]);
+             ])
+        = Ok
+            [
+              ("1", { A.qd_input = "one"; qd_label = None });
+              ("2", { A.qd_input = "dos"; qd_label = None });
+            ]
+     && A.decode_quick_dials
+          (table
+             [
+               ("1", table [ ("label", T.String "x") ]);
+               ("1", table [ ("input", T.String "one") ]);
+             ])
+        = Error "missing field `input`"
+     && A.decode_quick_dials (T.Array [])
+        = Error "invalid type: sequence, expected a map"
+     && A.decode_quick_dials (table [ ("1", T.String "hi") ])
+        = Error "invalid type: string \"hi\", expected struct QuickDial"
+     (* QuickDial::validate order and byte limit *)
+     && A.validate_quick_dial { A.qd_input = "hi"; qd_label = None }
+        = Ok ()
+     && A.validate_quick_dial { A.qd_input = "  \t\n"; qd_label = None }
+        = Error "Preset input cannot be empty."
+     && A.validate_quick_dial
+          { A.qd_input = "\xc2\xa0\xe3\x80\x80"; qd_label = None }
+        = Error "Preset input cannot be empty."
+     && A.validate_quick_dial { A.qd_input = "  !ls"; qd_label = None }
+        = Error
+            "Presets support prompts and slash commands, not shell \
+             commands."
+     && A.validate_quick_dial
+          { A.qd_input = String.make 8000 'x'; qd_label = None }
+        = Ok ()
+     && A.validate_quick_dial
+          { A.qd_input = String.make 8001 'x'; qd_label = None }
+        = Error "Preset input cannot exceed 8,000 UTF-8 bytes."
+     && A.validate_quick_dial
+          { A.qd_input = "!" ^ String.make 8000 'x'; qd_label = None }
+        = Error
+            "Presets support prompts and slash commands, not shell \
+             commands."
+     (* StatusLineProviderId deny_unknown_fields *)
+     && A.decode_status_line_provider_id
+          (table
+             [
+               ("tool", T.Datetime ("2026-01-02", T.Local_date));
+               ("server", T.String "srv");
+             ])
+        = Ok { A.slp_server = "srv"; slp_tool = "2026-01-02" }
+     && A.decode_status_line_provider_id
+          (table
+             [
+               ("server", T.String "srv");
+               ("bogus", T.Integer 1L);
+             ])
+        = Error "unknown field `bogus`, expected `server` or `tool`"
+     && A.decode_status_line_provider_id (table [])
+        = Error "missing field `server`"
+     && A.decode_status_line_provider_id
+          (table [ ("server", T.String "srv") ])
+        = Error "missing field `tool`"
+     && A.decode_status_line_provider_id
+          (table
+             [
+               ("server", T.String "a");
+               ("server", T.String "b");
+               ("tool", T.String "t");
+             ])
+        = Error "duplicate field `server`"
+     && A.decode_status_line_provider_id
+          (table
+             [ ("server", T.Integer 1L); ("tool", T.String "t") ])
+        = Error "invalid type: integer `1`, expected a string"
+     && A.decode_status_line_provider_id (T.String "default")
+        = Error
+            "invalid type: string \"default\", expected struct \
+             StatusLineProviderId"
+     (* BuiltinStatusLine derive enum *)
+     && A.decode_builtin_status_line (T.String "default")
+        = Ok A.Builtin_default
+     && A.decode_builtin_status_line
+          (T.Datetime ("default", T.Local_date))
+        = Ok A.Builtin_default
+     && A.decode_builtin_status_line (T.String "bogus")
+        = Error "unknown variant `bogus`, expected `default`"
+     && A.decode_builtin_status_line (T.Integer 1L)
+        = Error "invalid type: integer `1`, expected enum BuiltinStatusLine"
+     (* StatusLineSelection untagged swallowing *)
+     && A.decode_status_line_selection (T.String "default")
+        = Ok (A.Builtin A.Builtin_default)
+     && A.decode_status_line_selection
+          (T.Datetime ("default", T.Local_date))
+        = Ok (A.Builtin A.Builtin_default)
+     && A.decode_status_line_selection
+          (table
+             [ ("server", T.String "srv"); ("tool", T.String "t") ])
+        = Ok (A.Mcp { A.slp_server = "srv"; slp_tool = "t" })
+     && A.decode_status_line_selection (T.String "bogus") = untagged
+     && A.decode_status_line_selection (T.String "Default") = untagged
+     && A.decode_status_line_selection
+          (table
+             [
+               ("server", T.String "srv");
+               ("tool", T.String "t");
+               ("bogus", T.Integer 1L);
+             ])
+        = untagged
+     && A.decode_status_line_selection
+          (table [ ("server", T.String "srv") ])
+        = untagged
+     && A.decode_status_line_selection
+          (table
+             [
+               ("server", T.String "a");
+               ("server", T.String "b");
+               ("tool", T.String "t");
+             ])
+        = untagged
+     && A.decode_status_line_selection (T.Integer 1L) = untagged
+     && A.decode_status_line_selection (T.Array []) = untagged
+     && A.decode_status_line_selection (T.Boolean true) = untagged
+     (* encode declaration order, None skipping, round-trips *)
+     && A.encode_windows_toml A.default_windows_toml = table []
+     && A.encode_analytics_config_toml A.default_analytics_config_toml
+        = table []
+     && A.encode_feedback_config_toml { A.fb_enabled = Some false }
+        = table [ ("enabled", T.Boolean false) ]
+     && (match
+           A.decode_windows_toml
+             (table
+                [
+                  ("allow_mxc", T.Boolean true);
+                  ("sandbox", T.String "unelevated");
+                ])
+         with
+        | Ok config ->
+            A.encode_windows_toml config
+            = table
+                [
+                  ("sandbox", T.String "unelevated");
+                  ("allow_mxc", T.Boolean true);
+                ]
+            && A.decode_windows_toml (A.encode_windows_toml config)
+               = Ok config
+        | Error _ -> false)
+     && A.encode_notifications A.default_notifications = T.Boolean true
+     && A.encode_notifications (A.Custom [ "foo" ])
+        = T.Array [ T.String "foo" ]
+     && A.encode_tui_notification_settings
+          A.default_tui_notification_settings
+        = table
+            [
+              ("notifications", T.Boolean true);
+              ("notification_method", T.String "auto");
+              ("notification_condition", T.String "unfocused");
+            ]
+     && A.encode_model_availability_nux_config
+          {
+            A.man_shown_count = [ ("gpt-foo", 2L); ("gpt-bar", 4L) ];
+          }
+        = table [ ("gpt-bar", T.Integer 4L); ("gpt-foo", T.Integer 2L) ]
+     && A.encode_quick_dial { A.qd_input = "hi"; qd_label = None }
+        = table [ ("input", T.String "hi") ]
+     && A.encode_quick_dials
+          [
+            ("2", { A.qd_input = "two"; qd_label = Some "t" });
+            ("1", { A.qd_input = "one"; qd_label = None });
+          ]
+        = table
+            [
+              ("1", table [ ("input", T.String "one") ]);
+              ( "2",
+                table
+                  [
+                    ("input", T.String "two"); ("label", T.String "t");
+                  ] );
+            ]
+     && A.encode_status_line_selection (A.Builtin A.Builtin_default)
+        = T.String "default"
+     && A.encode_status_line_selection
+          (A.Mcp { A.slp_server = "srv"; slp_tool = "t" })
+        = table [ ("server", T.String "srv"); ("tool", T.String "t") ]
+     && A.decode_status_line_selection
+          (A.encode_status_line_selection
+             (A.Mcp { A.slp_server = "srv"; slp_tool = "t" }))
+        = Ok (A.Mcp { A.slp_server = "srv"; slp_tool = "t" })
+     (* derived Debug *)
+     && A.windows_toml_debug A.default_windows_toml
+        = "WindowsToml { sandbox: None, allow_mxc: None }"
+     && A.analytics_config_toml_debug { A.an_enabled = Some false }
+        = "AnalyticsConfigToml { enabled: Some(false) }"
+     && A.feedback_config_toml_debug A.default_feedback_config_toml
+        = "FeedbackConfigToml { enabled: None }"
+     && A.notifications_debug (A.Custom [ "foo"; "bar" ])
+        = "Custom([\"foo\", \"bar\"])"
+     && A.tui_notification_settings_debug
+          A.default_tui_notification_settings
+        = "TuiNotificationSettings { notifications: Enabled(true), \
+           method: Auto, condition: Unfocused }"
+     && A.model_availability_nux_config_debug
+          { A.man_shown_count = [ ("gpt-foo", 2L) ] }
+        = "ModelAvailabilityNuxConfig { shown_count: {\"gpt-foo\": 2} }"
+     && A.quick_dial_debug { A.qd_input = "hi"; qd_label = None }
+        = "QuickDial { input: \"hi\", label: None }"
+     && A.status_line_selection_debug
+          (A.Mcp { A.slp_server = "srv"; slp_tool = "t" })
+        = "Mcp(StatusLineProviderId { server: \"srv\", tool: \"t\" })"
+     && A.status_line_selection_debug (A.Builtin A.Builtin_default)
+        = "Builtin(Default)");
+
+  check "round82 tui auxiliary wiring extractor strictness"
+    (let table entries = T.Table entries in
+     let err entries =
+       match Ty.decode (table entries) with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let ok entries =
+       match Ty.decode (table entries) with Ok _ -> true | Error _ -> false
+     in
+     let untagged =
+       "data did not match any variant of untagged enum \
+        StatusLineSelection"
+     in
+     (* valid full cluster document, both selection arms *)
+     ok
+       [
+         ("analytics", table [ ("enabled", T.Boolean false) ]);
+         ("feedback", table [ ("enabled", T.Boolean true) ]);
+         ( "windows",
+           table
+             [
+               ("sandbox", T.String "elevated");
+               ("allow_mxc", T.Boolean false);
+               ("bogus", T.Integer 1L);
+               ("bogus", T.String "x");
+             ] );
+         ( "tui",
+           table
+             [
+               ("notifications", T.Array [ T.String "foo" ]);
+               ("notification_method", T.String "bel");
+               ("notification_condition", T.String "always");
+               ("status_line_provider", T.String "default");
+               ( "presets",
+                 table
+                   [
+                     ( "1",
+                       table
+                         [
+                           ("input", T.String "hi");
+                           ("bogus", T.Integer 1L);
+                         ] );
+                   ] );
+               ("model_availability_nux", table [ ("gpt-foo", T.Integer 2L) ]);
+             ] );
+       ]
+     && ok
+          [
+            ( "tui",
+              table
+                [
+                  ( "status_line_provider",
+                    table
+                      [
+                        ( "server",
+                          T.Datetime ("2026-01-02", T.Local_date) );
+                        ("tool", T.String "t");
+                      ] );
+                ] );
+          ]
+     && ok
+          [
+            ( "tui",
+              table
+                [
+                  ( "status_line_provider",
+                    T.Datetime ("default", T.Local_date) );
+                ] );
+          ]
+     (* per-field path + message pins *)
+     && err [ ("analytics", table [ ("enabled", T.String "yes") ]) ]
+        = Some
+            ( [ "analytics"; "enabled" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     && err [ ("feedback", table [ ("enabled", T.Integer 1L) ]) ]
+        = Some
+            ( [ "feedback"; "enabled" ],
+              "invalid type: integer `1`, expected a boolean" )
+     && err [ ("windows", table [ ("sandbox", T.String "bogus") ]) ]
+        = Some
+            ( [ "windows"; "sandbox" ],
+              "unknown variant `bogus`, expected one of `elevated`, \
+               `unelevated`, `mxc`" )
+     && err
+          [
+            ( "profiles",
+              table
+                [
+                  ( "p",
+                    table
+                      [
+                        ( "analytics",
+                          table [ ("enabled", T.String "yes") ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "profiles"; "p"; "analytics"; "enabled" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     && err
+          [
+            ( "profiles",
+              table
+                [
+                  ( "p",
+                    table
+                      [
+                        ( "windows",
+                          table [ ("allow_mxc", T.String "yes") ] );
+                      ] );
+                ] );
+          ]
+        = Some
+            ( [ "profiles"; "p"; "windows"; "allow_mxc" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     (* flattened notification keys report the tui path, and a
+        direct-field error beats an earlier buffered one *)
+     && err [ ("tui", table [ ("notifications", T.String "bogus") ]) ]
+        = Some
+            ( [ "tui" ],
+              "data did not match any variant of untagged enum \
+               Notifications" )
+     && err
+          [ ("tui", table [ ("notification_method", T.String "bogus") ]) ]
+        = Some
+            ( [ "tui" ],
+              "unknown variant `bogus`, expected one of `auto`, `osc9`, \
+               `osc777`, `bel`" )
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ("notifications", T.String "bogus");
+                  ("theme", T.Integer 1L);
+                ] );
+          ]
+        = Some
+            ( [ "tui"; "theme" ],
+              "invalid type: integer `1`, expected a string" )
+     (* status_line_provider untagged wiring (was fail-open) *)
+     && err
+          [
+            ( "tui",
+              table [ ("status_line_provider", T.String "bogus") ] );
+          ]
+        = Some ([ "tui"; "status_line_provider" ], untagged)
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ( "status_line_provider",
+                    table
+                      [
+                        ("server", T.String "srv");
+                        ("tool", T.String "t");
+                        ("bogus", T.Integer 1L);
+                      ] );
+                ] );
+          ]
+        = Some ([ "tui"; "status_line_provider" ], untagged)
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ( "status_line_provider",
+                    table [ ("server", T.String "srv") ] );
+                ] );
+          ]
+        = Some ([ "tui"; "status_line_provider" ], untagged)
+     && err
+          [ ("tui", table [ ("status_line_provider", T.Integer 1L) ]) ]
+        = Some ([ "tui"; "status_line_provider" ], untagged)
+     (* nux / presets shape wordings *)
+     && err
+          [ ("tui", table [ ("model_availability_nux", T.Integer 1L) ]) ]
+        = Some
+            ( [ "tui"; "model_availability_nux" ],
+              "invalid type: integer `1`, expected struct \
+               ModelAvailabilityNuxConfig" )
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ( "model_availability_nux",
+                    table [ ("gpt-foo", T.String "yes") ] );
+                ] );
+          ]
+        = Some
+            ( [ "tui"; "model_availability_nux" ],
+              "invalid type: string \"yes\", expected u32" )
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ( "presets",
+                    table
+                      [ ("1", table [ ("label", T.String "x") ]) ] );
+                ] );
+          ]
+        = Some ([ "tui"; "presets"; "1" ], "missing field `input`")
+     && err [ ("tui", table [ ("presets", T.Array []) ]) ]
+        = Some
+            ([ "tui"; "presets" ], "invalid type: sequence, expected a map")
+     && err
+          [
+            ( "tui",
+              table
+                [ ("presets", table [ ("1", T.String "hi") ]) ] );
+          ]
+        = Some
+            ( [ "tui"; "presets"; "1" ],
+              "invalid type: string \"hi\", expected struct QuickDial" )
+     (* duplicated known fields inside the cluster structs *)
+     && err
+          [
+            ( "windows",
+              table
+                [
+                  ("sandbox", T.String "elevated");
+                  ("sandbox", T.Integer 1L);
+                ] );
+          ]
+        = Some ([ "windows" ], "duplicate field `sandbox`")
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ("notifications", T.Boolean true);
+                  ("notifications", T.String "bogus");
+                ] );
+          ]
+        = Some ([ "tui" ], "duplicate field `notifications`")
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ("status_line_provider", T.String "default");
+                  ("status_line_provider", T.String "bogus");
+                ] );
+          ]
+        = Some ([ "tui" ], "duplicate field `status_line_provider`")
+     && err
+          [
+            ( "tui",
+              table
+                [ ("presets", table []); ("presets", table []) ] );
+          ]
+        = Some ([ "tui" ], "duplicate field `presets`")
+     (* duplicated map entries: every sighting decodes *)
+     && err
+          [
+            ( "tui",
+              table
+                [
+                  ( "presets",
+                    table
+                      [
+                        ("1", table [ ("label", T.String "x") ]);
+                        ("1", table [ ("input", T.String "hi") ]);
+                      ] );
+                ] );
+          ]
+        = Some ([ "tui"; "presets"; "1" ], "missing field `input`")
+     && ok
+          [
+            ( "tui",
+              table
+                [
+                  ( "model_availability_nux",
+                    table
+                      [
+                        ("gpt-foo", T.Integer 1L);
+                        ("gpt-foo", T.Integer 2L);
+                      ] );
+                ] );
+          ]
+     (* duplicated cluster root fields before the second value,
+        ill-typed first sighting wins *)
+     && err [ ("analytics", table []); ("analytics", T.Integer 1L) ]
+        = Some ([], "duplicate field `analytics`")
+     && err [ ("feedback", table []); ("feedback", table []) ]
+        = Some ([], "duplicate field `feedback`")
+     && err [ ("windows", table []); ("windows", table []) ]
+        = Some ([], "duplicate field `windows`")
+     && err [ ("tui", table []); ("tui", T.Integer 1L) ]
+        = Some ([], "duplicate field `tui`")
+     && err
+          [
+            ("analytics", table [ ("enabled", T.String "yes") ]);
+            ("analytics", table []);
+          ]
+        = Some
+            ( [ "analytics"; "enabled" ],
+              "invalid type: string \"yes\", expected a boolean" )
+     && err
+          [
+            ("tui", table [ ("theme", T.Integer 1L) ]);
+            ("tui", table []);
+          ]
+        = Some
+            ( [ "tui"; "theme" ],
+              "invalid type: integer `1`, expected a string" ));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

@@ -119,7 +119,8 @@
   codex_config_requirements_enums_toml
   codex_config_nested_config_toml
   codex_config_realtime_tools_toml
-  codex_config_agents_notice_toml)
+  codex_config_agents_notice_toml
+  codex_config_tui_auxiliary_toml)
  (libraries unix str))
 
 (test
