@@ -10231,3 +10231,69 @@ for NBSP/ideographic space) but invalid UTF-8 ids are
 unreachable from TOML text; the remaining FEnum fields keep
 their unit-variant wording pending their own pins; schemars
 shapes stay with the schema track.
+
+## Completeness deepening round 73 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(339 total).  One new semantic file
+(codex_config_mode_enums_toml.ml, 329 lines).
+
+Cluster: types.rs AgentsOverviewGrouping /
+SessionPickerViewMode / ResumeCwdMode /
+AuthCredentialsStoreMode / OAuthCredentialsStoreMode /
+AuthKeyringBackendKind / WindowsSandboxModeToml /
+UriBasedFileOpener typed serde surface (previously only
+field-check table arms, opt_enum extraction and the profile
+module's decode_enum).  Exact pins in three new checks
+(~200 assertion arms: every variant of all eight enums
+decodes, round-trips through to_string / of_string / encode
+and prints derived Debug; bogus, empty, Rust-name/case and
+datetime spellings are unknown variants listing canonical
+spellings in declaration order; integer/boolean/float/
+sequence/map shapes carry the derive "expected enum <Name>"
+wording for all eight; derived Defaults Project / Dense /
+File / Auto; AuthKeyringBackendKind manual Default both
+cfg arms, Secrets on Windows and Direct elsewhere; as_str
+for the three enums that define it and Display for
+SessionPickerViewMode; defaults encode to their variant
+strings; ConfigToml wiring path+wording for
+cli_auth_credentials_store / mcp_oauth_credentials_store /
+file_opener, tui.session_picker_view /
+agents_overview_grouping / resume_cwd, windows.sandbox at
+top level and under profiles, profiles.*.tui, and the typed
+ProfileTui / WindowsToml decoders).
+
+Production fixes from the deepened pins: all eight are
+derive enums, but every wiring site used the custom
+string-only "unit variant" wording (FEnum in the tui /
+profile / windows field tables and the top-level
+validate_field arms, opt_enum in the typed extraction,
+decode_enum in Codex_config_profile_toml), so a non-string
+value reported the wrong error and a datetime spelling was
+not an unknown variant; all now report "expected enum
+<Name>" (FDeriveEnum in the tables, new opt_derive_enum
+extraction, new decode_derive_enum in the profile module).
+The typed decode/encode/Debug/Default/as_str bodies had no
+bodies; all added in the new file with upstream semantics.
+
+ococ overlap registration (registration only, no linking):
+ococ has no config mode-enum surface.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 339, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: AuthKeyringBackendKind has no
+ConfigToml field upstream (consumed by the auth/keyring
+layer), so only its typed surface is pinned, no wiring;
+ResumeCwdMode / WindowsSandboxModeToml / UriBasedFileOpener
+derive no Default upstream and none is invented here; the
+remaining FEnum / opt_enum / decode_enum fields keep their
+unit-variant wording pending their own pins; schemars
+shapes stay with the schema track.

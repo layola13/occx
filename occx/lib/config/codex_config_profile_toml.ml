@@ -106,6 +106,30 @@ let decode_enum variants of_string = function
                        (List.map (Printf.sprintf "`%s`") many))))
   | _ -> Error "invalid type: unit variant, expected string only"
 
+(* Derive enums (round 73): SessionPickerViewMode and
+   WindowsSandboxModeToml carry the derive "expected enum
+   <Name>" wording and accept a datetime spelling as an
+   unknown variant, unlike decode_enum above. *)
+let decode_derive_enum name variants of_string = function
+  | T.String s | T.Datetime (s, _) -> (
+      match of_string s with
+      | Some v -> Ok v
+      | None ->
+          Error
+            (Printf.sprintf "unknown variant `%s`, expected %s" s
+               (match variants with
+               | [ one ] -> Printf.sprintf "`%s`" one
+               | [ first; second ] ->
+                   Printf.sprintf "`%s` or `%s`" first second
+               | many ->
+                   "one of "
+                   ^ String.concat ", "
+                       (List.map (Printf.sprintf "`%s`") many))))
+  | v ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected enum %s" (T.unexpected v)
+           name)
+
 let decode_approvals_reviewer = function
   | T.String s | T.Datetime (s, _) -> (
       match Ty.approvals_reviewer_of_string s with
@@ -153,8 +177,8 @@ let decode_profile_tui value =
         fun _acc v ->
           let* decoded =
             opt
-              (decode_enum [ "comfortable"; "dense" ]
-                 session_picker_view_of_string)
+              (decode_derive_enum "SessionPickerViewMode"
+                 [ "comfortable"; "dense" ] session_picker_view_of_string)
               v
           in
           Ok { tui_session_picker_view = decoded } );
@@ -228,7 +252,8 @@ let decode_windows_config value =
         fun acc v ->
           let* decoded =
             opt
-              (decode_enum [ "elevated"; "unelevated"; "mxc" ]
+              (decode_derive_enum "WindowsSandboxModeToml"
+                 [ "elevated"; "unelevated"; "mxc" ]
                  windows_sandbox_mode_of_string)
               v
           in

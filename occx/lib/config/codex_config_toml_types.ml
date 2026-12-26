@@ -604,6 +604,19 @@ let opt_enum root key of_string expected =
   | Some _ ->
       err [ key ] "invalid type: unit variant, expected string only"
 
+(* Derive-enum extraction (round 73): a non-string is the
+   "expected enum <Name>" wording and a datetime deserializes
+   as its string spelling, unlike the unit-variant opt_enum
+   above (kept for the enums pending their own pins). *)
+let opt_derive_enum root key name of_string expected =
+  match T.get key root with
+  | None -> Ok None
+  | Some (T.String s) | Some (T.Datetime (s, _)) -> (
+      match of_string s with
+      | Some v -> Ok (Some v)
+      | None -> unknown_variant [ key ] s expected)
+  | Some v -> invalid_type [ key ] v ("enum " ^ name)
+
 let ( let* ) = Result.bind
 
 (* Serde derive deserializes present fields in document order
@@ -4272,10 +4285,13 @@ let tui_fields =
     ("theme", FString);
     ("pet", FString);
     ("pet_anchor", FEnum [ "composer"; "screen-bottom" ]);
-    ("session_picker_view", FEnum [ "comfortable"; "dense" ]);
-    ("agents_overview_grouping", FEnum [ "project"; "status"; "model" ]);
+    ( "session_picker_view",
+      FDeriveEnum ("SessionPickerViewMode", [ "comfortable"; "dense" ]) );
+    ( "agents_overview_grouping",
+      FDeriveEnum
+        ("AgentsOverviewGrouping", [ "project"; "status"; "model" ]) );
     ("close_command_center_on_chat_switch", FBool);
-    ("resume_cwd", FEnum [ "current"; "session" ]);
+    ("resume_cwd", FDeriveEnum ("ResumeCwdMode", [ "current"; "session" ]));
     ("keymap", FKeymap);
     ( "presets",
       FMapOfReq
@@ -4398,9 +4414,19 @@ let profile_fields =
         ( "ProfileTui",
           [
             ( "session_picker_view",
-              FEnum [ "comfortable"; "dense" ] );
+              FDeriveEnum
+                ("SessionPickerViewMode", [ "comfortable"; "dense" ]) );
           ] ) );
-    ("windows", FTable ("WindowsToml", [ ("sandbox", FEnum [ "elevated"; "unelevated"; "mxc" ]); ("allow_mxc", FBool) ]));
+    ( "windows",
+      FTable
+        ( "WindowsToml",
+          [
+            ( "sandbox",
+              FDeriveEnum
+                ( "WindowsSandboxModeToml",
+                  [ "elevated"; "unelevated"; "mxc" ] ) );
+            ("allow_mxc", FBool);
+          ] ) );
     ("features", FFeatures);
     ("oss_provider", FString);
   ]
@@ -4765,7 +4791,10 @@ let remaining_field_checks : (string * field_check) list =
       FTable
         ( "WindowsToml",
           [
-            ("sandbox", FEnum [ "elevated"; "unelevated"; "mxc" ]);
+            ( "sandbox",
+              FDeriveEnum
+                ( "WindowsSandboxModeToml",
+                  [ "elevated"; "unelevated"; "mxc" ] ) );
             ("allow_mxc", FBool);
           ] ) );
     ( "notice",
@@ -4837,18 +4866,26 @@ let validate_field root (key, value) =
   | "forced_login_method" ->
       check_value [ key ] (FEnum [ "chatgpt"; "api" ]) value
   | "cli_auth_credentials_store" ->
-      check_value [ key ] (FEnum [ "file"; "keyring"; "auto"; "ephemeral" ])
+      check_value [ key ]
+        (FDeriveEnum
+           ( "AuthCredentialsStoreMode",
+             [ "file"; "keyring"; "auto"; "ephemeral" ] ))
         value
   | "mcp_servers" ->
       ignore_result (decode_map root "mcp_servers" decode_mcp_server)
   | "mcp_oauth_credentials_store" ->
-      check_value [ key ] (FEnum [ "auto"; "file"; "keyring"; "disabled" ])
+      check_value [ key ]
+        (FDeriveEnum
+           ( "OAuthCredentialsStoreMode",
+             [ "auto"; "file"; "keyring"; "disabled" ] ))
         value
   | "model_providers" -> ignore_result (decode_model_providers root)
   | "history" -> ignore_result (decode_history root)
   | "file_opener" ->
       check_value [ key ]
-        (FEnum [ "vscode"; "vscode-insiders"; "windsurf"; "cursor"; "none" ])
+        (FDeriveEnum
+           ( "UriBasedFileOpener",
+             [ "vscode"; "vscode-insiders"; "windsurf"; "cursor"; "none" ] ))
         value
   | "model_reasoning_effort" | "plan_mode_reasoning_effort" -> (
       match value with
@@ -4928,12 +4965,14 @@ let decode root =
           [ "chatgpt"; "api" ]
       in
       let* cli_auth_credentials_store =
-        opt_enum root "cli_auth_credentials_store" auth_store_of_string
+        opt_derive_enum root "cli_auth_credentials_store"
+          "AuthCredentialsStoreMode" auth_store_of_string
           [ "file"; "keyring"; "auto"; "ephemeral" ]
       in
       let* mcp_servers = decode_map root "mcp_servers" decode_mcp_server in
       let* mcp_oauth_credentials_store =
-        opt_enum root "mcp_oauth_credentials_store" oauth_store_of_string
+        opt_derive_enum root "mcp_oauth_credentials_store"
+          "OAuthCredentialsStoreMode" oauth_store_of_string
           [ "auto"; "file"; "keyring"; "disabled" ]
       in
       let* mcp_oauth_callback_port = opt_int_at ~expected:"u16" [] root "mcp_oauth_callback_port" in
@@ -4957,7 +4996,8 @@ let decode root =
       let* sqlite_home = opt_string root "sqlite_home" in
       let* log_dir = opt_string root "log_dir" in
       let* file_opener =
-        opt_enum root "file_opener" file_opener_of_string
+        opt_derive_enum root "file_opener" "UriBasedFileOpener"
+          file_opener_of_string
           [ "vscode"; "vscode-insiders"; "windsurf"; "cursor"; "none" ]
       in
       let* hide_agent_reasoning = opt_bool root "hide_agent_reasoning" in

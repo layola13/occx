@@ -20107,5 +20107,266 @@ all "inv" (fun src -> err src = gateway_err)
         = None);
 
 
+
+  check "round73 mode enums decode wording"
+    (let module M = Codex_config.Codex_config_mode_enums_toml in
+     let unknown variants v =
+       "unknown variant `" ^ v ^ "`, expected "
+       ^ (match variants with
+          | [ one ] -> "`" ^ one ^ "`"
+          | [ first; second ] -> "`" ^ first ^ "` or `" ^ second ^ "`"
+          | many ->
+              "one of "
+              ^ String.concat ", " (List.map (fun x -> "`" ^ x ^ "`") many))
+     in
+     (* per enum: every variant decodes / round-trips through
+        to_string, of_string, encode and Debug; bogus, case,
+        empty and datetime spellings are unknown variants;
+        integer/boolean/float/sequence/map shapes carry the
+        derive "expected enum <Name>" wording *)
+     let enum_arms name variants decode to_string of_string encode debug
+         debugs =
+       List.for_all2
+         (fun v d ->
+           (match decode (T.String v) with
+            | Ok decoded ->
+                to_string decoded = v && debug decoded = d
+                && encode decoded = T.String v
+                && decode (encode decoded) = Ok decoded
+            | Error _ -> false)
+           && (match of_string v with
+               | Some decoded -> to_string decoded = v
+               | None -> false))
+         variants debugs
+       && decode (T.String "bogus") = Error (unknown variants "bogus")
+       && decode (T.String "") = Error (unknown variants "")
+       && decode (T.Datetime ("2026-01-02", T.Local_date))
+          = Error (unknown variants "2026-01-02")
+       && decode (T.Integer 2L)
+          = Error ("invalid type: integer `2`, expected enum " ^ name)
+       && decode (T.Boolean true)
+          = Error ("invalid type: boolean `true`, expected enum " ^ name)
+       && decode (T.Float 1.5)
+          = Error
+              ("invalid type: floating point `1.5`, expected enum " ^ name)
+       && decode (T.Array [])
+          = Error ("invalid type: sequence, expected enum " ^ name)
+       && decode (T.Table [])
+          = Error ("invalid type: map, expected enum " ^ name)
+     in
+     enum_arms "AgentsOverviewGrouping" [ "project"; "status"; "model" ]
+       M.decode_agents_overview_grouping
+       M.agents_overview_grouping_to_string
+       M.agents_overview_grouping_of_string
+       M.encode_agents_overview_grouping M.agents_overview_grouping_debug
+       [ "Project"; "Status"; "Model" ]
+     && enum_arms "SessionPickerViewMode" [ "comfortable"; "dense" ]
+          M.decode_session_picker_view_mode
+          M.session_picker_view_mode_to_string
+          M.session_picker_view_mode_of_string
+          M.encode_session_picker_view_mode M.session_picker_view_mode_debug
+          [ "Comfortable"; "Dense" ]
+     && enum_arms "ResumeCwdMode" [ "current"; "session" ]
+          M.decode_resume_cwd_mode M.resume_cwd_mode_to_string
+          M.resume_cwd_mode_of_string M.encode_resume_cwd_mode
+          M.resume_cwd_mode_debug [ "Current"; "Session" ]
+     && enum_arms "AuthCredentialsStoreMode"
+          [ "file"; "keyring"; "auto"; "ephemeral" ]
+          M.decode_auth_credentials_store_mode
+          M.auth_credentials_store_mode_to_string
+          M.auth_credentials_store_mode_of_string
+          M.encode_auth_credentials_store_mode
+          M.auth_credentials_store_mode_debug
+          [ "File"; "Keyring"; "Auto"; "Ephemeral" ]
+     && enum_arms "OAuthCredentialsStoreMode"
+          [ "auto"; "file"; "keyring"; "disabled" ]
+          M.decode_oauth_credentials_store_mode
+          M.oauth_credentials_store_mode_to_string
+          M.oauth_credentials_store_mode_of_string
+          M.encode_oauth_credentials_store_mode
+          M.oauth_credentials_store_mode_debug
+          [ "Auto"; "File"; "Keyring"; "Disabled" ]
+     && enum_arms "AuthKeyringBackendKind" [ "direct"; "secrets" ]
+          M.decode_auth_keyring_backend_kind
+          M.auth_keyring_backend_kind_to_string
+          M.auth_keyring_backend_kind_of_string
+          M.encode_auth_keyring_backend_kind
+          M.auth_keyring_backend_kind_debug [ "Direct"; "Secrets" ]
+     && enum_arms "WindowsSandboxModeToml" [ "elevated"; "unelevated"; "mxc" ]
+          M.decode_windows_sandbox_mode_toml
+          M.windows_sandbox_mode_toml_to_string
+          M.windows_sandbox_mode_toml_of_string
+          M.encode_windows_sandbox_mode_toml
+          M.windows_sandbox_mode_toml_debug
+          [ "Elevated"; "Unelevated"; "Mxc" ]
+     && enum_arms "UriBasedFileOpener"
+          [ "vscode"; "vscode-insiders"; "windsurf"; "cursor"; "none" ]
+          M.decode_uri_based_file_opener M.uri_based_file_opener_to_string
+          M.uri_based_file_opener_of_string M.encode_uri_based_file_opener
+          M.uri_based_file_opener_debug
+          [ "VsCode"; "VsCodeInsiders"; "Windsurf"; "Cursor"; "None" ]
+     (* case / Rust-name spellings are not aliases *)
+     && M.decode_agents_overview_grouping (T.String "Project")
+        = Error
+            "unknown variant `Project`, expected one of `project`, \
+             `status`, `model`"
+     && M.decode_session_picker_view_mode (T.String "Dense")
+        = Error
+            "unknown variant `Dense`, expected `comfortable` or `dense`"
+     && M.decode_resume_cwd_mode (T.String "Current")
+        = Error "unknown variant `Current`, expected `current` or `session`"
+     && M.decode_auth_credentials_store_mode (T.String "File")
+        = Error
+            "unknown variant `File`, expected one of `file`, `keyring`, \
+             `auto`, `ephemeral`"
+     && M.decode_oauth_credentials_store_mode (T.String "Auto")
+        = Error
+            "unknown variant `Auto`, expected one of `auto`, `file`, \
+             `keyring`, `disabled`"
+     && M.decode_auth_keyring_backend_kind (T.String "Direct")
+        = Error "unknown variant `Direct`, expected `direct` or `secrets`"
+     && M.decode_windows_sandbox_mode_toml (T.String "Elevated")
+        = Error
+            "unknown variant `Elevated`, expected one of `elevated`, \
+             `unelevated`, `mxc`"
+     && M.decode_uri_based_file_opener (T.String "VsCode")
+        = Error
+            "unknown variant `VsCode`, expected one of `vscode`, \
+             `vscode-insiders`, `windsurf`, `cursor`, `none`"
+     && M.decode_uri_based_file_opener (T.String "vscode_insiders")
+        = Error
+            "unknown variant `vscode_insiders`, expected one of `vscode`, \
+             `vscode-insiders`, `windsurf`, `cursor`, `none`");
+
+  check "round73 mode enums defaults as-str display"
+    (let module M = Codex_config.Codex_config_mode_enums_toml in
+     M.default_agents_overview_grouping = M.Grouping_project
+     && M.default_session_picker_view_mode = M.Dense
+     && M.default_auth_credentials_store_mode = M.Auth_store_file
+     && M.default_oauth_credentials_store_mode = M.Oauth_store_auto
+     (* manual Default impl: Secrets on Windows, Direct elsewhere *)
+     && M.default_auth_keyring_backend_kind ~windows:true = M.Keyring_secrets
+     && M.default_auth_keyring_backend_kind ~windows:false = M.Keyring_direct
+     && M.agents_overview_grouping_as_str M.Grouping_project = "project"
+     && M.agents_overview_grouping_as_str M.Grouping_status = "status"
+     && M.agents_overview_grouping_as_str M.Grouping_model = "model"
+     && M.session_picker_view_mode_as_str M.Comfortable = "comfortable"
+     && M.session_picker_view_mode_as_str M.Dense = "dense"
+     && M.session_picker_view_mode_display M.Comfortable = "comfortable"
+     && M.session_picker_view_mode_display M.Dense = "dense"
+     && M.resume_cwd_mode_as_str M.Resume_current = "current"
+     && M.resume_cwd_mode_as_str M.Resume_session = "session"
+     (* defaults encode to their variant strings *)
+     && M.encode_agents_overview_grouping M.default_agents_overview_grouping
+        = T.String "project"
+     && M.encode_session_picker_view_mode M.default_session_picker_view_mode
+        = T.String "dense"
+     && M.encode_auth_credentials_store_mode
+          M.default_auth_credentials_store_mode
+        = T.String "file"
+     && M.encode_oauth_credentials_store_mode
+          M.default_oauth_credentials_store_mode
+        = T.String "auto"
+     && M.encode_auth_keyring_backend_kind
+          (M.default_auth_keyring_backend_kind ~windows:true)
+        = T.String "secrets"
+     && M.encode_auth_keyring_backend_kind
+          (M.default_auth_keyring_backend_kind ~windows:false)
+        = T.String "direct");
+
+  check "round73 mode enums config wiring"
+    (let err_path src =
+       match T.parse src with
+       | Error _ -> Some ([ "parse" ], "parse error")
+       | Ok root -> (
+           match Ty.decode root with
+           | Ok _ -> None
+           | Error e -> Some (e.Ty.path, e.Ty.message))
+     in
+     let module Prof = Codex_config.Codex_config_profile_toml in
+     (* top-level Option fields: derive wording, datetime arm *)
+     err_path "cli_auth_credentials_store=2\n"
+     = Some
+         ( [ "cli_auth_credentials_store" ],
+           "invalid type: integer `2`, expected enum \
+            AuthCredentialsStoreMode" )
+     && err_path "cli_auth_credentials_store=2026-01-02\n"
+        = Some
+            ( [ "cli_auth_credentials_store" ],
+              "unknown variant `2026-01-02`, expected one of `file`, \
+               `keyring`, `auto`, `ephemeral`" )
+     && err_path "cli_auth_credentials_store='ephemeral'\n" = None
+     && err_path "mcp_oauth_credentials_store=true\n"
+        = Some
+            ( [ "mcp_oauth_credentials_store" ],
+              "invalid type: boolean `true`, expected enum \
+               OAuthCredentialsStoreMode" )
+     && err_path "mcp_oauth_credentials_store='disabled'\n" = None
+     && err_path "file_opener=[]\n"
+        = Some
+            ( [ "file_opener" ],
+              "invalid type: sequence, expected enum UriBasedFileOpener" )
+     && err_path "file_opener='vscode-insiders'\n" = None
+     && err_path "file_opener='none'\n" = None
+     (* tui fields *)
+     && err_path "[tui]\nsession_picker_view=2\n"
+        = Some
+            ( [ "tui"; "session_picker_view" ],
+              "invalid type: integer `2`, expected enum \
+               SessionPickerViewMode" )
+     && err_path "[tui]\nagents_overview_grouping='bogus'\n"
+        = Some
+            ( [ "tui"; "agents_overview_grouping" ],
+              "unknown variant `bogus`, expected one of `project`, \
+               `status`, `model`" )
+     && err_path "[tui]\nresume_cwd=2026-01-02\n"
+        = Some
+            ( [ "tui"; "resume_cwd" ],
+              "unknown variant `2026-01-02`, expected `current` or \
+               `session`" )
+     && err_path
+          "[tui]\nsession_picker_view='comfortable'\n\
+           agents_overview_grouping='model'\nresume_cwd='session'\n"
+        = None
+     (* windows.sandbox, top level and profile *)
+     && err_path "[windows]\nsandbox=2\n"
+        = Some
+            ( [ "windows"; "sandbox" ],
+              "invalid type: integer `2`, expected enum \
+               WindowsSandboxModeToml" )
+     && err_path "[windows]\nsandbox='mxc'\nallow_mxc=false\n" = None
+     && err_path "[profiles.p.windows]\nsandbox=true\n"
+        = Some
+            ( [ "profiles"; "p"; "windows"; "sandbox" ],
+              "invalid type: boolean `true`, expected enum \
+               WindowsSandboxModeToml" )
+     && err_path "[profiles.p.tui]\nsession_picker_view=2\n"
+        = Some
+            ( [ "profiles"; "p"; "tui"; "session_picker_view" ],
+              "invalid type: integer `2`, expected enum \
+               SessionPickerViewMode" )
+     (* typed profile decoders carry the same wording *)
+     && Prof.decode_profile_tui
+          (T.Table [ ("session_picker_view", T.Integer 2L) ])
+        = Error
+            "invalid type: integer `2`, expected enum SessionPickerViewMode"
+     && Prof.decode_profile_tui
+          (T.Table
+             [ ("session_picker_view", T.Datetime ("2026-01-02", T.Local_date)) ])
+        = Error
+            "unknown variant `2026-01-02`, expected `comfortable` or \
+             `dense`"
+     && Prof.decode_windows_config
+          (T.Table [ ("sandbox", T.Boolean true) ])
+        = Error
+            "invalid type: boolean `true`, expected enum \
+             WindowsSandboxModeToml"
+     && Prof.decode_windows_config
+          (T.Table [ ("sandbox", T.Datetime ("2026-01-02", T.Local_date)) ])
+        = Error
+            "unknown variant `2026-01-02`, expected one of `elevated`, \
+             `unelevated`, `mxc`");
+
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
