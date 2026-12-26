@@ -11910,3 +11910,68 @@ series: 0 unregistered; blocked sub-arms above.  Long tail,
 honestly: plugin-materialization (122) and core-plugins (451)
 stay with their owning tracks; only the archive-verification
 decision surface claimed by this partition is pinned here.
+
+## Unit-test transcription round 8: install-context / diagnostics / headers-helper (2026-12-26)
+
+Scope note: the 640-case registry and the features (53),
+home/keyring/secrets (28), path-crates (57), utils (46),
+string/template (38), remaining-utils (58) and
+plugin-archive (25) series stay as their own calibers.
+This round opens the next claimed series whose bodies live
+in this partition: install-context (17 fns: lib_tests 15
+incl. bundle_tests 2, one windows-only), diagnostics (2)
+and http-headers-helper (1), transcribed in
+codex_config_install_context_unit_surface_test.ml: 20/20
+registered, 20 checks executed, 0 failures.  Lion
+four-class: pure semantic (override precedence, brew
+prefixes, host fallback naming, gauge guard lifetime,
+headers credential non-exposure), mock IO (real
+temp-package filesystem through the production
+layout/method/rg/bundled-resource/host/stamp decisions,
+real /proc statm resident shape), blocked sub-arms only
+(real Windows WinGet host observation -- the metadata gate
+runs here through the windows facts flag over a real
+package dir; macOS/Windows process-memory syscalls),
+implementation detail (stamp as size+mtime pair identity,
+gauge identity by declaration id).  Negative probes
+resident: directory never satisfies a file lookup,
+symlinked host file does, standalone requires the
+releases root (sibling prefix does not count), brew
+requires macOS plus a component prefix, WinGet requires
+layoutVersion exactly the number 1 naming the exact
+executable, decrement never registers and saturates,
+every invalid headers output fails without the credential
+in the error or Debug shape.
+
+Failure cluster frozen before fixing: first run 17/20.
+(1) package_manifest was a naive substring scan for the
+first "version" key: duplicate version fields, trailing
+garbage and a nested-first version key were accepted or
+misread, and semver validation ignored prerelease/build
+shape ("1.2.3-", "1.2.3-alpha..1", "1.2.3-01" passed).
+Fixed in production (codex_config_feature_configs.ml):
+strict UTF-8 + serde_json scanner gate over the whole
+document, duplicate version is a derive error while
+duplicate unknown fields stay ignored, full semver
+core/prerelease/build validation.  (2) The WinGet arm
+only consumed caller-pre-extracted metadata; upstream
+reads codex-package.json itself.  layout21_from_exe now
+derives it from the metadata file on the windows arm
+(serde Value semantics: duplicate keys last-wins,
+layoutVersion 1.0 is not 1).  (3) The snapshot check
+failure was the test harness reading /proc with
+in_channel_length (0); chunked read, assertion unchanged.
+No assertion was weakened.
+
+ococ overlap registration (registration only, no
+linking): ococ has no install-context classifier,
+diagnostics gauge registry or headers-helper credential
+gate.  Nothing verified to reuse.  No reuse was
+available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): see round report.  Remaining
+in this series: 0 unregistered; blocked sub-arms above.
+Long tail, honestly: real Windows/macOS host observations
+above; root consumers do not yet call the install-context
+bodies from this line.

@@ -202,3 +202,8 @@
  (name codex_config_plugin_archive_unit_surface_test)
  (modules codex_config_plugin_archive_unit_surface_test)
  (libraries codex_config unix str))
+
+(test
+ (name codex_config_install_context_unit_surface_test)
+ (modules codex_config_install_context_unit_surface_test)
+ (libraries codex_config unix str))

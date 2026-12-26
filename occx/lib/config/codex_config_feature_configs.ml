@@ -99,6 +99,8 @@
    live in code only. *)
 
 module FeaturesRegistry = Codex_config_features_registry
+module CloudJson = Codex_config_cloud_bundle_delivery
+module SerdeScan = Codex_config_http_transport_decisions
 
 let precision21_coverage =
   [ ("feature_configs census",
@@ -1208,6 +1210,36 @@ type winget_metadata21 = {
   wm21_entrypoint : string option;
 }
 
+(* WinGet metadata extraction from the metadata file bytes:
+   serde_json::Value semantics -- duplicate keys last-wins,
+   layoutVersion must be exactly the number 1 (1.0 is a
+   different Value), entrypoint a string.  Any malformed
+   JSON is no metadata. *)
+let winget_metadata21_of_contents contents =
+  match
+    SerdeScan.serde_json_scan_v2 ~mode:SerdeScan.From_slice contents
+  with
+  | Error _ -> None
+  | Ok () -> (
+      match CloudJson.json_parse contents with
+      | Error _ -> None
+      | Ok (CloudJson.Json_object entries) ->
+          let last key =
+            List.fold_left
+              (fun acc (k, v) -> if k = key then Some v else acc)
+              None entries
+          in
+          Some
+            { wm21_layout_version =
+                (match last "layoutVersion" with
+                 | Some (CloudJson.Json_number "1") -> Some 1
+                 | _ -> None);
+              wm21_entrypoint =
+                (match last "entrypoint" with
+                 | Some (CloudJson.Json_string name) -> Some name
+                 | _ -> None) }
+      | Ok _ -> None)
+
 let layout21_from_exe facts winget exe_path =
   match facts.if21_canonicalize exe_path with
   | None -> None
@@ -1215,6 +1247,21 @@ let layout21_from_exe facts winget exe_path =
       (match path21_parent canonical_exe with
        | None -> None
        | Some exe_dir ->
+           let winget =
+             match winget with
+             | Some _ as given -> given
+             | None ->
+                 if facts.if21_is_windows then
+                   match
+                     facts.if21_read_file
+                       (path21_join exe_dir
+                          install21_package_metadata_filename)
+                   with
+                   | Some contents ->
+                       winget_metadata21_of_contents contents
+                   | None -> None
+                 else None
+           in
            let winget_layout =
              if facts.if21_is_windows then
                match winget with
@@ -1447,63 +1494,101 @@ let install21_code_mode_host_program facts ctx current_exe =
    validation is the semver core shape (three numeric
    components, optional prerelease/build). *)
 let semver21_valid v =
-  let core =
-    match String.index_opt v '-' with
-    | Some i -> String.sub v 0 i
-    | None ->
-        (match String.index_opt v '+' with
-         | Some i -> String.sub v 0 i
-         | None -> v)
+  let is_digit c = c >= '0' && c <= '9' in
+  let is_ident_char c =
+    is_digit c || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+    || c = '-'
   in
-  match String.split_on_char '.' core with
-  | [ a; b; c ] ->
-      List.for_all
-        (fun part ->
-           part <> ""
-           && String.for_all (fun ch -> ch >= '0' && ch <= '9') part
-           && (part = "0" || part.[0] <> '0'))
-        [ a; b; c ]
-  | _ -> false
+  let numeric_no_leading_zero part =
+    part <> "" && String.for_all is_digit part
+    && (part = "0" || part.[0] <> '0')
+  in
+  (* split build metadata at the first '+' *)
+  let core_pre, build =
+    match String.index_opt v '+' with
+    | Some i ->
+        ( String.sub v 0 i,
+          Some (String.sub v (i + 1) (String.length v - i - 1)) )
+    | None -> (v, None)
+  in
+  (* split prerelease at the first '-' of the remainder *)
+  let core, prerelease =
+    match String.index_opt core_pre '-' with
+    | Some i ->
+        ( String.sub core_pre 0 i,
+          Some
+            (String.sub core_pre (i + 1)
+               (String.length core_pre - i - 1)) )
+    | None -> (core_pre, None)
+  in
+  let core_ok =
+    match String.split_on_char '.' core with
+    | [ a; b; c ] ->
+        List.for_all numeric_no_leading_zero [ a; b; c ]
+    | _ -> false
+  in
+  let prerelease_ok =
+    match prerelease with
+    | None -> true
+    | Some text ->
+        text <> ""
+        && List.for_all
+             (fun part ->
+               part <> "" && String.for_all is_ident_char part
+               && (not (String.for_all is_digit part)
+                   || numeric_no_leading_zero part))
+             (String.split_on_char '.' text)
+  in
+  let build_ok =
+    match build with
+    | None -> true
+    | Some text ->
+        text <> ""
+        && List.for_all
+             (fun part ->
+               part <> "" && String.for_all is_ident_char part)
+             (String.split_on_char '.' text)
+  in
+  core_ok && prerelease_ok && build_ok
 
+(* package_manifest: read_to_string + serde derive decode
+   of {version: semver}; any failure is None.  Duplicate
+   version fields are a derive error, duplicate unknown
+   fields are ignored, unknown fields are skipped after
+   strict JSON validation of the whole document. *)
 let install21_package_manifest facts ctx =
   match ctx.ic21_package_layout with
   | None -> None
-  | Some layout ->
-      (match
-         facts.if21_read_file
-           (path21_join layout.pl21_package_dir
-              install21_package_metadata_filename)
-       with
-       | None -> None
-       | Some contents ->
-           (* extract "version" : "..." *)
-           let key = "\"version\"" in
-           let rec find i =
-             if i + String.length key > String.length contents
-             then None
-             else if String.sub contents i (String.length key) = key
-             then Some (i + String.length key)
-             else find (i + 1)
-           in
-           (match find 0 with
-            | None -> None
-            | Some i ->
-                let i = scan_while21 contents i is_space21 in
-                if i >= String.length contents || contents.[i] <> ':'
-                then None
-                else
-                  let i = scan_while21 contents (i + 1) is_space21 in
-                  if i >= String.length contents || contents.[i] <> '"'
-                  then None
-                  else
-                    (match String.index_from_opt contents (i + 1) '"' with
-                     | None -> None
-                     | Some j ->
-                         let version =
-                           String.sub contents (i + 1) (j - i - 1)
-                         in
-                         if semver21_valid version then Some version
-                         else None)))
+  | Some layout -> (
+      match
+        facts.if21_read_file
+          (path21_join layout.pl21_package_dir
+             install21_package_metadata_filename)
+      with
+      | None -> None
+      | Some contents -> (
+          if not (SerdeScan.utf8_valid contents) then None
+          else
+            match
+              SerdeScan.serde_json_scan_v2 ~mode:SerdeScan.From_str
+                contents
+            with
+            | Error _ -> None
+            | Ok () -> (
+                match CloudJson.json_parse contents with
+                | Ok (CloudJson.Json_object entries) -> (
+                    let versions =
+                      List.filter_map
+                        (fun (k, v) ->
+                          if k = "version" then Some v else None)
+                        entries
+                    in
+                    match versions with
+                    | [ CloudJson.Json_string version ]
+                      when semver21_valid version ->
+                        Some version
+                    | _ -> None)
+                | _ -> None)))
 
 (* ---------- BLAKE3 (single chunk) ---------- *)
 
