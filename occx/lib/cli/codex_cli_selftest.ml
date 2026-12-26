@@ -1771,7 +1771,7 @@ let () =
        Arg0.validate_codex_home_for_aliases ~codex_home:"/tmp/cli6home"
          ~temp_root:"/tmp"
      with
-    | Error msg -> contains msg "Cannot create Codex helper binaries"
+    | Error (_, msg) -> contains msg "Cannot create Codex helper binaries"
     | Ok () -> false);
 
   (* fix round 7: top-level review conversion, version line
@@ -3705,5 +3705,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit doctor submodule probe: " ^ name) ok)
     (Codex_cli_unit_doctor_submodule_probes.probes ());
+  List.iter
+    (fun (name, ok) -> check ("unit arg0 login probe: " ^ name) ok)
+    (Codex_cli_unit_arg0_login_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

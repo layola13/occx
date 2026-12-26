@@ -11883,3 +11883,57 @@ redacted), fixed without loosening upstream assertions.
 selftest 3,222 checks, 0 failures (dune -j 2, isolated
 build dir + TMPDIR under ~/workspace/.tmp-cache/cli-r5).
 ococ overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 6: arg0 + login pure (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 307; remaining was 140.  This round pins
++21 executably in codex_cli_unit_arg0_login_probes
+(resident in selftest, negative neighbours + parameter
+differentials pinned): arg0 10/14 (linux_sandbox alias
+preference with current-exe fallback, package PATH
+prepend order alias > package > existing, temporary-home
+warning InvalidInput kind + exact wording with
+sibling-prefix differential, package PATH survives alias
+setup failure, guard keeps aliases alive until main
+returns then releases, helper cleanup isolation across
+own/foreign/legacy roots incl. legacy janitor against the
+live helper, janitor no-lock/held-lock/unlocked-lock and
+keeps-cleaning-after-lock-error on real temp fixtures),
+login 6 (config-server device-code prompt both wordings,
+formats_long_key, short_key_returns_stars with 13/14 and
+non-ASCII boundaries, workload identity chatgpt+email /
+chatgpt without email / api snapshots), mcp_login 2/2
+(callback CRLF + EOF, 64 KiB bound at/over, empty and
+invalid-UTF-8 errors exact and input-free), wsl_paths
+2/2 (drive/separator forms, normalize noop with is_wsl
+differential), daemon_install 1/1 (replacement prompt
+exact, restart line and unknown-version differentials).
+Cumulative pinned: 328 of 447; remaining 119 stay
+assertion-transcribed only.  Lion classes: pure semantics
+plus mock-IO at the alias-prepare seam; filesystem,
+symlink aliases and flock run for real.  Blocked 9 in
+cluster, not fake-pinned: arg0 windows batch alias 2 +
+janitor windows removal/open-lock 2 (windows platform),
+login logout config-server 2 (ConfigBuilder +
+cloud-config auth manager, config/provider tracks),
+clears_existing_auth_before_login + login_storage 2
+(codex-login auth store/keyring, provider track).
+Deviations found and fixed (fail-open/loss first):
+janitor/alias locking used POSIX lockf (per-process:
+same-process held lock silently succeeded and closing
+the probe fd would drop the owner lock) -- now flock
+LOCK_EX|LOCK_NB via codex_arg0_stubs.c, matching
+File::try_lock; prepare_path_env dropped the package
+codex-path dir entirely -- path_env_with_package_path_dir
++ prepare_path_env_var_with_aliases now compute it first,
+hand it to alias preparation, and keep it installed on
+alias failure (startup caller still passes no package
+dir: install-context supply is integrator wiring);
+run_main_with_arg0_guard, config-server sign-in/device
+messages and the bounded read_callback_line were missing
+production surface and are added; temporary-home
+validation now carries the InvalidInput kind.
+selftest 3,236 checks, 0 failures (dune -j 2, isolated
+build dir + TMPDIR under ~/workspace/.tmp-cache/ut6-cli).
+ococ overlap: none found.  New-write share: 100%.

@@ -160,17 +160,25 @@ let validate_codex_home_for_aliases ~codex_home ~temp_root =
   in
   if under then
     Error
-      (Printf.sprintf
+      ( `Invalid_input,
+        Printf.sprintf
          "Cannot create Codex helper binaries because CODEX_HOME resolves \
           to %S under the system temporary directory %S. Set CODEX_HOME to \
           an existing writable directory outside the system temporary \
           directory."
-         codex_home temp_root)
+           codex_home temp_root )
   else Ok ()
 
 (* path_env_with_entry: prepend, ':' separator on unix. *)
 let path_env_with_entry ~entry existing =
   match existing with None -> entry | Some p -> entry ^ ":" ^ p
+
+(* path_env_with_package_path_dir: the install context's
+   package codex-path dir prepended to PATH, when present. *)
+let path_env_with_package_path_dir ~package_path_dir existing =
+  match package_path_dir with
+  | None -> None
+  | Some dir -> Some (path_env_with_entry ~entry:dir existing)
 
 (* prepare_path_env_var_with_aliases warning wording. *)
 let aliases_warning err =
@@ -204,6 +212,11 @@ let linux_sandbox_exe_path paths ~current_exe =
    filesystem/env effects transcribed from upstream. ---- *)
 
 external scrub_and_unset : string -> unit = "codex_arg0_scrub_and_unset"
+
+(* File::try_lock: flock LOCK_EX|LOCK_NB (codex_arg0_stubs.c);
+   false only on would-block, other failures raise Unix_error. *)
+external try_lock_exclusive : Unix.file_descr -> bool
+  = "codex_arg0_try_lock_exclusive"
 
 (* arg0_dispatch prologue: scrub + remove both resume-token vars
    before any helper starts (single-threaded startup invariant). *)
@@ -353,12 +366,14 @@ let try_lock_dir dir =
   let lock_path = dir ^ "/" ^ lock_filename in
   match Unix.openfile lock_path [ Unix.O_RDWR ] 0 with
   | fd -> (
-      try
-        Unix.lockf fd Unix.F_TLOCK 0;
-        Some fd
-      with Unix.Unix_error _ ->
-        Unix.close fd;
-        None)
+      match try_lock_exclusive fd with
+      | true -> Some fd
+      | false ->
+          Unix.close fd;
+          None
+      | exception exn ->
+          Unix.close fd;
+          raise exn)
   | exception Unix.Unix_error (Unix.ENOENT, _, _) -> None
 
 (* janitor_cleanup: remove stale per-session dirs under temp_root.
@@ -422,7 +437,10 @@ let prepare_aliases_in_home ~codex_home ~os ~current_exe ~existing_path =
         (alias_dir ^ "/" ^ lock_filename)
         [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
     in
-    Unix.lockf lock_fd Unix.F_TLOCK 0;
+    if not (try_lock_exclusive lock_fd) then
+      raise
+        (Unix.Unix_error
+           (Unix.EAGAIN, "try_lock", alias_dir ^ "/" ^ lock_filename));
     List.iter
       (fun name -> Unix.symlink current_exe (alias_dir ^ "/" ^ name))
       (alias_names ~os);
@@ -454,24 +472,65 @@ let release_alias_guard guard =
   (try Unix.close guard.lock_fd with Unix.Unix_error _ -> ());
   try remove_tree guard.alias_dir with Unix.Unix_error _ | Sys_error _ -> ()
 
-(* prepare_path_env_var_with_aliases: on alias failure warn and
-   proceed with the package PATH (here: existing PATH unchanged). *)
-let prepare_path_env ~codex_home ~os ~current_exe ~existing_path =
-  match
-    validate_codex_home_for_aliases ~codex_home
-      ~temp_root:(Filename.get_temp_dir_name ())
-  with
+(* prepare_path_env_var_with_aliases: package PATH dir is
+   computed first and handed to alias preparation; on alias
+   failure warn and proceed with the package PATH alone, so a
+   broken alias setup cannot drop the bundled helpers dir. *)
+let prepare_path_env_var_with_aliases ~package_path_dir ~existing_path
+    prepare_aliases =
+  let package_path =
+    path_env_with_package_path_dir ~package_path_dir existing_path
+  in
+  let path_for_aliases =
+    match package_path with Some _ -> package_path | None -> existing_path
+  in
+  match prepare_aliases path_for_aliases with
+  | Ok (guard, updated_path) -> (Some guard, Some updated_path)
   | Error err ->
       prerr_endline (aliases_warning err);
-      (None, existing_path)
-  | Ok () -> (
+      (None, package_path)
+
+let prepare_path_env ~package_path_dir ~codex_home ~os ~current_exe
+    ~existing_path =
+  prepare_path_env_var_with_aliases ~package_path_dir ~existing_path
+    (fun path_for_aliases ->
       match
-        prepare_aliases_in_home ~codex_home ~os ~current_exe ~existing_path
+        validate_codex_home_for_aliases ~codex_home
+          ~temp_root:(Filename.get_temp_dir_name ())
       with
-      | Ok guard -> (Some guard, Some guard.updated_path_env)
-      | Error err ->
-          prerr_endline (aliases_warning err);
-          (None, existing_path))
+      | Error (_, err) -> Error err
+      | Ok () -> (
+          match
+            prepare_aliases_in_home ~codex_home ~os ~current_exe
+              ~existing_path:path_for_aliases
+          with
+          | Ok guard -> Ok (guard, guard.updated_path_env)
+          | Error err -> Error err))
+
+(* run_main_with_arg0_guard: dispatch paths are derived from
+   the guard (linux sandbox alias preferred, current exe
+   fallback, linux only), main runs, and only then is the
+   guard released -- aliases stay alive for the whole main,
+   including on exception (upstream drop on unwind). *)
+let run_main_with_arg0_guard ~os guard ~current_exe main_fn =
+  let paths =
+    {
+      main_execve_wrapper_exe = None;
+      codex_self_exe = current_exe;
+      codex_linux_sandbox_exe =
+        (if os = "linux" then
+           linux_sandbox_exe_path
+             (match guard with
+             | Some guard -> guard.guard_paths
+             | None -> empty_dispatch_paths)
+             ~current_exe
+         else None);
+    }
+  in
+  Fun.protect
+    ~finally:(fun () ->
+      match guard with Some guard -> release_alias_guard guard | None -> ())
+    (fun () -> main_fn paths)
 
 (* windows_batch_executable_path / batch alias body (windows arm of
    prepare_aliases_in_home), transcribed for completeness. *)

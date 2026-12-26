@@ -14,9 +14,12 @@
 
 #include <string.h>
 #include <stdlib.h>
+#include <errno.h>
+#include <sys/file.h>
 
 #include <caml/mlvalues.h>
 #include <caml/memory.h>
+#include <caml/unixsupport.h>
 
 extern char **environ;
 
@@ -40,4 +43,26 @@ CAMLprim value codex_arg0_scrub_and_unset(value key_value)
   }
   unsetenv(key);
   CAMLreturn(Val_unit);
+}
+
+/* File::try_lock (arg0/src/lib.rs try_lock_dir /
+ * prepare_aliases_in_home): flock(LOCK_EX|LOCK_NB) on the open
+ * file description, so a second opener in the same process
+ * still conflicts -- POSIX lockf/fcntl locks are per-process
+ * and would silently succeed (and closing the probe fd would
+ * drop the owner's lock).  Returns true when locked, false on
+ * EWOULDBLOCK, and raises Unix_error for any other failure,
+ * mirroring TryLockError::WouldBlock vs Error. */
+CAMLprim value codex_arg0_try_lock_exclusive(value fd_value)
+{
+  CAMLparam1(fd_value);
+  int fd = (int)Long_val(fd_value);
+  if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+    CAMLreturn(Val_true);
+  }
+  if (errno == EWOULDBLOCK) {
+    CAMLreturn(Val_false);
+  }
+  unix_error(errno, "flock", Val_unit);
+  CAMLreturn(Val_false);
 }

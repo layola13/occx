@@ -416,7 +416,7 @@ let prepare_path_env_at_startup () =
         | None -> ".codex")
   in
   let guard, updated_path =
-    Codex_arg0.prepare_path_env ~codex_home ~os:"linux"
+    Codex_arg0.prepare_path_env ~package_path_dir:None ~codex_home ~os:"linux"
       ~current_exe:Sys.executable_name
       ~existing_path:(Sys.getenv_opt "PATH")
   in

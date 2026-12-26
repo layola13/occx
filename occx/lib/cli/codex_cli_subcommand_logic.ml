@@ -258,6 +258,81 @@ let mcp_detected_oauth_message =
 
 let mcp_oauth_callback_message url = "OAuth callback URL: " ^ url
 
+(* mcp_login.rs read_callback_line: bounded pasted-callback
+   read (MAX_CALLBACK_BYTES = 64 KiB).  Upstream reads at most
+   MAX+3 bytes up to the first newline, strips LF then CR,
+   then rejects over-bound, empty, and non-UTF-8 input with
+   errors that never echo the input. *)
+let max_callback_bytes = 64 * 1024
+
+let valid_utf8 s =
+  let n = String.length s in
+  let cont i = i < n && Char.code s.[i] land 0xC0 = 0x80 in
+  let rec go i =
+    if i >= n then true
+    else
+      let c = Char.code s.[i] in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xC2 && c <= 0xDF then cont (i + 1) && go (i + 2)
+      else if c = 0xE0 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0xA0
+        && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && go (i + 3)
+      else if (c >= 0xE1 && c <= 0xEC) || c = 0xEE || c = 0xEF then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c = 0xED then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x80
+        && Char.code s.[i + 1] <= 0x9F
+        && cont (i + 2) && go (i + 3)
+      else if c = 0xF0 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x90
+        && Char.code s.[i + 1] <= 0xBF
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c >= 0xF1 && c <= 0xF3 then
+        cont (i + 1) && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c = 0xF4 then
+        i + 1 < n
+        && Char.code s.[i + 1] >= 0x80
+        && Char.code s.[i + 1] <= 0x8F
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else false
+  in
+  go 0
+
+let read_callback_line input =
+  let limit = max_callback_bytes + 3 in
+  let taken =
+    if String.length input > limit then String.sub input 0 limit else input
+  in
+  let line =
+    match String.index_opt taken '\n' with
+    | Some i -> String.sub taken 0 i
+    | None -> taken
+  in
+  let line =
+    let n = String.length line in
+    if n > 0 && line.[n - 1] = '\r' then String.sub line 0 (n - 1) else line
+  in
+  if String.length line > max_callback_bytes then
+    Error "OAuth callback URL exceeds 64 KiB"
+  else if line = "" then
+    Error "No OAuth callback URL received before input closed"
+  else if not (valid_utf8 line) then
+    Error "OAuth callback URL must be valid UTF-8"
+  else Ok line
+
+(* cloud-config bundle_loader config-server sign-in wording,
+   surfaced by cli login.rs device-code prompt. *)
+let config_server_sign_in_message url =
+  "To sign in to the config server, open " ^ url
+
+let config_server_device_code_message ~verification_uri ~user_code =
+  config_server_sign_in_message verification_uri
+  ^ " and enter code " ^ user_code ^ "."
+
 (* parse_env_pair (mcp add --env KEY=VALUE). *)
 let parse_env_pair s =
   match String.index_opt s '=' with
