@@ -173,6 +173,35 @@ let default_matches_kind = function
   | Function_payload _ | Tool_search_payload _ -> true
   | Custom_payload _ -> false
 
+(* HookToolName (core/src/tools/hook_names.rs): canonical name
+   serialized into hook stdin plus internal matcher aliases. *)
+type hook_tool_name = { hook_name : string; matcher_aliases : string list }
+
+let hook_tool_name_new name = { hook_name = name; matcher_aliases = [] }
+
+let hook_tool_name_apply_patch =
+  { hook_name = "apply_patch"; matcher_aliases = [ "Write"; "Edit" ] }
+
+let hook_tool_name_spawn_agent =
+  { hook_name = "spawn_agent"; matcher_aliases = [ "Agent" ] }
+
+let hook_tool_name_bash = hook_tool_name_new "Bash"
+
+(* PreToolUsePayload / PostToolUsePayload (registry.rs) *)
+type pre_tool_use_payload = {
+  pre_tool_name : hook_tool_name;
+  pre_tool_input : Json.t;
+}
+
+type post_tool_use_payload = {
+  post_tool_cwd : string option;
+  post_tool_name : hook_tool_name;
+  post_tool_use_id : string;
+  post_parent_tool_use_id : string option;
+  post_tool_input : Json.t;
+  post_tool_response : Json.t;
+}
+
 type runtime = {
   handler : handler;
   mutable exposure : tool_exposure;
@@ -188,13 +217,24 @@ type runtime = {
   handle_invocation :
     (invocation -> (tool_output, function_call_error) result) option;
   on_tool_result_accepted : invocation -> tool_output -> unit;
+  (* CoreToolRuntime::wait_until_ready: None = no readiness
+     wait (the default); Some thunk is the awaited wait. *)
+  wait_until_ready : (unit -> unit) option;
+  (* CoreToolRuntime pre/post payload overrides: None = the
+     default function payloads below; Some f replaces them
+     (code-mode wait: both None; write_stdin: pre None). *)
+  pre_tool_use_payload_override :
+    (invocation -> pre_tool_use_payload option) option;
+  post_tool_use_payload_override :
+    (invocation -> tool_output -> post_tool_use_payload option) option;
 }
 
 let make_runtime ?(exposure = Direct) ?(native_review = Review_disabled)
     ?(matches_kind = default_matches_kind) ?(is_builtin_control_tool = false)
     ?(is_third_party_tool = false) ?mcp_server_name
     ?(finishes_on_cancellation = false) ?handle_invocation
-    ?(on_tool_result_accepted = fun _ _ -> ()) handler =
+    ?(on_tool_result_accepted = fun _ _ -> ()) ?wait_until_ready
+    ?pre_tool_use_payload_override ?post_tool_use_payload_override handler =
   {
     handler;
     exposure;
@@ -208,6 +248,9 @@ let make_runtime ?(exposure = Direct) ?(native_review = Review_disabled)
     finishes_on_cancellation;
     handle_invocation;
     on_tool_result_accepted;
+    wait_until_ready;
+    pre_tool_use_payload_override;
+    post_tool_use_payload_override;
   }
 
 (* RegisteredTool::spec: model override wins over runtime spec *)
@@ -268,6 +311,12 @@ let record_collision registry name =
     registry.first_collision <- Some name
 
 let first_collision registry = registry.first_collision
+
+(* ToolRegistry::tool_exposure *)
+let tool_exposure registry name =
+  match registered_tool registry name with
+  | Some runtime -> Some runtime.exposure
+  | None -> None
 
 (* register_trusted_with_native_review: policy gate, default
    namespace normalization, collision is error_or_panic and
@@ -460,6 +509,89 @@ let function_hook_tool_input arguments =
     | Ok value -> value
     | Error _ -> Json.String arguments
 
+(* function_hook_tool_name (registry.rs): request/MCP-resource
+   tools moved out of the default namespace and goal tools keep
+   their bare name; spawn_agent in the default or multi-agent
+   v1 namespace keeps the spawn_agent identity with the Agent
+   matcher alias; everything else is the flat name. *)
+let function_hook_tool_name (tool_name : Spec.tool_name) =
+  let name = tool_name.Spec.name in
+  let moved_namespace =
+    match name with
+    | "request_user_input" | "request_user_input_async"
+    | "send_message_to_user_async" ->
+        Some "message_user"
+    | "request_permissions" -> Some "permissions"
+    | "list_mcp_resources" | "list_mcp_resource_templates"
+    | "read_mcp_resource" ->
+        Some "mcp_utils"
+    | _ -> None
+  in
+  if moved_namespace <> None && tool_name.Spec.namespace = moved_namespace
+  then hook_tool_name_new name
+  else if
+    name = "spawn_agent"
+    && (Spec.is_default_namespace tool_name
+       || tool_name.Spec.namespace = Some "multi_agent_v1")
+  then hook_tool_name_spawn_agent
+  else if
+    tool_name.Spec.namespace = Some "goals"
+    && List.mem name [ "get_goal"; "create_goal"; "update_goal" ]
+  then hook_tool_name_new name
+  else hook_tool_name_new (Spec.flat_tool_name tool_name)
+
+(* CoreToolRuntime::pre_tool_use_payload default: function
+   payloads only. *)
+let default_pre_tool_use_payload invocation =
+  match invocation.payload with
+  | Function_payload { arguments } ->
+      Some
+        {
+          pre_tool_name = function_hook_tool_name invocation.tool_name;
+          pre_tool_input = function_hook_tool_input arguments;
+        }
+  | Custom_payload _ | Tool_search_payload _ -> None
+
+let pre_tool_use_payload runtime invocation =
+  match runtime.pre_tool_use_payload_override with
+  | Some override -> override invocation
+  | None -> default_pre_tool_use_payload invocation
+
+(* function_post_tool_use_payload: function payloads with a
+   successful result only, and only when a PostToolUse hook
+   matches the hook name/aliases ([has_post_tool_use_match] is
+   the session hook-engine seam; an unmatched hook must not
+   build the response).  The response is the model-facing
+   output body as JSON (content items when present, else the
+   text string). *)
+let default_post_tool_use_payload ~has_post_tool_use_match invocation output =
+  match invocation.payload with
+  | Function_payload { arguments } ->
+      if not (success_for_logging output) then None
+      else
+        let tool_name = function_hook_tool_name invocation.tool_name in
+        if not (has_post_tool_use_match tool_name) then None
+        else
+          Some
+            {
+              post_tool_cwd = None;
+              post_tool_name = tool_name;
+              post_tool_use_id = invocation.call_id;
+              post_parent_tool_use_id = None;
+              post_tool_input = function_hook_tool_input arguments;
+              post_tool_response =
+                (match output.content_items with
+                 | Some items -> Json.Array items
+                 | None -> Json.String output.text);
+            }
+  | Custom_payload _ | Tool_search_payload _ -> None
+
+let post_tool_use_payload ~has_post_tool_use_match runtime invocation output =
+  match runtime.post_tool_use_payload_override with
+  | Some override -> override invocation output
+  | None ->
+      default_post_tool_use_payload ~has_post_tool_use_match invocation output
+
 (* preserve_hook_selector: a rewrite may omit the selector or
    repeat its original value; changing it is rejected. *)
 let preserve_hook_selector input field expected =
@@ -546,6 +678,10 @@ let with_updated_function_input invocation environments updated_input =
         (Respond_to_model
            "hook input rewrite received unsupported function tool payload")
 
+(* CoreToolRuntime::with_updated_hook_input default *)
+let with_updated_hook_input invocation environments updated_input =
+  with_updated_function_input invocation environments updated_input
+
 (* ---- dispatch (dispatch_any_with_state) ---- *)
 
 type tool_call_outcome =
@@ -600,9 +736,24 @@ let default_dispatch_hooks =
 type call_state = {
   mutable terminal_outcome : tool_call_outcome option;
   mutable handler_started : bool;
+  (* ToolCallState::delivered_assistant_message (context.rs):
+     set only by the confirmed async-send capture, never by
+     dispatch itself, so an external lookalike tool named like
+     send_message_to_user_async records no delivery. *)
+  mutable delivered_assistant_message : string option;
 }
 
-let create_call_state () = { terminal_outcome = None; handler_started = false }
+let create_call_state () =
+  {
+    terminal_outcome = None;
+    handler_started = false;
+    delivered_assistant_message = None;
+  }
+
+(* OnceLock::set: the first confirmed delivery wins. *)
+let record_delivered_assistant_message state message =
+  if state.delivered_assistant_message = None then
+    state.delivered_assistant_message <- Some message
 
 type dispatch_result = {
   call_id : string;

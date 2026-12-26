@@ -1666,6 +1666,10 @@ let build host =
     if host.unified_exec && not host.one_shot_exec then begin
       let write_stdin_runtime =
         Registry.make_runtime
+          (* write_stdin.rs: no second PreToolUse for transport
+             into an existing exec session; PostToolUse still
+             emits the original command's Bash payload. *)
+          ~pre_tool_use_payload_override:(fun _ -> None)
           ~handle_invocation:(fun invocation ->
             let handler =
               write_stdin_handler manager
@@ -2170,7 +2174,37 @@ let dispatch_hooks_of_assembly assembly : Registry.dispatch_hooks =
                           (Registry.Respond_to_model
                              "hook returned updatedInput without \
                               string field `command`")))
-        | _ -> Registry.Pre_continue None)
+        | _ -> (
+            (* Default function-tool PreToolUse (registry.rs):
+               every non-exec function tool exposes its hook
+               payload; a block stops the call and an updated
+               input rewrites the arguments.  MCP runtimes keep
+               their own mcp__ hook path in the dispatch layer,
+               and payload overrides (write_stdin) win. *)
+            match
+              Registry.registered_tool assembly.registry
+                invocation.Registry.tool_name
+            with
+            | Some runtime when runtime.Registry.mcp_server_name = None -> (
+                match Registry.pre_tool_use_payload runtime invocation with
+                | None -> Registry.Pre_continue None
+                | Some payload -> (
+                    match
+                      hook ~tool_name
+                        ~hook_name:payload.Registry.pre_tool_name.hook_name
+                        ~input:payload.Registry.pre_tool_input ~cwd:None
+                    with
+                    | Hook_blocked message -> Registry.Pre_blocked message
+                    | Hook_continue None -> Registry.Pre_continue None
+                    | Hook_continue (Some updated) -> (
+                        match
+                          Registry.with_updated_hook_input invocation
+                            Registry.Environments_all updated
+                        with
+                        | Ok payload ->
+                            Registry.Pre_continue (Some payload)
+                        | Error err -> Registry.Pre_failed err)))
+            | _ -> Registry.Pre_continue None))
   in
   let post_tool_use (invocation : Registry.invocation) _output =
     match assembly.post_tool_use_hook with
@@ -2180,7 +2214,49 @@ let dispatch_hooks_of_assembly assembly : Registry.dispatch_hooks =
           Hashtbl.find_opt assembly.exec_outputs
             invocation.Registry.call_id
         with
-        | None -> Ok None
+        | None -> (
+            (* Default function-tool PostToolUse (registry.rs):
+               successful function results only; the root hook
+               runner owns matcher selection, so presence of the
+               runner is the match seam here.  MCP runtimes keep
+               their own hook path. *)
+            match
+              Registry.registered_tool assembly.registry
+                invocation.Registry.tool_name
+            with
+            | Some runtime when runtime.Registry.mcp_server_name = None -> (
+                match
+                  Registry.post_tool_use_payload
+                    ~has_post_tool_use_match:(fun _ -> true)
+                    runtime invocation _output
+                with
+                | None -> Ok None
+                | Some payload -> (
+                    match
+                      hook
+                        {
+                          hook_cwd = payload.Registry.post_tool_cwd;
+                          hook_tool_name =
+                            payload.Registry.post_tool_name.hook_name;
+                          hook_tool_use_id =
+                            payload.Registry.post_tool_use_id;
+                          hook_parent_tool_use_id =
+                            payload.Registry.post_parent_tool_use_id;
+                          hook_input = payload.Registry.post_tool_input;
+                          hook_response =
+                            payload.Registry.post_tool_response;
+                        }
+                    with
+                    | Hook_post_continue -> Ok None
+                    | Hook_post_blocked feedback ->
+                        Ok
+                          (Some
+                             {
+                               Registry.should_block = true;
+                               feedback_message = feedback;
+                               additional_contexts = [];
+                             })))
+            | _ -> Ok None)
         | Some exec_output -> (
             Hashtbl.remove assembly.exec_outputs
               invocation.Registry.call_id;

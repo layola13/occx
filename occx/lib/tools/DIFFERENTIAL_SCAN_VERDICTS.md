@@ -3371,3 +3371,93 @@ ococ overlap: none (opencode has no tool-router
 namespace resolution, native-review retention or
 deferred dynamic-tool surface to reuse); registered
 only.
+
+## Unit-test surface fourteenth round (tools, 2026-12-27)
+
+Denominator expands into core/src/tools/registry_tests.rs
+identity / reserved-name / readiness / hook-payload
+clusters: 16 named cases counting test_case expansions,
+truly run in the new
+codex_tool_registry_upstream_unit_test_selftest (86/86:
+upstream assertions verbatim, plus resident probes).
+The tools unit-test registry rises 677 -> 693 named
+cases, pinned 693/693 in this denominator.  Still
+unregistered in registry_tests.rs (14 expansions,
+blocked below), core/src/tools remainder (spec_plan,
+multi_agents, runtimes, context and other handler
+files), core/src/unified_exec remainder, codex-mcp
+remainder and other crates.  Occurrence caliber
+unchanged (frozen, equivalent-deduction residual about
+14,714; long tail registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| default-namespace normalization, alias collisions, external winners + synthetic order, identical names across namespaces | 4 | pure semantic, fail-open priority (name capture) | 一致 |
+| reserved exec/shell external rejection, reserved collision recording | 2 | pure semantic, fail-open priority (reserved capture) | 一致 |
+| external async-send lookalike records no delivery | 1 | pure semantic, fail-open priority (delivery spoof) | 一致 after fix 2 |
+| readiness selects exact tool, registry-owned exposure | 1 | mock IO (readiness wait seam) | 一致 after fix 2 |
+| function hook payloads + rewrites (4 cases), empty-args object, spawn_agent alias, code-mode wait none, write_stdin pre none | 8 | pure semantic, fail-open priority (hook bypass) | 一致 after fix 1 |
+
+Blocked this round (14 expansions, frozen by cluster,
+not fake-pinned): hook_updates_use_validated_payload_
+bytes_for_freshness (live hook engine + session/config
+stack), post_tool_use_feedback_output token-limit (2) /
+mcp audio producer limit (2) / code-mode typed /
+mcp metadata (2) (AnyToolResult response-envelope
+surface in context/protocol partitions),
+dispatch_uses_canonical_tool_names_for_lifecycle_
+contributors (live session + extension registry),
+intercepted_patch_hook_cancellation_reports_execution_
+outcome (5, async hook cancellation ordering).
+
+Fixes (tools partition only):
+1. FAIL-OPEN: assembly dispatch hooks fired Pre/Post
+   ToolUse only for exec_command; every other function
+   tool (plan, goals, view_image, request tools, dynamic
+   and extension tools) silently bypassed configured
+   hooks, so a blocking or rewriting hook never ran.
+   codex_registry now carries the production bodies
+   (HookToolName with matcher aliases,
+   function_hook_tool_name, default pre/post payloads,
+   with_updated_hook_input, per-runtime payload
+   overrides) and assembly dispatch consumes them:
+   generic function tools expose pre payloads (block
+   stops the call, updated input rewrites arguments),
+   successful results expose post payloads, MCP
+   runtimes keep their own mcp__ hook path, and the
+   write_stdin runtime sets the upstream pre override
+   (no second pre hook for session transport).
+2. Runtime/call-state surfaces the tests observe did
+   not exist: wait_until_ready (default none, exact-tool
+   selection), tool_exposure as an option, and
+   ToolCallState delivered_assistant_message (set only
+   by confirmed async-send capture, first wins; dispatch
+   itself never records, so an external lookalike
+   records no delivery).
+
+Resident negative probes added: moved-namespace bare
+hook names only inside their own namespace (request /
+mcp-resource / goal / spawn_agent flat elsewhere, no
+alias leak); custom payloads and failed results expose
+no hook payload; unparseable arguments become a JSON
+string hook input; delivered message first-wins;
+missing-tool exposure/parallel/remove are none; hidden
+exposure forces parallel false.  Prior probes unchanged.
+
+Selftest: codex_tool_registry_upstream_unit_test_
+selftest 86/86, codex_tool_router_upstream_unit_test_
+selftest 71/71, codex_mcp_pagination_upstream_unit_
+test_selftest 27/27, codex_stdin_approval_upstream_
+unit_test_selftest 57/57, codex_network_approval_
+upstream_unit_test_selftest 33/33, codex_exec_sandbox_
+upstream_unit_test_selftest 25/25, codex_shell_
+snapshot_upstream_unit_test_selftest 38/38, codex_
+shell_command_parse_upstream_unit_test_selftest 93/93,
+codex_shell_command_upstream_unit_test_selftest
+102/102, codex_tools_upstream_unit_test_selftest
+113/113, codex_apply_patch_upstream_unit_test_
+selftest 72/72, codex_tools_selftest 2204/2204, all
+dune -j 2 (own build dir under .tmp-cache/ut14-tools-
+build).  ococ overlap: none (opencode has no codex
+tool-registry reserved-name, hook-payload or readiness
+surface to reuse); registered only.

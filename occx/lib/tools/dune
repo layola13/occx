@@ -624,3 +624,8 @@
  (name codex_tool_router_upstream_unit_test_selftest)
  (modules codex_tool_router_upstream_unit_test_selftest)
  (libraries codex_tools unix))
+
+(test
+ (name codex_tool_registry_upstream_unit_test_selftest)
+ (modules codex_tool_registry_upstream_unit_test_selftest)
+ (libraries codex_tools unix))
