@@ -9514,3 +9514,67 @@ green; selftest 605 checks, all pass (600 + 5 new round-82
 checks), interception probes 511/511 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 83: proxy request-lifecycle/system-dns/authorization-path/windows-ingress boundary (2026-12-26)
+
+New
+codex_proxy_request_lifecycle_windows_ingress_boundary_semantics.ml
+(semantic class name): request_cancellation.rs +
+request_disconnect.rs + system_dns.rs + authorization_path.rs +
+windows_proxy_ingress.rs + windows_tcp_attribution.rs
+re-embodied under upstream names, cross-checking the
+connection-lifecycle, request-policy, upstream-connector,
+residual, upstream-policy and live-platform production
+copies: 52 bodies -- cancellation 6, disconnect 6, system-dns
+8, authorization-path 6, windows-ingress 14,
+windows-attribution 12.  52 negative/constraint probes, all
+pass; platform_verified = false.  Upstream allowances kept
+exactly, never tightened: empty and "..." segments are safe
+for authorization, "%2e%2efoo" and ".%2Egithub" are safe, a
+completed policy request publishes no disconnect, first
+cancellation reason / first disconnect elapsed win, an empty
+DNS answer is Ok, the Windows lookup name for "" is ".",
+duplicate restricting SIDs matching one route are still
+multiple-route denial, recording a cancellation reason never
+authorizes.  Registered subset: rama/tokio timing, OS
+resolver answers, peer credentials, TCP owner table and
+token contents enter as host inputs.
+
+Production fail-open deviations fixed: (1)
+random_restricting_sid and restricting_sid_shape rendered u32
+SID components unmasked, so a signed 32-bit pattern produced
+"S-1-5-21--1-..." that can never match the token SID string;
+components mask to 32 bits and render unsigned.  (2) The
+residual windows ingress had no route/ingress drop, so a
+dropped route stayed registered and kept authorizing its
+SID; drop_windows_route unregisters only on services
+identity (Arc::ptr_eq), drop_windows_ingress aborts both
+tasks.  (3) tcp_owner_table_length_admissible had no
+overflow arm, so a negative row_count read as an admissible
+short table; negative/overflowing counts report the upstream
+overflow wording.  (4) aligned_buffer accepted a negative
+byte_len as an empty Ok buffer; <= 0 is the empty-length
+InvalidData.
+
+Negative interception probes expanded 511 to 527 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+proxy request-lifecycle/system-dns/authorization-path/
+windows-ingress shaped attempts -- cancellation-reason/
+disconnect-elapsed/system-dns-txt/lookup-name/
+authorization-path/windows-ingress/route-sid/
+tcp-attribution/restricting-sids/owner-table/aligned-buffer/
+socks-route env spellings, route-sid and owner-table
+writers, node and read-only python -- on top of the
+round-49..82 five hundred eleven.  All 527 blocked in this
+VM; environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  ococ overlap
+registered only: ococ has no network-proxy request lifecycle
+or Windows ingress code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox83/tmp dune build -j2
+--build-dir ~/workspace/.build-sandbox-r83 selftest exe
+green; selftest 610 checks, all pass (605 + 5 new round-83
+checks), interception probes 527/527 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

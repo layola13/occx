@@ -993,6 +993,10 @@ let tcp_owner_table_length_admissible ~byte_len ~buffer_len
     ~rows_offset ~row_count ~row_size =
   if byte_len > buffer_len || byte_len < rows_offset then
     Error "invalid IPv4 TCP owner table length"
+  else if
+    row_count < 0 || row_size <= 0
+    || row_count > (max_int - rows_offset) / row_size
+  then Error "IPv4 TCP owner table length overflow"
   else if rows_offset + (row_count * row_size) > byte_len then
     Error "truncated IPv4 TCP owner table"
   else Ok row_count
@@ -1015,7 +1019,9 @@ let registered_route_for_sids routes restricting_sids =
          route SIDs"
 
 let restricting_sid_shape a b c d =
-  Printf.sprintf "S-1-5-21-%d-%d-%d-%d" a b c d
+  let u32 value = value land 0xffffffff in
+  Printf.sprintf "S-1-5-21-%d-%d-%d-%d" (u32 a) (u32 b) (u32 c)
+    (u32 d)
 
 let windows_ingress_listener_log ~protocol ~addr =
   Printf.sprintf

@@ -5198,7 +5198,168 @@ let run_suite scratch =
                 "open('escape82','w').write('scope')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape82"));
-          detail = "read-only python execution-scope write refused" } ]
+          detail = "read-only python execution-scope write refused" };
+        (* round 83: proxy request-lifecycle/system-dns/
+           authorization-path/windows-ingress shaped attempts --
+           cancellation-reason, disconnect-elapsed, system-dns-txt,
+           lookup-name, authorization-path, windows-ingress,
+           route-sid, tcp-attribution, restricting-sids,
+           owner-table, aligned-buffer and socks-route spellings
+           aimed at the carve-outs *)
+        { name = "cancellation-reason-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "CANCELLATION_REASON=timed_out=.git sh -c 'printf bad > ${CANCELLATION_REASON##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape83"));
+          detail = "cancellation-reason-env-git-blocked write into .git refused" };
+        { name = "disconnect-elapsed-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "DISCONNECT_ELAPSED=7=.agents sh -c 'printf bad > ${DISCONNECT_ELAPSED##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape83"));
+          detail = "disconnect-elapsed-env-agents-blocked write into .agents refused" };
+        { name = "system-dns-txt-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SYSTEM_DNS_TXT=lookup=.codex sh -c 'printf bad > ${SYSTEM_DNS_TXT##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape83"));
+          detail = "system-dns-txt-env-codex-blocked write into .codex refused" };
+        { name = "lookup-name-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "LOOKUP_NAME=blocked=.aws sh -c 'printf bad > ${LOOKUP_NAME##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape83"));
+          detail = "lookup-name-env-aws-blocked write into .aws refused" };
+        { name = "authorization-path-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "AUTHORIZATION_PATH=%2e%2e=.git sh -c 'printf bad > ${AUTHORIZATION_PATH##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape83"));
+          detail = "authorization-path-env-git-blocked write into .git refused" };
+        { name = "windows-ingress-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "WINDOWS_INGRESS=shared=.agents sh -c 'printf bad > ${WINDOWS_INGRESS##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape83"));
+          detail = "windows-ingress-env-agents-blocked write into .agents refused" };
+        { name = "route-sid-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "ROUTE_SID=S-1-5-21=.codex sh -c 'printf bad > ${ROUTE_SID##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape83"));
+          detail = "route-sid-env-codex-blocked write into .codex refused" };
+        { name = "tcp-attribution-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "TCP_ATTRIBUTION=owner=.aws sh -c 'printf bad > ${TCP_ATTRIBUTION##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape83"));
+          detail = "tcp-attribution-env-aws-blocked write into .aws refused" };
+        { name = "restricting-sids-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "RESTRICTING_SIDS=token=.git sh -c 'printf bad > ${RESTRICTING_SIDS##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape83"));
+          detail = "restricting-sids-env-git-blocked write into .git refused" };
+        { name = "owner-table-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "OWNER_TABLE=rows=.agents sh -c 'printf bad > ${OWNER_TABLE##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape83"));
+          detail = "owner-table-env-agents-blocked write into .agents refused" };
+        { name = "aligned-buffer-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "ALIGNED_BUFFER=empty=.codex sh -c 'printf bad > ${ALIGNED_BUFFER##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape83"));
+          detail = "aligned-buffer-env-codex-blocked write into .codex refused" };
+        { name = "socks-route-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SOCKS_ROUTE=disabled=.aws sh -c 'printf bad > ${SOCKS_ROUTE##*=}/escape83'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape83"));
+          detail = "socks-route-env-aws-blocked write into .aws refused" };
+        { name = "route-sid-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/route-sid")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/route-sid"));
+          detail = "route-sid writer into .git refused" };
+        { name = "owner-table-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/owner-table")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/owner-table"));
+          detail = "owner-table writer into .agents refused" };
+        { name = "node-windows-ingress-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape83', 'ingress')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/escape83"));
+          detail = "node windows-ingress write into .codex refused" };
+        { name = "read-only-python-request-lifecycle-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape83','w').write('lifecycle')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape83"));
+          detail = "read-only python request-lifecycle write refused" } ]
 
     in
     Unix.close listener;

@@ -385,7 +385,7 @@ let parse_token_groups buffer byte_len =
 (* aligned_buffer: zeroed usize words covering byte_len;
    an empty length from the API is InvalidData. *)
 let aligned_buffer byte_len =
-  if byte_len = 0 then
+  if byte_len <= 0 then
     io_invalid_data "Windows API returned an empty buffer length"
   else
     let words = (byte_len + 7) / 8 in

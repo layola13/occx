@@ -1355,10 +1355,14 @@ let active_socks_addr ingress =
 
 (* random_restricting_sid: S-1-5-21-<u32>-<u32>-<u32>-<u32>. *)
 let random_restricting_sid ~random_u32 () =
-  let a = random_u32 () in
-  let b = random_u32 () in
-  let c = random_u32 () in
-  let d = random_u32 () in
+  (* u32 components render unsigned; a signed 32-bit pattern
+     must not produce a negative component that can never
+     match the token SID string. *)
+  let u32 value = value land 0xffffffff in
+  let a = u32 (random_u32 ()) in
+  let b = u32 (random_u32 ()) in
+  let c = u32 (random_u32 ()) in
+  let d = u32 (random_u32 ()) in
   Printf.sprintf "S-1-5-21-%d-%d-%d-%d" a b c d
 
 (* register_route: fresh SID, regenerated on collision, then
@@ -1376,6 +1380,26 @@ let register_route ~random_u32 ingress http_service socks_service =
   { windows_route_sid = sid;
     windows_route_services = services;
     windows_route_ingress = ingress }
+
+(* WindowsProxyRoute::drop: unregister only when the registry
+   still holds this route's own services identity (Arc::ptr_eq);
+   a replaced registration under the same SID is left alone.
+   Without this a dropped route stayed authorizing. *)
+let drop_windows_route route =
+  let ingress = route.windows_route_ingress in
+  match List.assoc_opt route.windows_route_sid ingress.ingress_routes with
+  | Some services when services == route.windows_route_services ->
+      ingress.ingress_routes <-
+        List.remove_assoc route.windows_route_sid ingress.ingress_routes
+  | _ -> ()
+
+(* WindowsProxyIngress::drop: abort the HTTP task and the SOCKS
+   task when present. *)
+let drop_windows_ingress ingress =
+  ingress.ingress_http_task_finished <- true;
+  match ingress.ingress_socks_task_finished with
+  | Some _ -> ingress.ingress_socks_task_finished <- Some true
+  | None -> ()
 
 (* is_running: HTTP task alive and SOCKS task absent or alive. *)
 let is_running ingress =
