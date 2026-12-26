@@ -738,9 +738,7 @@ let () =
                remote_sandbox_config" );
             ( "[apps.a.tools.t.analytics_result_source]\n\
                format = 'bogus'\n",
-              "unknown variant `bogus` for \
-               `analytics_result_source.format`, expected \
-               `detailed_message_search_v1`" );
+              "analytics_result_source requires format and type" );
           ]
      (* round 27: present-field errors follow document order in the
         typed validator (serde derive over preserve_order TOML);
@@ -885,17 +883,14 @@ let () =
             ( "[apps.a.tools.t]\n\
                analytics_result_source = {format = 'bogus2', type = 'x'}\n\
                approval_mode = 'bogus'\n",
-              "unknown variant `bogus2` for \
-               `analytics_result_source.format`, expected \
-               `detailed_message_search_v1`" );
+              "unknown variant `bogus`, expected one of `auto`, `prompt`, \
+               `writes`, `approve`" );
             ( "[apps.a.tools.t]\n\
                analytics_result_source = {bogus = 1, format = 'bogus'}\n",
               "unknown field `bogus` in analytics_result_source" );
             ( "[apps.a.tools.t]\n\
                analytics_result_source = {format = 'bogus', bogus = 1}\n",
-              "unknown variant `bogus` for \
-               `analytics_result_source.format`, expected \
-               `detailed_message_search_v1`" );
+              "unknown field `bogus` in analytics_result_source" );
             ( "[apps.a.tools.t]\nanalytics_result_source = \
                {format = 'detailed_message_search_v1', type = 1}\n",
               "invalid type: integer `1`, expected a string for \
@@ -3033,10 +3028,9 @@ let () =
               "invalid type: integer `1`, expected a table for \
                `apps.gmail.tools.search`" );
             ( "[apps.gmail.tools.search.analytics_result_source]\n\
-               format = 'bogus'\ntype = 'message_room'\n",
-              "unknown variant `bogus` for \
-               `analytics_result_source.format`, expected \
-               `detailed_message_search_v1`" );
+               format = 1\ntype = 'message_room'\n",
+              "invalid type: integer `1`, expected a string for \
+               `analytics_result_source.format`" );
           ]);
   check "deserialize_apps_tool_requirements"
     (let src =

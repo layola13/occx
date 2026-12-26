@@ -21840,5 +21840,415 @@ all "inv" (fun src -> err src = gateway_err)
                  "unknown variant `2026-01-02`, expected `allow` or `deny`"
          | Error _ -> false));
 
+  check "round78 requirements enums decode wording"
+    (let module M = Codex_config.Codex_config_requirements_enums_toml in
+     let unknown variants v =
+       "unknown variant `" ^ v ^ "`, expected "
+       ^ (match variants with
+          | [ one ] -> "`" ^ one ^ "`"
+          | [ first; second ] -> "`" ^ first ^ "` or `" ^ second ^ "`"
+          | many ->
+              "one of "
+              ^ String.concat ", " (List.map (fun x -> "`" ^ x ^ "`") many))
+     in
+     let enum_arms name variants decode to_string of_string debug debugs =
+       List.for_all2
+         (fun v d ->
+           (match decode (T.String v) with
+            | Ok decoded -> to_string decoded = v && debug decoded = d
+            | Error _ -> false)
+           && (match of_string v with
+               | Some decoded -> to_string decoded = v
+               | None -> false)
+           && of_string "bogus" = None)
+         variants debugs
+       && decode (T.String "bogus") = Error (unknown variants "bogus")
+       && decode (T.String "") = Error (unknown variants "")
+       && decode (T.Datetime ("2026-01-02", T.Local_date))
+          = Error (unknown variants "2026-01-02")
+       && decode (T.Integer 2L)
+          = Error ("invalid type: integer `2`, expected enum " ^ name)
+       && decode (T.Boolean true)
+          = Error ("invalid type: boolean `true`, expected enum " ^ name)
+       && decode (T.Float 1.5)
+          = Error
+              ("invalid type: floating point `1.5`, expected enum " ^ name)
+       && decode (T.Array [])
+          = Error ("invalid type: sequence, expected enum " ^ name)
+       && decode (T.Table [])
+          = Error ("invalid type: map, expected enum " ^ name)
+     in
+     enum_arms "MarketplaceAllowedSourceKind"
+       [ "git"; "host_pattern"; "local" ]
+       M.decode_marketplace_allowed_source_kind
+       M.marketplace_allowed_source_kind_to_string
+       M.marketplace_allowed_source_kind_of_string
+       M.marketplace_allowed_source_kind_debug
+       [ "Git"; "HostPattern"; "Local" ]
+     && enum_arms "WebSearchModeRequirement"
+          [ "disabled"; "cached"; "indexed"; "live" ]
+          M.decode_web_search_mode_requirement
+          M.web_search_mode_requirement_to_string
+          M.web_search_mode_requirement_of_string
+          M.web_search_mode_requirement_debug
+          [ "Disabled"; "Cached"; "Indexed"; "Live" ]
+     && enum_arms "WindowsSandboxImplementationToml"
+          [ "elevated"; "unelevated" ]
+          M.decode_windows_sandbox_implementation
+          M.windows_sandbox_implementation_to_string
+          M.windows_sandbox_implementation_of_string
+          M.windows_sandbox_implementation_debug
+          [ "Elevated"; "Unelevated" ]
+     && enum_arms "SandboxModeRequirement"
+          [ "read-only"; "workspace-write"; "danger-full-access";
+            "external-sandbox" ]
+          M.decode_sandbox_mode_requirement
+          M.sandbox_mode_requirement_to_string
+          M.sandbox_mode_requirement_of_string
+          M.sandbox_mode_requirement_debug
+          [ "ReadOnly"; "WorkspaceWrite"; "DangerFullAccess";
+            "ExternalSandbox" ]
+     && enum_arms "BrowserUseAccessApprovalLifetimeToml" [ "turn"; "thread" ]
+          M.decode_browser_use_access_approval_lifetime
+          M.browser_use_access_approval_lifetime_to_string
+          M.browser_use_access_approval_lifetime_of_string
+          M.browser_use_access_approval_lifetime_debug [ "Turn"; "Thread" ]
+     && enum_arms "RequirementsExecPolicyDecisionToml"
+          [ "allow"; "prompt"; "prompt-user"; "forbidden" ]
+          M.decode_requirements_exec_policy_decision
+          M.requirements_exec_policy_decision_to_string
+          M.requirements_exec_policy_decision_of_string
+          M.requirements_exec_policy_decision_debug
+          [ "Allow"; "Prompt"; "PromptUser"; "Forbidden" ]
+     (* case / Rust-name / other-surface spellings are not aliases *)
+     && M.decode_marketplace_allowed_source_kind (T.String "host-pattern")
+        = Error
+            "unknown variant `host-pattern`, expected one of `git`, \
+             `host_pattern`, `local`"
+     && M.decode_web_search_mode_requirement (T.String "Live")
+        = Error
+            "unknown variant `Live`, expected one of `disabled`, `cached`, \
+             `indexed`, `live`"
+     && M.decode_windows_sandbox_implementation (T.String "Elevated")
+        = Error
+            "unknown variant `Elevated`, expected `elevated` or `unelevated`"
+     && M.decode_sandbox_mode_requirement (T.String "read_only")
+        = Error
+            "unknown variant `read_only`, expected one of `read-only`, \
+             `workspace-write`, `danger-full-access`, `external-sandbox`"
+     && M.decode_browser_use_access_approval_lifetime (T.String "session")
+        = Error "unknown variant `session`, expected `turn` or `thread`"
+     && M.decode_requirements_exec_policy_decision (T.String "prompt_user")
+        = Error
+            "unknown variant `prompt_user`, expected one of `allow`, \
+             `prompt`, `prompt-user`, `forbidden`");
+
+  check "round78 requirements enums format conversions ord"
+    (let module M = Codex_config.Codex_config_requirements_enums_toml in
+     (* AppToolResultSourceFormat: unknown formats kept verbatim *)
+     M.decode_app_tool_result_source_format
+       (T.String "detailed_message_search_v1")
+     = Ok M.Detailed_message_search_v1
+     && M.decode_app_tool_result_source_format (T.String "future_v9")
+        = Ok (M.Unknown_format "future_v9")
+     && M.decode_app_tool_result_source_format (T.String "")
+        = Ok (M.Unknown_format "")
+     && M.decode_app_tool_result_source_format (T.String "bogus")
+        = Ok (M.Unknown_format "bogus")
+     && M.decode_app_tool_result_source_format
+          (T.Datetime ("2026-01-02", T.Local_date))
+        = Ok (M.Unknown_format "2026-01-02")
+     && M.decode_app_tool_result_source_format (T.Integer 1L)
+        = Error "invalid type: integer `1`, expected a string"
+     && M.decode_app_tool_result_source_format (T.Boolean true)
+        = Error "invalid type: boolean `true`, expected a string"
+     && M.decode_app_tool_result_source_format (T.Array [])
+        = Error "invalid type: sequence, expected a string"
+     && M.decode_app_tool_result_source_format (T.Table [])
+        = Error "invalid type: map, expected a string"
+     && M.app_tool_result_source_format_of_string "detailed_message_search_v1"
+        = M.Detailed_message_search_v1
+     && M.app_tool_result_source_format_of_string "x" = M.Unknown_format "x"
+     && M.app_tool_result_source_format_to_string
+          M.Detailed_message_search_v1
+        = "detailed_message_search_v1"
+     && M.app_tool_result_source_format_to_string (M.Unknown_format "x")
+        = "x"
+     && M.app_tool_result_source_format_debug M.Detailed_message_search_v1
+        = "DetailedMessageSearchV1"
+     && M.app_tool_result_source_format_debug (M.Unknown_format "x")
+        = "Unknown(\"x\")"
+     (* WebSearchModeRequirement Display / Ord / From both ways *)
+     && List.map M.web_search_mode_requirement_display
+          [ M.Disabled; M.Cached; M.Indexed; M.Live ]
+        = [ "disabled"; "cached"; "indexed"; "live" ]
+     && M.web_search_mode_requirement_compare M.Disabled M.Cached < 0
+     && M.web_search_mode_requirement_compare M.Cached M.Indexed < 0
+     && M.web_search_mode_requirement_compare M.Indexed M.Live < 0
+     && M.web_search_mode_requirement_compare M.Live M.Disabled > 0
+     && M.web_search_mode_requirement_compare M.Live M.Live = 0
+     && List.for_all
+          (fun mode ->
+            M.web_search_mode_of_requirement
+              (M.web_search_mode_requirement_of_mode mode)
+            = mode)
+          [ Ty.Disabled; Ty.Cached; Ty.Indexed; Ty.Live ]
+     (* SandboxModeRequirement: the one Serialize derive *)
+     && List.for_all
+          (fun v ->
+            match M.decode_sandbox_mode_requirement (T.String v) with
+            | Ok decoded ->
+                M.encode_sandbox_mode_requirement decoded = T.String v
+                && M.decode_sandbox_mode_requirement
+                     (M.encode_sandbox_mode_requirement decoded)
+                   = Ok decoded
+            | Error _ -> false)
+          [ "read-only"; "workspace-write"; "danger-full-access";
+            "external-sandbox" ]
+     && M.sandbox_mode_requirement_of_mode Ty.Read_only = M.Req_read_only
+     && M.sandbox_mode_requirement_of_mode Ty.Workspace_write
+        = M.Req_workspace_write
+     && M.sandbox_mode_requirement_of_mode Ty.Danger_full_access
+        = M.Req_danger_full_access);
+
+  check "round78 requirements enums wiring"
+    (let valid src =
+       match T.parse src with
+       | Ok v -> Req.validate_requirements_toml v = Ok ()
+       | Error _ -> false
+     in
+     let invalid src expected =
+       match T.parse src with
+       | Ok v -> Req.validate_requirements_toml v = Error expected
+       | Error _ -> false
+     in
+     valid "allowed_sandbox_modes = ['read-only', 'external-sandbox']\n"
+     && valid "allowed_web_search_modes = ['disabled', 'live']\n"
+     && invalid "allowed_sandbox_modes = ['bogus', 2]\n"
+          "unknown variant `bogus` for `allowed_sandbox_modes`"
+     && invalid "allowed_sandbox_modes = [2, 'bogus']\n"
+          "invalid type: integer `2`, expected a string for \
+           `allowed_sandbox_modes`"
+     && invalid "allowed_sandbox_modes = [2026-01-02]\n"
+          "unknown variant `2026-01-02` for `allowed_sandbox_modes`"
+     && invalid "allowed_web_search_modes = ['live', 'bogus']\n"
+          "unknown variant `bogus` for `allowed_web_search_modes`"
+     && invalid "allowed_web_search_modes = [2026-01-02]\n"
+          "unknown variant `2026-01-02` for `allowed_web_search_modes`"
+     && valid "[windows]\nallowed_sandbox_implementations = ['elevated']\n"
+     && invalid
+          "[windows]\nallowed_sandbox_implementations = ['bogus', 2]\n"
+          "unknown variant `bogus` for \
+           `windows.allowed_sandbox_implementations`"
+     && invalid "[windows]\nallowed_sandbox_implementations = [2026-01-02]\n"
+          "unknown variant `2026-01-02` for \
+           `windows.allowed_sandbox_implementations`"
+     && valid "[marketplaces.allowed_sources.x]\nsource = 'host_pattern'\n"
+     && invalid "[marketplaces.allowed_sources.x]\nsource = 'bogus'\n"
+          "unknown variant `bogus` for \
+           `marketplaces.allowed_sources.x.source`, expected `git`, \
+           `host_pattern`, `local`"
+     && invalid "[marketplaces.allowed_sources.x]\nsource = 2026-01-02\n"
+          "unknown variant `2026-01-02` for \
+           `marketplaces.allowed_sources.x.source`, expected `git`, \
+           `host_pattern`, `local`"
+     && invalid "[marketplaces.allowed_sources.x]\nsource = 2\n"
+          "invalid type: integer `2`, expected a string for \
+           `marketplaces.allowed_sources.x.source`"
+     && valid
+          "[browser_use.default_origin_policy]\n\
+           access_approval_lifetime = 'thread'\n"
+     && invalid
+          "[browser_use.default_origin_policy]\n\
+           access_approval_lifetime = 'forever'\n"
+          "unknown variant `forever` for \
+           `browser_use.default_origin_policy.access_approval_lifetime`, \
+           expected `turn` or `thread`"
+     && invalid
+          "[browser_use.default_origin_policy]\n\
+           access_approval_lifetime = 2026-01-02\n"
+          "unknown variant `2026-01-02` for \
+           `browser_use.default_origin_policy.access_approval_lifetime`, \
+           expected `turn` or `thread`"
+     && invalid
+          "[browser_use.origins.'https://x']\naccess_approval_lifetime = 2\n"
+          "invalid type: integer `2`, expected a string for \
+           `browser_use.origins.https://x.access_approval_lifetime`"
+     && valid
+          "[[rules.prefix_rules]]\npattern = [{token = 'ls'}]\n\
+           decision = 'prompt-user'\n"
+     && invalid
+          "[[rules.prefix_rules]]\npattern = [{token = 'ls'}]\n\
+           decision = 'prompt_user'\n"
+          "unknown variant `prompt_user` for `rules.prefix_rules.decision`, \
+           expected `allow`, `prompt`, `prompt-user`, `forbidden`"
+     && invalid
+          "[[rules.prefix_rules]]\npattern = [{token = 'ls'}]\n\
+           decision = 2026-01-02\n"
+          "unknown variant `2026-01-02` for `rules.prefix_rules.decision`, \
+           expected `allow`, `prompt`, `prompt-user`, `forbidden`"
+     (* unknown analytics format is kept, not rejected *)
+     && valid
+          "[apps.a.tools.t]\nanalytics_result_source = \
+           {format = 'future_v9', type = 'x'}\n"
+     && valid
+          "[apps.a.tools.t]\nanalytics_result_source = \
+           {format = 2026-01-02, type = 'x'}\n"
+     && invalid
+          "[apps.a.tools.t]\nanalytics_result_source = \
+           {format = 1, type = 'x'}\n"
+          "invalid type: integer `1`, expected a string for \
+           `analytics_result_source.format`"
+     (* duplicated cluster fields are not first-wins *)
+     && Req.validate_requirements_toml
+          (T.Table
+             [
+               ("allowed_sandbox_modes", T.Array [ T.String "read-only" ]);
+               ("allowed_sandbox_modes", T.Array [ T.String "bogus" ]);
+             ])
+        = Error "duplicate field `allowed_sandbox_modes` in requirements.toml"
+     && Req.validate_requirements_toml
+          (T.Table
+             [
+               ( "browser_use",
+                 T.Table
+                   [
+                     ( "default_origin_policy",
+                       T.Table
+                         [
+                           ("access_approval_lifetime", T.String "turn");
+                           ("access_approval_lifetime", T.String "thread");
+                         ] );
+                   ] );
+             ])
+        = Error
+            "duplicate field `access_approval_lifetime` in \
+             browser_use.default_origin_policy"
+     && Req.validate_requirements_toml
+          (T.Table
+             [
+               ( "windows",
+                 T.Table
+                   [
+                     ( "allowed_sandbox_implementations",
+                       T.Array [ T.String "elevated" ] );
+                     ( "allowed_sandbox_implementations",
+                       T.Array [ T.String "bogus" ] );
+                   ] );
+             ])
+        = Error
+            "duplicate field `allowed_sandbox_implementations` in windows"
+     && Req.validate_requirements_toml
+          (T.Table
+             [
+               ( "marketplaces",
+                 T.Table
+                   [
+                     ( "allowed_sources",
+                       T.Table
+                         [
+                           ( "x",
+                             T.Table
+                               [
+                                 ("source", T.String "git");
+                                 ("source", T.String "bogus");
+                               ] );
+                         ] );
+                   ] );
+             ])
+        = Error
+            "duplicate field `source` in marketplaces.allowed_sources.x"
+     && Req.validate_requirements_toml
+          (T.Table
+             [
+               ( "rules",
+                 T.Table
+                   [
+                     ( "prefix_rules",
+                       T.Array
+                         [
+                           T.Table
+                             [
+                               ( "pattern",
+                                 T.Array
+                                   [ T.Table [ ("token", T.String "ls") ] ] );
+                               ("decision", T.String "allow");
+                               ("decision", T.String "bogus");
+                             ];
+                         ] );
+                   ] );
+             ])
+        = Error "duplicate field `decision` in rules.prefix_rules"
+     && Req.validate_requirements_toml
+          (T.Table
+             [
+               ( "apps",
+                 T.Table
+                   [
+                     ( "a",
+                       T.Table
+                         [
+                           ( "tools",
+                             T.Table
+                               [
+                                 ( "t",
+                                   T.Table
+                                     [
+                                       ( "analytics_result_source",
+                                         T.Table
+                                           [
+                                             ("format", T.String "future_v9");
+                                             ("format", T.String "other");
+                                             ("type", T.String "x");
+                                           ] );
+                                     ] );
+                               ] );
+                         ] );
+                   ] );
+             ])
+        = Error "duplicate field `format` in analytics_result_source"
+     (* decode_requirements extraction is not silent *)
+     && Req.decode_requirements ~source:Req.Unknown
+          (T.Table
+             [ ("allowed_sandbox_modes", T.Array [ T.String "bogus" ]) ])
+        = Error "unknown variant `bogus` for `allowed_sandbox_modes`"
+     && Req.decode_requirements ~source:Req.Unknown
+          (T.Table
+             [ ("allowed_web_search_modes", T.Array [ T.Integer 2L ]) ])
+        = Error
+            "invalid type: integer `2`, expected a string for \
+             `allowed_web_search_modes`"
+     && Req.decode_requirements ~source:Req.Unknown
+          (T.Table [ ("allowed_sandbox_modes", T.String "read-only") ])
+        = Error
+            "invalid type: string \"read-only\", expected a list of strings \
+             for `allowed_sandbox_modes`"
+     && Req.decode_requirements ~source:Req.Unknown
+          (T.Table
+             [
+               ("allowed_web_search_modes", T.Array [ T.String "live" ]);
+               ("allowed_web_search_modes", T.Array [ T.String "cached" ]);
+             ])
+        = Error "duplicate field `allowed_web_search_modes` in requirements.toml"
+     && (match
+           Req.decode_requirements ~source:Req.Unknown
+             (T.Table
+                [
+                  ( "allowed_sandbox_modes",
+                    T.Array
+                      [
+                        T.String "external-sandbox";
+                        T.Datetime ("read-only", T.Local_date);
+                      ] );
+                  ( "allowed_web_search_modes",
+                    T.Array [ T.Datetime ("live", T.Local_date) ] );
+                ])
+         with
+         | Ok req ->
+             req.Req.allowed_sandbox_modes
+             = Some [ Req.Req_external_sandbox; Req.Req_read_only ]
+             && req.Req.allowed_web_search_modes = Some [ "live" ]
+         | Error _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

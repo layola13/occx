@@ -10596,3 +10596,95 @@ sites (all enums, this cluster included) keep their
 "expected a string for <path>" convention pending that
 validator's own pass; schemars shapes (incl. the
 NetworkModeSchema mirror) stay with the schema track.
+
+## Completeness deepening round 78 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched
+except four analytics-format pin wordings; counts from the test
+run below): the six unit-surface files register 640 check names,
+all unique (upstream 147, requirements 160, loader 92, misc
+135, cloud 59, model-provider 47); remaining unregistered 0,
+blocked 0.  Three new config_test check names (354 total).
+One new semantic file
+(codex_config_requirements_enums_toml.ml, 293 lines).
+
+Cluster: config/src/config_requirements.rs
+MarketplaceAllowedSourceKind / WebSearchModeRequirement /
+WindowsSandboxImplementationToml / AppToolResultSourceFormat /
+SandboxModeRequirement, config/src/browser_computer_use_
+requirements.rs BrowserUseAccessApprovalLifetimeToml,
+config/src/requirements_exec_policy.rs
+RequirementsExecPolicyDecisionToml typed serde surface
+(previously only the requirements validator's enum-field /
+enum-list helpers and the origin-policy fold).  Exact pins in
+three new checks (~190 assertion arms: every variant of the
+six derive enums decodes, round-trips through to_string /
+of_string and prints derived Debug; bogus, empty, Rust-name/
+case/other-surface (host-pattern / prompt_user / session /
+read_only) and datetime spellings are unknown variants listing
+canonical spellings in declaration order; integer/boolean/
+float/sequence/map shapes carry the derive "expected enum
+<Name>" wording for all six; AppToolResultSourceFormat known /
+unknown / empty / datetime strings kept verbatim, non-string
+shapes are the String wording, FromStr and derived Debug incl.
+Unknown(".."); WebSearchModeRequirement Display, derived Ord
+and From conversions both ways; SandboxModeRequirement encode
+round-trip for all four variants incl. requirements-only
+external-sandbox and From<SandboxMode>; wiring for
+allowed_sandbox_modes / allowed_web_search_modes (element
+order: early bogus beats later non-string and vice versa,
+datetime elements), windows allowed_sandbox_implementations,
+marketplaces allowed_sources source, browser_use origin-policy
+access_approval_lifetime (default and per-origin), rules
+prefix_rules decision, analytics_result_source format kept /
+datetime / ill-typed, duplicated cluster fields at all seven
+sites, and decode_requirements extraction strictness incl.
+datetime-spelling decode).
+
+Production fixes from the deepened pins: the validator
+mis-worded or dropped arms -- a TOML datetime spelling was an
+invalid type instead of an unknown variant (unknown_variant /
+validate_enum_field / validate_enum_list / origin-policy fold,
+so every enum site using those helpers is fixed), validate_
+enum_list pre-scanned for non-strings and reported a later
+ill-typed element ahead of an earlier bogus variant instead of
+serde's element order, an unknown AppToolResultSourceFormat
+was rejected even though upstream keeps it as Unknown(String)
+so a higher-priority rule still overrides (four requirements
+pins updated to the upstream semantics), duplicated cluster
+fields were first-wins silent (origin policy fold;
+validate_fields_in_document_order gained an opt-in
+duplicate_in used by windows / marketplace allowed-source /
+rules prefix rule / apps tool / analytics_result_source, the
+second sighting erroring at its own document position; top-
+level allowed_sandbox_modes / allowed_web_search_modes), and
+decode_requirements silently dropped bogus / ill-typed /
+duplicated allowed_*_modes elements (filter_map extraction;
+now a document-order scan with the validator's wording, and
+datetime spellings decode).  The typed decode/Debug/Display/
+Ord/FromStr/From/encode bodies had no exact bodies; all added
+in the new file with upstream semantics, reusing the
+Codex_config_requirements sandbox_mode_requirement and
+Codex_config_toml_types web_search_mode types.
+
+ococ overlap registration (registration only, no linking):
+ococ has no requirements-enum TOML surface.  Nothing verified
+to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 354, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: only SandboxModeRequirement derives
+Serialize upstream, so only it gets an encode body; the other
+six are Deserialize-only and no Serialize / Default / Display
+is invented (WebSearchModeRequirement Display and Ord are
+upstream; its derived Hash is not pinned); SandboxMode_
+Requirement::for_allowlist stays with the permission-profile
+consumer; RequirementsExecPolicyDecisionToml::as_decision
+stays with the exec-policy consumer; validate_fields sites
+that did not opt into duplicate_in keep first-wins duplicate
+behaviour pending their own pins; the requirements-validator
+"for `path`" wording convention is kept as is; schemars
+shapes stay with the schema track.

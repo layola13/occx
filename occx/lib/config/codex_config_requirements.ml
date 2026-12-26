@@ -524,16 +524,74 @@ let decode_requirements ~source raw =
               entries
         | _ -> None
       in
+      (* Round 78: allowed_sandbox_modes / allowed_web_search_modes
+         extraction was filter_map-silent (bogus, ill-typed and
+         duplicated sightings dropped); scan in document order
+         with the validator's wording instead. *)
+      let mode_list_error =
+        let allowed_of = function
+          | "allowed_sandbox_modes" ->
+              [ "read-only"; "workspace-write"; "danger-full-access";
+                "external-sandbox" ]
+          | _ -> [ "disabled"; "cached"; "indexed"; "live" ]
+        in
+        let rec go seen = function
+          | [] -> None
+          | (key, value) :: rest
+            when key = "allowed_sandbox_modes"
+                 || key = "allowed_web_search_modes" ->
+              if List.mem key seen then
+                Some
+                  (Printf.sprintf "duplicate field `%s` in requirements.toml"
+                     key)
+              else
+                let element_error =
+                  match value with
+                  | T.Array items ->
+                      List.find_map
+                        (function
+                          | T.String v | T.Datetime (v, _) ->
+                              if List.mem v (allowed_of key) then None
+                              else
+                                Some
+                                  (Printf.sprintf
+                                     "unknown variant `%s` for `%s`" v key)
+                          | v ->
+                              Some
+                                (Printf.sprintf
+                                   "invalid type: %s, expected a string for \
+                                    `%s`"
+                                   (T.unexpected v) key))
+                        items
+                  | v ->
+                      Some
+                        (Printf.sprintf
+                           "invalid type: %s, expected a list of strings for \
+                            `%s`"
+                           (T.unexpected v) key)
+                in
+                (match element_error with
+                | Some _ as e -> e
+                | None -> go (key :: seen) rest)
+          | _ :: rest -> go seen rest
+        in
+        go [] entries
+      in
       (match
-         (unknown, provider_auth_error, provider_error, approval_policy_error)
+         ( unknown,
+           provider_auth_error,
+           provider_error,
+           approval_policy_error,
+           mode_list_error )
        with
-      | Some (k, _), _, _, _ ->
+      | Some (k, _), _, _, _, _ ->
           Error
             (Printf.sprintf "unknown field `%s` in requirements.toml" k)
-      | None, Some message, _, _ -> Error message
-      | None, None, Some message, _ -> Error message
-      | None, None, None, Some message -> Error message
-      | None, None, None, None ->
+      | None, Some message, _, _, _ -> Error message
+      | None, None, Some message, _, _ -> Error message
+      | None, None, None, Some message, _ -> Error message
+      | None, None, None, None, Some message -> Error message
+      | None, None, None, None, None ->
           let get k = T.get k raw in
           let bool_opt k =
             match get k with Some (T.Boolean b) -> Some b | _ -> None
@@ -577,11 +635,26 @@ let decode_requirements ~source raw =
               allowed_approvals_reviewers =
                 string_list_of (get "allowed_approvals_reviewers");
               allowed_sandbox_modes =
-                Option.map
-                  (List.filter_map sandbox_mode_requirement_of_string)
-                  (string_list_of (get "allowed_sandbox_modes"));
+                (match get "allowed_sandbox_modes" with
+                | Some (T.Array items) ->
+                    Some
+                      (List.filter_map
+                         (function
+                           | T.String v | T.Datetime (v, _) ->
+                               sandbox_mode_requirement_of_string v
+                           | _ -> None)
+                         items)
+                | _ -> None);
               allowed_web_search_modes =
-                string_list_of (get "allowed_web_search_modes");
+                (match get "allowed_web_search_modes" with
+                | Some (T.Array items) ->
+                    Some
+                      (List.filter_map
+                         (function
+                           | T.String v | T.Datetime (v, _) -> Some v
+                           | _ -> None)
+                         items)
+                | _ -> None);
               allowed_permission_profiles =
                 (match get "allowed_permission_profiles" with
                 | Some (T.Table fields) ->
@@ -3345,8 +3418,10 @@ let string_list_error path = function
 (* serde-style unknown-variant diagnostic: the offending value and
    the expected variants, not just the field name.  Non-string
    values are a type error, as serde reports them. *)
+(* Round 78: a TOML datetime deserializes as its string
+   spelling, so it is an unknown variant, not an invalid type. *)
 let unknown_variant context expected = function
-  | T.String v ->
+  | T.String v | T.Datetime (v, _) ->
       err "unknown variant `%s` for `%s`, expected %s" v context expected
   | v -> invalid_type v "a string" context
 
@@ -3368,13 +3443,23 @@ let validate_string_list_field context value key =
       | Some _ -> Ok ()
       | None -> string_list_error (context ^ "." ^ key) v)
 
+(* Round 78: serde Vec<enum> decodes in element order, so an
+   early bogus variant beats a later non-string element (the
+   string-list pre-scan reported the non-string first), and a
+   datetime element is an unknown variant by its spelling. *)
 let validate_enum_list field allowed value =
-  match string_list_of_value value with
-  | None -> string_list_error field value
-  | Some xs -> (
-      match List.find_opt (fun x -> not (List.mem x allowed)) xs with
-      | Some bad -> err "unknown variant `%s` for `%s`" bad field
-      | None -> Ok ())
+  match value with
+  | T.Array items ->
+      List.fold_left
+        (fun acc item ->
+          Result.bind acc (fun () ->
+          match item with
+          | T.String v | T.Datetime (v, _) ->
+              if List.mem v allowed then Ok ()
+              else err "unknown variant `%s` for `%s`" v field
+          | v -> invalid_type v "a string" field))
+        (Ok ()) items
+  | _ -> string_list_error field value
 
 let ( let* ) = Result.bind
 
@@ -3396,7 +3481,13 @@ let entry_position value key =
   in
   go 0 (entries_of value)
 
-let validate_fields_in_document_order ?unknown value checks =
+(* Round 78: [duplicate_in] opts a struct site into serde's
+   duplicate-field error for its registered fields: the second
+   sighting errors at its own document position, before its
+   value decodes and after earlier fields have checked (the
+   get-based checks alone were first-wins silent).  Sites that
+   do not opt in keep their existing behaviour. *)
+let validate_fields_in_document_order ?unknown ?duplicate_in value checks =
   let checks =
     match unknown with
     | None -> checks
@@ -3411,12 +3502,32 @@ let validate_fields_in_document_order ?unknown value checks =
   in
   let present =
     List.filter (fun (key, _) -> get key value <> None) checks
+    |> List.map (fun (key, check) -> (entry_position value key, check))
+  in
+  let duplicates =
+    match duplicate_in with
+    | None -> []
+    | Some context ->
+        List.filter_map
+          (fun (key, _) ->
+            let positions =
+              List.filter_map
+                (fun (index, (k, _)) -> if k = key then Some index else None)
+                (List.mapi (fun index entry -> (index, entry)) (entries_of value))
+            in
+            match positions with
+            | _ :: second :: _ ->
+                Some
+                  ( second,
+                    fun () ->
+                      err "duplicate field `%s` in %s" key context )
+            | _ -> None)
+          checks
   in
   let ordered =
     List.stable_sort
-      (fun (a, _) (b, _) ->
-        compare (entry_position value a) (entry_position value b))
-      present
+      (fun (a, _) (b, _) -> compare a b)
+      (present @ duplicates)
   in
   List.fold_left
     (fun acc (_, check) ->
@@ -3431,7 +3542,7 @@ let require_table context = function
   | v -> invalid_type v "a table" context
 
 let validate_enum_field context allowed = function
-  | T.String v when List.mem v allowed -> Ok ()
+  | (T.String v | T.Datetime (v, _)) when List.mem v allowed -> Ok ()
   | v ->
       unknown_variant context
         (String.concat ", " (List.map (fun a -> "`" ^ a ^ "`") allowed))
@@ -3718,25 +3829,38 @@ let validate_origin_policy context value =
   let _ = fields in
   (* BrowserUseOriginPolicyToml has no deny_unknown_fields *)
   let* () = require_table context value in
+  (* Round 78: a duplicated known field is serde's
+     duplicate-field error at the second sighting, before its
+     value decodes; unknown keys stay ignored, repeated or not. *)
+  let seen = ref [] in
   List.fold_left
     (fun acc (key, v) ->
       let* () = acc in
       match key with
       | k when not (List.mem k fields) -> Ok ()
-      | "persistent_approval" -> (
-          match v with
-          | T.Boolean _ -> Ok ()
-          | v -> invalid_type v "a boolean" (context ^ "." ^ key))
-      | "access_approval_lifetime" -> (
-          match v with
-          | T.String ("turn" | "thread") -> Ok ()
-          | v ->
-              unknown_variant (context ^ "." ^ key) "`turn` or `thread`" v)
-      | _ -> (
-          match v with
-          | T.String s when List.mem s allow_deny -> Ok ()
-          | v ->
-              unknown_variant (context ^ "." ^ key) "`allow` or `deny`" v))
+      | k when List.mem k !seen ->
+          err "duplicate field `%s` in %s" key context
+      | _ ->
+          seen := key :: !seen;
+          (match key with
+          | "persistent_approval" -> (
+              match v with
+              | T.Boolean _ -> Ok ()
+              | v -> invalid_type v "a boolean" (context ^ "." ^ key))
+          | "access_approval_lifetime" -> (
+              match v with
+              | T.String ("turn" | "thread")
+              | T.Datetime (("turn" | "thread"), _) ->
+                  Ok ()
+              | v ->
+                  unknown_variant (context ^ "." ^ key) "`turn` or `thread`"
+                    v)
+          | _ -> (
+              match v with
+              | (T.String s | T.Datetime (s, _)) when List.mem s allow_deny ->
+                  Ok ()
+              | v ->
+                  unknown_variant (context ^ "." ^ key) "`allow` or `deny`" v)))
     (Ok ()) (entries_of value)
 
 let validate_browser_use value =
@@ -3927,7 +4051,10 @@ let validate_apps value =
                           ("apps." ^ app_id ^ ".tools." ^ tool_name)
                           tool
                       in
-                      validate_fields_in_document_order tool
+                      validate_fields_in_document_order
+                        ~duplicate_in:
+                          ("apps." ^ app_id ^ ".tools." ^ tool_name)
+                        tool
                         [
                           ( "approval_mode",
                             fun () ->
@@ -3960,6 +4087,7 @@ let validate_apps value =
                                   in
                                   let* () =
                                     validate_fields_in_document_order
+                                      ~duplicate_in:"analytics_result_source"
                                       ~unknown:
                                         ( [ "format"; "type" ],
                                           fun k ->
@@ -3971,23 +4099,21 @@ let validate_apps value =
                                       [
                                         ( "format",
                                           fun () ->
+                                            (* AppToolResultSourceFormat
+                                               (round 78): manual
+                                               Deserialize through String;
+                                               unknown formats are kept
+                                               as Unknown(String), never
+                                               an unknown-variant error. *)
                                             match get "format" source with
-                                            | Some
-                                                (T.String
-                                                   "detailed_message_search_v1")
-                                              ->
+                                            | Some (T.String _)
+                                            | Some (T.Datetime _)
+                                            | None ->
                                                 Ok ()
-                                            | Some (T.String format) ->
-                                                err
-                                                  "unknown variant `%s` for \
-                                                   `analytics_result_source.format`, \
-                                                   expected \
-                                                   `detailed_message_search_v1`"
-                                                  format
                                             | Some v ->
                                                 invalid_type v "a string"
                                                   "analytics_result_source.format"
-                                            | None -> Ok () );
+                                        );
                                         ( "type",
                                           fun () ->
                                             validate_string_field
@@ -4022,7 +4148,7 @@ let validate_feature_requirements value =
 let validate_windows value =
   (* WindowsRequirementsToml has no deny_unknown_fields *)
   let* () = require_table "windows" value in
-  validate_fields_in_document_order value
+  validate_fields_in_document_order ~duplicate_in:"windows" value
     [
       ("allow_mxc", fun () -> validate_bool_field "windows" value "allow_mxc");
       ( "require_mxc",
@@ -4088,7 +4214,7 @@ let validate_marketplaces value =
                   let* () = acc in
                   let context = "marketplaces.allowed_sources." ^ name in
                   let* () = require_table context item in
-                  validate_fields_in_document_order
+                  validate_fields_in_document_order ~duplicate_in:context
                     ~unknown:
                       ( [ "source"; "url"; "ref"; "host_pattern"; "path" ],
                         fun k ->
@@ -4695,7 +4821,8 @@ let validate_rules_requirements value =
         (fun rule ->
           let* () = require_table "rules.prefix_rules" rule in
           let* () =
-            validate_fields_in_document_order rule
+            validate_fields_in_document_order
+              ~duplicate_in:"rules.prefix_rules" rule
               [
                 ( "canonical_matching",
                   fun () ->
@@ -5932,6 +6059,10 @@ let validate_requirements_toml raw =
          type-checked and before the second value does. *)
       let _ = requirements_fields in
       let seen_aliases = ref [] in
+      (* Round 78: duplicated allowed_sandbox_modes /
+         allowed_web_search_modes are duplicate-field errors at
+         the second sighting, not two silent validations. *)
+      let seen_mode_lists = ref [] in
       List.fold_left
         (fun acc (key, value) ->
           let* () = acc in
@@ -5953,6 +6084,18 @@ let validate_requirements_toml raw =
                 seen_aliases := group :: !seen_aliases;
                 Ok ()
             | None -> Ok ()
+          in
+          let* () =
+            if
+              key = "allowed_sandbox_modes"
+              || key = "allowed_web_search_modes"
+            then
+              if List.mem key !seen_mode_lists then
+                err "duplicate field `%s` in requirements.toml" key
+              else (
+                seen_mode_lists := key :: !seen_mode_lists;
+                Ok ())
+            else Ok ()
           in
           match canonical_field key with
           | k when List.mem k bool_fields -> (
