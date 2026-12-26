@@ -650,7 +650,10 @@
   codex_unit_test_chatwidget_appserver_usage_startup_checks
   codex_chatwidget_popups_settings_state
   codex_unit_test_chatwidget_popups_settings_census
-  codex_unit_test_chatwidget_popups_settings_checks))
+  codex_unit_test_chatwidget_popups_settings_checks
+  codex_chatwidget_composer_side_state
+  codex_unit_test_chatwidget_composer_side_census
+  codex_unit_test_chatwidget_composer_side_checks))
 
 (executable
  (name codex_tui_selftest)

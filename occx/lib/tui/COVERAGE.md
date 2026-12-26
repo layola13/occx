@@ -9977,3 +9977,55 @@ pushed.
 selftest 1488 checks ok (1387 baseline + 99 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface eleventh expansion (tui line, 2026-12-27)
+
+Main-path chunk after chatwidget popups + settings:
+composer_submission 88 + side 13 = 101 of 7,407,
+classified in
+codex_unit_test_chatwidget_composer_side_census:
+pure semantic 79, mock IO 5 (clipboard/tempdir/image
+preparation harness), snapshot golden 17, platform
+blocked 0 (no windows/macOS arm in this chunk).
+Census alone does not reduce the residual.  Executable
+semantic pins this round: 101 in
+codex_unit_test_chatwidget_composer_side_checks,
+fail-open first: hidden-shell paste stays literal on
+direct/history-recall/queued/queue-edit/interrupt/
+image-rejection/unavailable-model/pre-session/handoff
+paths and a rejected paste preserves a colliding draft
+paste, parent-owned threads block every direct input
+and settings entry point without submitting and
+preserve queued/initial input, modal/disabled/
+shift-enter never submit remote-only drafts,
+inaccessible app mentions never bind, image
+preparation failure restores the full input without
+submitting and preparation preserves pending input
+across cloud-loss/model-change/escape/parent-owned/
+interrupt/disconnect arms, unconfirmed reconnect
+submissions are never resent (verbatim notice) and a
+pending compact keeps the queue paused, cloud recovery
+fills gaps without replacing the active copy, and side
+threads reject rename/non-side slash/review-mode
+aliases/pre-session btw with verbatim wording and no
+op while bare aliases start empty (Reuse) and forked
+questions start New.  Snapshot entries pinned on
+state/wording only (lion D); golden format stays
+frozen, not fake-cleared.  Registered 932 -> 1,033,
+residual 6,475 -> 6,374; no cross-track sums.  New
+production state machine
+codex_chatwidget_composer_side_state.  No true
+difference found in reused production code this round
+(assertions not weakened); the missing executable
+surface was the composer-submission/side decision
+layer itself, now transcribed.  Journey criteria:
+empty/error states via empty-enter, disconnected
+/exit, image-prep failure and unconfirmed-reconnect
+pins; overlay gate via modal/parent-owned/archived
+pins; PTY spinner/overlay frame pins remain the
+first-expansion set, none re-counted.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
+selftest 1591 checks ok (1488 baseline + 101 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).

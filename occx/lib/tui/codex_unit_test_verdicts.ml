@@ -1054,3 +1054,67 @@ let chatwidget_popups_settings_registry_pin =
   && List.length chatwidget_popups_settings_clusters = 1
   && registered_total_after_chatwidget_popups_settings = 932
   && residual_after_chatwidget_popups_settings = 6_475
+
+(* ---- eleventh expansion: chatwidget composer submission
+   + side (tui line, 2026-12-27) ----
+   Census chunk = composer_submission 88 + side 13 = 101,
+   classified in
+   codex_unit_test_chatwidget_composer_side_census:
+   pure semantic 79, mock IO 5 (clipboard/tempdir/image
+   preparation harness), snapshot golden 17, platform
+   blocked 0 (no windows/macOS arm in this chunk).
+   Census alone does not reduce the residual.
+   Executable pins this round: 101 in
+   codex_unit_test_chatwidget_composer_side_checks,
+   fail-open first: hidden-shell paste stays literal on
+   direct/history/queue/edit/interrupt/image-rejection/
+   unavailable-model/pre-session/handoff paths and a
+   rejected paste preserves a colliding draft paste,
+   parent-owned threads block every direct input and
+   settings entry point without submitting, modal/
+   disabled/shift-enter never submit remote-only drafts,
+   inaccessible app mentions never bind, image
+   preparation failure restores the full input without
+   submitting, unconfirmed reconnect submissions are
+   never resent (verbatim notice), and side threads
+   reject rename/non-side slash/review-mode aliases/
+   pre-session btw with verbatim wording and no op.
+   Snapshot entries pinned on state/wording only; golden
+   format stays frozen, not fake-cleared.  Registered
+   932 -> 1,033, residual 6,475 -> 6,374; no
+   cross-track sums.  New production state machine
+   codex_chatwidget_composer_side_state.  No true
+   difference found in reused production code this
+   round (assertions not weakened); the missing
+   executable surface was the composer-submission/side
+   decision layer itself, now transcribed.  ococ
+   overlap registered only; no replacement. *)
+
+let chatwidget_composer_side_clusters =
+  [ { upstream_file =
+        "src/chatwidget/tests/composer_submission.rs";
+      upstream_tests = 88; verdict = Consistent;
+      occx_check = "unit chatwidget composer side";
+      note = "hidden-shell literal; parent-owned; reconnect no-resend" };
+    { upstream_file = "src/chatwidget/tests/side.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit chatwidget composer side";
+      note = "side slash rejection verbatim; plain turn no shell" } ]
+
+let chatwidget_composer_side_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_composer_side_clusters
+
+let registered_total_after_chatwidget_composer_side =
+  registered_total_after_chatwidget_popups_settings
+  + chatwidget_composer_side_mapped_tests
+
+let residual_after_chatwidget_composer_side =
+  upstream_denominator
+  - registered_total_after_chatwidget_composer_side
+
+let chatwidget_composer_side_registry_pin =
+  chatwidget_composer_side_mapped_tests = 101
+  && List.length chatwidget_composer_side_clusters = 2
+  && registered_total_after_chatwidget_composer_side = 1_033
+  && residual_after_chatwidget_composer_side = 6_374

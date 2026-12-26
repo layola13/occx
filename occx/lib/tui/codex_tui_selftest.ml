@@ -5309,4 +5309,12 @@ let () =
     Codex_unit_test_chatwidget_popups_settings_checks.all_pins;
   check "unit test verdicts chatwidget popups settings registry"
     Codex_unit_test_verdicts.chatwidget_popups_settings_registry_pin;
+  check "unit chatwidget composer side census registry"
+    Codex_unit_test_chatwidget_composer_side_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget composer side " ^ name) ok)
+    Codex_unit_test_chatwidget_composer_side_checks.all_pins;
+  check "unit test verdicts chatwidget composer side registry"
+    Codex_unit_test_verdicts.chatwidget_composer_side_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
