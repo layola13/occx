@@ -6,7 +6,8 @@ decision): old occurrence series sealed unchanged
 40,521 after round 75, 40,065 after round 76,
 39,623 after round 77, 39,182 after round 78,
 38,707 after round 79,
-38,266 after round 80); new
+38,266 after round 80,
+37,774 after round 81); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -14,6 +15,180 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 81 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-80 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens and let families through the conditional
+[Some]-pattern heads of round 80, 38,266
+remaining); this round bodies every explicit-
+argument [format!] invocation, 492 occurrences,
+the first [format!] partition.  Only the
+invocation itself is bodied -- the text runs from
+[format!] to its closing parenthesis, never the
+statement, field or call it feeds, whose inner
+occurrences stay in their own lens remainders.
+The format literal is fixed text; every explicit
+argument evaluates left to right, in full, before
+formatting, and the placeholders read those
+values (or a captured identifier) exactly as
+written: a placeholder with no argument is a
+compile error upstream, never a defaulted host,
+approval id or policy reason at run time, and a
+fallible [?] argument propagates its error
+before any string exists.  Masked census as in
+round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim
+excerpts; 636 files, reproducing round 30's
+[let] 21,822, [if let] 1,036, [while let] 56,
+[let mut] 2,851 and [matches!] 703 exactly as
+census checks; [format!] recounts 1,541 against
+the registered 1,539, the same few-over gap
+round 42 registered for the macro total, so
+registered figures are kept for the lens
+arithmetic and the 2 are not allocated away).
+Of the 1,541, 492 carry at least one explicit
+argument and are this round; the 1,049
+captured-identifier-only / argument-free
+invocations stay in the macro remainder for
+their own round.  A captured-only
+[format!("{host}")], a [format_args!] / [write!]
+form, a path-qualified [std::format!], a
+brace-delimited [format!{..}], a non-literal
+first argument and a form merely mentioned in a
+string are not this family.  Argument counts:
+one 435, two 42, three 12, four 3; kinds:
+positional 491, named 1, mixed 0.  Contexts:
+call-argument 202, binding-or-assignment 135,
+field 57, statement 45, closure-body 36,
+match-arm 8, array-element 7, macro-argument 1,
+comparison 1; a leading [&] / [&mut] reference
+on 73.  Placeholders: 648 (empty [{}] 550,
+named/captured 78, indexed 13, spec-only 7);
+21 raw-string literals; [.display()] arguments
+in 97.  Test-file 287, production-file 205; 15
+of 18 crates carry any: rmcp-client 226,
+core/tools 65, apply-patch 49, codex-mcp 41,
+git-utils 27, shell-command 20, code-mode-host
+12, code-mode-runtime 12, code-mode 11,
+execpolicy 9, code-mode-protocol 8,
+core/unified_exec 6, tools 4, ext/goal 1,
+file-search 1.  309 single-line, spans total
+1,228 lines, longest 19.  This round bodies all
+492 semantic 1:1 (source, line, end_line,
+argument_count, argument_kind, context,
+reference, invocation text verbatim with
+whitespace outside string literals collapsed
+and comments dropped, since collapsing would
+let a line comment swallow the following code;
+shared core codex_body_explicit_argument_format_
+semantics.ml derives [argument_count] /
+[argument_kind] (agreeing with every registry
+field), [format_literal] / [placeholder_count]
+and its empty / indexed / named / spec-only
+splits, [is_explicit_argument_format] /
+[question_count] / [macro_count] /
+[has_display_argument] on the bodied text, with
+string literals (raw strings included) masked
+before any bracket scan so a parenthesis or
+comma inside the literal cannot move a
+boundary; host effects via run's check
+callback):
+
+- codex_core_body_explicit_argument_format_
+  semantics.ml: core 71 (core/tools 65,
+  core/unified_exec 6).
+
+- codex_mcp_body_explicit_argument_format_
+  semantics.ml: codex-mcp 41.
+
+- codex_rmcp_client_body_explicit_argument_
+  format_semantics.ml: rmcp-client 226.
+
+- codex_tools_body_explicit_argument_format_
+  semantics.ml: remaining crates 154
+  (apply-patch 49, git-utils 27, shell-command
+  20, code-mode-host 12, code-mode-runtime 12,
+  code-mode 11, execpolicy 9, code-mode-protocol
+  8, tools 4, ext/goal 1, file-search 1).
+
+Recount after this round: explicit-argument
+[format!] absent 0 of 492 bodied here (the 1,049
+captured-only / argument-free invocations remain
+in the macro remainder); body primary-lens
+remaining 37,774 of 64,250 registered by lens
+(let 1,113, macro 10,689, if 4,867, match 1,502,
+for-loop 1,233, while 117, loop 101, return 0,
+break 0, continue 0, [?] 5,795, [.await] 6,995,
+async block 302, closure approx 5,012, unsafe
+block 48), plus the secondary expression lenses
+and the unpartitioned expression-statement layer
+from round 30.  Equivalent-deduction caliber,
+synced not re-censused: of the 492 heads, 304
+already lay inside an earlier bodied registry
+span and were already deducted there, so the
+true residual falls by at least the other 188
+heads; the bodied invocation texts carry inner
+occurrences [?] 21, macro 12 and [if] 2 beyond
+the heads, of which not already inside an
+earlier bodied span are [?] 5, macro 2 and [if]
+1 (8 in all, no assert macro among them); true
+residual therefore about 16,679 (range about
+16,649-17,021, the round 80 range less the 196
+newly deducted), with the assert 30-60, closure
+168 and unclassified-bucket about-180
+uncertainties still visible, never allocated
+away.  Note the macro remainder still contains
+the assert-family occurrences already bodied as
+test assertion steps in earlier rounds, not
+subtracted in the old caliber; likewise the
+inner occurrences inside these 492 invocation
+texts stay in their own lens remainders there.
+Sampled decisions (network-approval host
+[request.host] in core/src/tools/
+network_approval.rs, naming the host actually
+requesting access; policy-block host
+[network_approval_context.host] in
+core/src/tools/orchestrator.rs, reporting the
+blocked host as the policy gate decided it;
+sandbox retry approval id
+[{SANDBOX_RETRY_APPROVAL_PREFIX}{}] with a fresh
+[uuid::Uuid::new_v4()] in core/src/tools/
+approvals.rs, so a late reply to the first
+prompt can never authorize the retry;
+credential-masking warning naming
+[prepared.resolved.shell.shell.name()] in
+core/src/tools/runtimes/unified_exec.rs, warning
+instead of silently running unmasked; OAuth
+issuer change for [tokens.server_name] in
+rmcp-client/src/oauth/issuer_binding.rs, failing
+closed to re-authorization) match the bodied
+texts and fail closed; no production deviation
+found this round.  Negative probes added: a
+captured-only invocation, [format_args!] /
+[write!] / [writeln!], a path-qualified
+[std::format!], a brace-delimited form, a
+non-literal first argument, a form merely
+mentioned in a string, a registry field
+disagreeing with the text and an unknown
+context are rejected by
+[is_explicit_argument_format], the positional,
+named, mixed, raw-literal, captured-plus-
+explicit and [?] shapes are accepted, the
+production [policy_check] binds [Forbidden] for
+[rm -rf /some/important/folder] even under an
+allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error
+before the name is bound (sandbox/approval
+standing probes, resident in selftest).  ococ
+overlap: OCaml [Printf] has no Rust captured-
+identifier, named-argument or [Display]
+placeholder surface to reuse; registered only,
+no replacement.  Selftest +13 checks added
+(2,071 total).
 
 Completeness deepening round 80 (2026-12-26, tools
 line): body-level surface opened in round 30

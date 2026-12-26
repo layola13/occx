@@ -23877,6 +23877,294 @@ let () =
          | Ok _ -> false))
 
 
+module Body81 =
+  Codex_tools.Codex_body_explicit_argument_format_semantics
+module Body81_core =
+  Codex_tools
+  .Codex_core_body_explicit_argument_format_semantics
+module Body81_mcp =
+  Codex_tools
+  .Codex_mcp_body_explicit_argument_format_semantics
+module Body81_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_explicit_argument_format_semantics
+module Body81_tools =
+  Codex_tools
+  .Codex_tools_body_explicit_argument_format_semantics
+
+let body81_all =
+  Body81_core.all_occurrences @ Body81_mcp.all_occurrences
+  @ Body81_rmcp.all_occurrences @ Body81_tools.all_occurrences
+
+let () =
+  check "body81 explicit argument format bodied total 492"
+    (Body81_core.bodied_occurrences + Body81_mcp.bodied_occurrences
+     + Body81_rmcp.bodied_occurrences
+     + Body81_tools.bodied_occurrences = 492
+     && List.length body81_all = 492
+     && List.length Body81_core.all_occurrences = 71
+     && List.length Body81_mcp.all_occurrences = 41
+     && List.length Body81_rmcp.all_occurrences = 226
+     && List.length Body81_tools.all_occurrences = 154
+     && Body81.count_argument_count_agree body81_all = 492
+     && Body81.count_argument_kind_agree body81_all = 492
+     && Body81.count_explicit_argument_format body81_all = 492);
+  check "body81 argument kind context totals"
+    (Body81.count_argument_count 1 body81_all = 435
+     && Body81.count_argument_count 2 body81_all = 42
+     && Body81.count_argument_count 3 body81_all = 12
+     && Body81.count_argument_count 4 body81_all = 3
+     && Body81.count_argument_kind "positional" body81_all = 491
+     && Body81.count_argument_kind "named" body81_all = 1
+     && Body81.count_argument_kind "mixed" body81_all = 0
+     && Body81.count_context "call-argument" body81_all = 202
+     && Body81.count_context "binding-or-assignment" body81_all = 135
+     && Body81.count_context "field" body81_all = 57
+     && Body81.count_context "statement" body81_all = 45
+     && Body81.count_context "closure-body" body81_all = 36
+     && Body81.count_context "match-arm" body81_all = 8
+     && Body81.count_context "array-element" body81_all = 7
+     && Body81.count_context "macro-argument" body81_all = 1
+     && Body81.count_context "comparison" body81_all = 1
+     && Body81.count_reference body81_all = 73);
+  check "body81 placeholder scan totals"
+    (Body81.count_test_source body81_all = 287
+     && Body81.count_single_line body81_all = 309
+     && Body81.count_raw_literal body81_all = 21
+     && Body81.count_display_argument body81_all = 97
+     && List.fold_left
+          (fun acc o -> acc + Body81.placeholder_count o)
+          0 body81_all
+        = 648
+     && List.fold_left
+          (fun acc o -> acc + Body81.empty_placeholder_count o)
+          0 body81_all
+        = 550
+     && List.fold_left
+          (fun acc o -> acc + Body81.named_placeholder_count o)
+          0 body81_all
+        = 78
+     && List.fold_left
+          (fun acc o -> acc + Body81.indexed_placeholder_count o)
+          0 body81_all
+        = 13
+     && List.fold_left
+          (fun acc o -> acc + Body81.spec_placeholder_count o)
+          0 body81_all
+        = 7
+     && List.fold_left
+          (fun acc o -> acc + Body81.question_count o)
+          0 body81_all
+        = 21
+     && List.fold_left
+          (fun acc o -> acc + Body81.macro_count o)
+          0 body81_all
+        = 12);
+  check "body81 network approval host semantics"
+    (match
+       Body81.find ~source:"core/src/tools/network_approval.rs"
+         ~line:812 Body81_core.all_occurrences
+     with
+     | Some occ ->
+         Body81.argument_count occ = 1
+         && Body81.argument_kind occ = "positional"
+         && Body81.placeholder_count occ = 1
+         && Body81.empty_placeholder_count occ = 1
+         && not (Body81.is_test_source occ)
+         && Body81.run ~check:Body81.is_explicit_argument_format occ
+     | None -> false);
+  check "body81 policy blocked host semantics"
+    (match
+       Body81.find ~source:"core/src/tools/orchestrator.rs" ~line:438
+         Body81_core.all_occurrences
+     with
+     | Some occ ->
+         occ.Body81.context = "statement"
+         && Body81.format_literal occ
+            = "Network access to \\\"{}\\\" is blocked by policy."
+     | None -> false);
+  check "body81 sandbox retry approval id semantics"
+    (match
+       Body81.find ~source:"core/src/tools/approvals.rs" ~line:77
+         Body81_core.all_occurrences
+     with
+     | Some occ ->
+         Body81.placeholder_count occ = 2
+         && Body81.named_placeholder_count occ = 1
+         && Body81.has_captured_placeholder occ
+         && occ.Body81.context = "call-argument"
+     | None -> false);
+  check "body81 credential masking warning semantics"
+    (match
+       Body81.find
+         ~source:"core/src/tools/runtimes/unified_exec.rs" ~line:697
+         Body81_core.all_occurrences
+     with
+     | Some occ ->
+         Body81.argument_count occ = 1
+         && Body81.named_placeholder_count occ = 1
+         && occ.Body81.context = "statement"
+     | None -> false);
+  check "body81 oauth issuer change semantics"
+    (match
+       Body81.find
+         ~source:"rmcp-client/src/oauth/issuer_binding.rs" ~line:116
+         Body81_rmcp.all_occurrences
+     with
+     | Some occ ->
+         Body81.argument_kind occ = "positional"
+         && Body81.empty_placeholder_count occ = 1
+         && not occ.Body81.reference
+     | None -> false);
+  check "body81 named argument semantics"
+    (match
+       Body81.find
+         ~source:"shell-command/src/shell_snapshot_tests.rs"
+         ~line:2141 Body81_tools.all_occurrences
+     with
+     | Some occ ->
+         Body81.argument_kind occ = "named"
+         && Body81.named_placeholder_count occ = 1
+         && Body81.is_test_source occ
+     | None -> false);
+  check "body81 span totals"
+    (List.fold_left (fun acc o -> acc + Body81.span_lines o) 0 body81_all
+     = 1228
+     && List.fold_left
+          (fun acc o -> max acc (Body81.span_lines o))
+          0 body81_all
+        = 19);
+  (* Negative probes: the explicit-argument shape
+     must actually constrain -- a captured-only
+     invocation, [format_args!] / [write!] /
+     [writeln!], a path-qualified [std::format!], a
+     brace-delimited form, a non-literal first
+     argument, a form merely mentioned in a string
+     and a registry field disagreeing with the text
+     are not this family; the positional, named,
+     mixed, raw-literal, captured-plus-explicit and
+     reference shapes are.  A forbidden shape
+     slipping through as a value -- a defaulted
+     host in an approval prompt, a fabricated
+     policy-block reason, a reused sandbox retry
+     id, a silently unmasked credential -- is the
+     fail-open this probe guards: a placeholder
+     with no argument never formats at all, and a
+     fallible [?] argument propagates before any
+     string exists. *)
+  check "body81 negative probe shape rejected"
+    (let probe argument_count argument_kind context text =
+       { Body81.source = "probe.rs"; line = 1; end_line = 1;
+         argument_count; argument_kind; context;
+         reference = false; text }
+     in
+     let call argument_count argument_kind text =
+       probe argument_count argument_kind "call-argument" text
+     in
+     not
+       (Body81.is_explicit_argument_format
+          (call 0 "none" "format!(\"Network access to {host}\")"))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 0 "none" "format!(\"blocked by policy\")"))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 1 "positional"
+                "format_args!(\"host {}\", request.host)"))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 1 "positional"
+                "write!(out, \"host {}\", request.host)"))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 1 "positional"
+                "writeln!(out, \"host {}\", request.host)"))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 1 "positional"
+                "std::format!(\"host {}\", request.host)"))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 1 "positional"
+                "format!{\"host {}\", request.host}"))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 1 "positional" "format!(template, request.host)"))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 1 "positional"
+                "\"format!(\\\"host {}\\\", request.host)\""))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 2 "positional"
+                "format!(\"host {}\", request.host)"))
+     && not
+          (Body81.is_explicit_argument_format
+             (call 1 "named" "format!(\"host {}\", request.host)"))
+     && not
+          (Body81.is_explicit_argument_format
+             (probe 1 "positional" "after-semicolon"
+                "format!(\"host {}\", request.host)"))
+     && Body81.is_explicit_argument_format
+          (call 1 "positional"
+             "format!(\"Network access to {} requires approval\", \
+              request.host)")
+     && Body81.is_explicit_argument_format
+          (call 1 "named" "format!(\"host {host}\", host = request.host)")
+     && Body81.is_explicit_argument_format
+          (call 2 "mixed"
+             "format!(\"{} {host}\", scheme, host = request.host)")
+     && Body81.is_explicit_argument_format
+          (call 1 "positional"
+             "format!(r#\"host {}\"#, request.host)")
+     && Body81.is_explicit_argument_format
+          (call 1 "positional"
+             "format!(\"{PREFIX}{}\", uuid::Uuid::new_v4())")
+     && Body81.argument_count
+          (call 2 "positional"
+             "format!(\"{}, {}\", path.display(), reason)")
+        = 2
+     && Body81.placeholder_count
+          (call 1 "positional"
+             "format!(\"{{literal}} {}\", request.host)")
+        = 1
+     && Body81.question_count
+          (call 1 "positional"
+             "format!(\"failed: {}\", read_host()?)")
+        = 1);
+  check "body81 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body81 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body81-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
