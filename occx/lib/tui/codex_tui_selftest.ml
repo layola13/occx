@@ -5141,6 +5141,9 @@ let () =
   check "app event occurrence mcp login tests view routing surface"
     Codex_app_event_occurrence_mcp_login_tests_to_view_routing_surface
     .app_event_mcp_login_tests_view_routing_pin;
+  check "app event occurrence view routing composer submission surface"
+    Codex_app_event_occurrence_view_routing_to_composer_submission_surface
+    .app_event_view_routing_composer_submission_pin;
   check "app event occurrence census registry pins"
     Codex_app_event_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

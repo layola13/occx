@@ -95,6 +95,27 @@ let sync_composer t =
       };
   }
 
+(* Empty user shell command ("!" alone or only Unicode
+   whitespace after it): upstream submit_shell_command
+   (chatwidget/input_submission.rs line 63) trims with
+   Rust str::trim (Unicode White_Space) and, when empty,
+   inserts the USER_SHELL_COMMAND_HELP info cell
+   (chatwidget.rs lines 490-491; new_info_event joins
+   title and hint with one space) and continues with no
+   shell op and no model turn. *)
+let commit_shell_help t =
+  {
+    t with
+    transcript =
+      Codex_history_cell.commit t.transcript
+        (Codex_history_cell.Notice
+           {
+             text =
+               "Prefix a command with ! to run it locally \
+                Example: !ls";
+           });
+  }
+
 (* Submit path: idle -> start turn + user cell; running ->
    queue (Tab semantics / during-task Queue commands);
    slash dispatch honours during_task: Disable commands are
@@ -105,18 +126,25 @@ let handle_input_result t result =
       (t, [])
   | Codex_composer.Submitted text ->
       if
-        String.length text > 1 && text.[0] = '!'
+        t.composer.config.shell_commands_enabled
+        && String.length text > 0 && text.[0] = '!'
         (* composer shell mode: "!cmd" is a user shell
            command (Run_shell), not a model prompt; the
-           exec cell is committed by the loop with output *)
+           exec cell is committed by the loop with output.
+           With shell commands disabled the same text is a
+           plain model prompt.  The command trim is Rust
+           str::trim (Unicode White_Space), not OCaml
+           String.trim (ASCII only). *)
       then
         let cmd =
-          String.trim (String.sub text 1 (String.length text - 1))
+          Codex_markdown_table_render.trim_whitespace
+            (String.sub text 1 (String.length text - 1))
         in
         if is_task_running t then
           let q = { text = cmd; action = Codex_composer.Run_shell } in
           ( { t with input_queue = t.input_queue @ [ q ] },
             [ Queue_message q ] )
+        else if cmd = "" then (commit_shell_help t, [ Redraw ])
         else (t, [ Run_shell cmd ])
       else if is_task_running t then
         let q = { text; action = Codex_composer.Plain } in
@@ -171,34 +199,47 @@ let on_turn_complete t =
       reasoning_buffer = "";
     }
   in
-  match t.input_queue with
-  | [] -> (sync_composer t, [])
-  | q :: rest -> (
-      let t = { t with input_queue = rest } in
-      match q.action with
-      | Codex_composer.Run_shell ->
-          (* queued shell command runs as shell, never as
-             a model turn *)
-          (sync_composer t, [ Run_shell q.text ])
-      | Codex_composer.Parse_slash -> (
-          match Codex_slash.parse_input q.text with
-          | Codex_slash.Bare c -> (sync_composer t, [ Dispatch_slash (c, "") ])
-          | Codex_slash.With_args (c, args) ->
-              (sync_composer t, [ Dispatch_slash (c, args) ])
-          | Codex_slash.Unknown _ | Codex_slash.Not_a_command ->
-              (sync_composer t, [ Redraw ]))
-      | Codex_composer.Plain | Codex_composer.Literal
-      | Codex_composer.Persistent_command ->
-          ( {
-              t with
-              turn = Running;
-              transcript =
-                Codex_history_cell.commit t.transcript
-                  (Codex_history_cell.User
-                     { message = q.text; image_count = 0 });
-            }
-            |> sync_composer,
-            [ Start_turn q.text ] ))
+  let rec drain t =
+    match t.input_queue with
+    | [] -> (sync_composer t, [])
+    | q :: rest -> (
+        let t = { t with input_queue = rest } in
+        match q.action with
+        | Codex_composer.Run_shell ->
+            let cmd =
+              Codex_markdown_table_render.trim_whitespace q.text
+            in
+            if cmd = "" then
+              (* queued empty bang: help cell on dequeue,
+                 then drain the next queued input
+                 (QueueDrain::Continue upstream) *)
+              drain (commit_shell_help t)
+            else
+              (* queued shell command runs as shell, never
+                 as a model turn *)
+              (sync_composer t, [ Run_shell cmd ])
+        | Codex_composer.Parse_slash -> (
+            match Codex_slash.parse_input q.text with
+            | Codex_slash.Bare c ->
+                (sync_composer t, [ Dispatch_slash (c, "") ])
+            | Codex_slash.With_args (c, args) ->
+                (sync_composer t, [ Dispatch_slash (c, args) ])
+            | Codex_slash.Unknown _ | Codex_slash.Not_a_command ->
+                (sync_composer t, [ Redraw ]))
+        | Codex_composer.Plain | Codex_composer.Literal
+        | Codex_composer.Persistent_command ->
+            ( {
+                t with
+                turn = Running;
+                transcript =
+                  Codex_history_cell.commit t.transcript
+                    (Codex_history_cell.User
+                       { message = q.text; image_count = 0 });
+              }
+              |> sync_composer,
+              [ Start_turn q.text ] ))
+  in
+  drain t
 
 let on_agent_delta t delta =
   {

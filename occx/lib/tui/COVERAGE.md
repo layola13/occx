@@ -8565,3 +8565,48 @@ occurrence mcp login tests view routing surface; 633
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### AppEvent occurrence round four (tui line, 2026-12-26)
+
+Completeness deepening round seventy-two.  Fourth chunk
+of the AppEvent occurrence census opened round sixty-nine
+(denominator 3,599 occurrences in 393 files across all
+391 variants, path-component order): occurrences
+2,101..2,800 embodied (src/app/view_routing.rs:300
+AppEvent::StatusLineWorkspaceHeadlineUpdated ..
+src/chatwidget/tests/composer_submission.rs:694
+AppEvent::InsertHistoryCell; struct-payload 371,
+tuple-payload 213, unit/reference 116; InsertHistoryCell
+91, SubmitThreadOp 40, CodexOp 24) across 116 files in
+codex_app_event_occurrence_view_routing_to_composer_
+submission_surface (872 lines), each entry carrying
+source, line, variant, payload-form head character and
+trimmed source line.  Census registry pins updated:
+embodied 2,800 (303 files), residual 799 of 3,599; next
+occurrence src/chatwidget/tests/composer_submission.rs:942
+AppEvent::SubmitThreadOp.  No cross-track sums.
+
+Production deviations fixed in Codex_chatwidget against
+chatwidget/input_submission.rs submit_shell_command
+(line 63, cmd = command.trim(), Rust Unicode White_Space
+trim; empty cmd inserts the USER_SHELL_COMMAND_HELP info
+cell, chatwidget.rs lines 490-491, QueueDrain::Continue,
+no shell op; queued empty bang reports help on dequeue
+and drains the next input, tests/slash_commands.rs):
+the replica used OCaml String.trim (ASCII only),
+required length > 1 so a bare "!" fell through as a
+model prompt, ran an empty/Unicode-space-only command
+as a shell command, and ignored shell_commands_enabled
+at the chatwidget layer.  Now the command is trimmed via
+Codex_markdown_table_render.trim_whitespace, gated on
+the composer config (disabled means plain prompt), an
+empty command commits the help Notice cell (immediately
+when idle, on dequeue when queued, then drains the next
+queued input), and never starts a turn or shell.
+Negative probes pin bare/Unicode-only bang, Unicode
+padding, the disabled gate and queued drain.  Working
+spinner, approval overlay and bottom-pane semantics
+untouched.  selftest +1 check (app event occurrence
+view routing composer submission surface; 634 checks
+ok).  ococ overlap registered only; no replacement.
+Only occx/lib/tui/ files changed; not pushed.
