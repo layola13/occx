@@ -1296,13 +1296,12 @@ and handle_thread_start_gated session id params =
     thread.Store.rollout_path <-
       Store.rollout_path_for ~codex_home:session.config.codex_home
         thread;
-    (match J.find "runtimeWorkspaceRoots" raw with
-    | Some (J.Array items) ->
-        thread.Store.runtime_workspace_roots <-
-          Some
-            (List.filter_map
-               (function J.String root -> Some root | _ -> None)
-               items);
+    (match
+       Codex_appserver_unit_thread_resume_decode_semantics
+       .native_roots_of_params raw
+     with
+    | Ok (Some roots) ->
+        thread.Store.runtime_workspace_roots <- Some roots;
         thread.Store.saved_roots_cwd <- Some thread.Store.cwd
     | _ -> ());
     (* explicit environment selection is the live selection
@@ -1327,7 +1326,7 @@ and handle_thread_start_gated session id params =
     @ server_notification session "thread/started"
         (J.Object [ ("thread", thread_json session thread) ])
 
-let handle_thread_resume session id params =
+let handle_thread_resume_inner session id params =
   match P.thread_resume_params_of_json params with
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
@@ -1417,6 +1416,19 @@ let handle_thread_resume session id params =
                      thread.Store.id)
             | _ ->
                 if items = [] then Error "history must not be empty"
+                else if
+                  Codex_appserver_unit_thread_resume_decode_semantics
+                  .roots_gate_error raw
+                  <> None
+                then
+                  (* native_runtime_workspace_roots runs after
+                     the history load, before the fresh thread
+                     is created or persisted (round 5) *)
+                  Error
+                    (Option.value
+                       (Codex_appserver_unit_thread_resume_decode_semantics
+                        .roots_gate_error raw)
+                       ~default:"")
                 else
                   (* InitialHistory::Forked: history instantiates a
                      fresh thread and ignores thread_id.  Turn
@@ -1478,6 +1490,16 @@ let handle_thread_resume session id params =
                       ?originator:(originator_of_session session)
                       ()
                   in
+                  (match
+                     Codex_appserver_unit_thread_resume_decode_semantics
+                     .native_roots_of_params raw
+                   with
+                  | Ok (Some roots) ->
+                      thread.Store.runtime_workspace_roots <-
+                        Some roots;
+                      thread.Store.saved_roots_cwd <-
+                        Some thread.Store.cwd
+                  | _ -> ());
                   thread.Store.rollout_path <-
                     Store.rollout_path_for
                       ~codex_home:session.config.codex_home thread;
@@ -1665,6 +1687,26 @@ let handle_thread_resume session id params =
                first, or use thread/read to inspect it"
         | other -> other
       in
+      (* round 5: native_runtime_workspace_roots fail-closed on
+         the cold arm (after history/source load, so no-rollout
+         wording wins) and the running arm (inside
+         collect_resume_override_mismatches, after stale-path
+         and isolated checks); the history arm gates before
+         thread creation above.  A relative root rejects
+         instead of resuming under the stored roots. *)
+      let candidate =
+        match candidate with
+        | Ok _
+          when Codex_appserver_unit_thread_resume_decode_semantics
+               .roots_gate_error raw
+               <> None ->
+            Error
+              (Option.value
+                 (Codex_appserver_unit_thread_resume_decode_semantics
+                  .roots_gate_error raw)
+                 ~default:"")
+        | other -> other
+      in
       (* 542 workspace-root restore: explicit runtimeWorkspaceRoots
          win; otherwise saved roots retarget from the saved cwd
          to an explicit resume cwd (replace_path_and_deduplicate)
@@ -1674,13 +1716,12 @@ let handle_thread_resume session id params =
         match candidate with
         | Ok (thread, _, history_instantiated, _)
           when (not history_instantiated) && not thread.Store.loaded -> (
-            match J.find "runtimeWorkspaceRoots" raw with
-            | Some (J.Array items) ->
-                thread.Store.runtime_workspace_roots <-
-                  Some
-                    (List.filter_map
-                       (function J.String root -> Some root | _ -> None)
-                       items);
+            match
+              Codex_appserver_unit_thread_resume_decode_semantics
+              .native_roots_of_params raw
+            with
+            | Ok (Some roots) ->
+                thread.Store.runtime_workspace_roots <- Some roots;
                 thread.Store.saved_roots_cwd <-
                   Some
                     (Option.value p.P.cwd ~default:thread.Store.cwd);
@@ -1982,6 +2023,24 @@ let handle_thread_resume session id params =
 (* Item lifecycle notifications (v2/item.rs
    ItemStarted/CompletedNotification { item, threadId, turnId,
    startedAtMs/completedAtMs }). *)
+(* round 5: resume head guard -- sandbox+permissions conflict
+   precedes the running probe and history load
+   (thread_resume_inner), so it rejects before no-rollout
+   wording instead of sandbox silently winning. *)
+let handle_thread_resume session id params =
+  let raw = match params with Some json -> json | None -> J.Object [] in
+  if
+    Codex_appserver_unit_thread_resume_decode_semantics
+    .sandbox_permissions_conflict raw
+  then
+    [
+      respond_error id
+        (R.invalid_request
+           Codex_appserver_unit_thread_resume_decode_semantics
+           .conflict_error);
+    ]
+  else handle_thread_resume_inner session id params
+
 let now_ms () = Int64.of_float (Unix.gettimeofday () *. 1000.0)
 
 let item_event session thread_id turn_id wire item =

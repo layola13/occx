@@ -8982,3 +8982,74 @@ one unrelated sigterm check flaked once and passed on rerun);
   (13 windows / 1 macOS native arms, 0 conversions).
 - Selftest: 1668 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/utest-appserver4).
+
+## Unit-test transcription round 5 (thread/resume + fork roots)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 cases gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader).  All 14
+  stay blocked (13 windows / 1 macOS), none fake-converted;
+  re-scan each arm on a native windows/macOS host, convert
+  only then.
+- Transcribed semantic-1:1 from upstream
+  app-server-protocol v2/thread.rs (ThreadResumeParams /
+  ThreadForkParams / ThreadResumeInitialTurnsPageParams),
+  v2/thread_data.rs (TurnItemsView), thread_processor.rs
+  (native_runtime_workspace_roots,
+  collect_resume_override_mismatches, resume/fork head
+  guards), request_processors.rs
+  (resolve_runtime_workspace_roots,
+  resolve_turn_environment_requests) and turn_processor.rs
+  (thread_settings_update_inner) into
+  `codex_appserver_unit_thread_resume_decode_semantics.ml`.
+  Lion four-class: pure semantic = serde decode of
+  ThreadResumeParams + native-roots value arm +
+  environment absolute-syntax arm; mock IO = in-process
+  session probes (cold/running/history resume, fork,
+  settings/update); blocked = live model/MCP execution
+  behind a valid resume/fork + 14 native census arms;
+  implementation detail = serde error positions +
+  running-thread mismatch warning text.
+- Frozen first: 10 new checks, 4 passed pre-fix (blocked
+  registry, resume decode transcription, native-roots
+  pure arm, malformed-params batch already rejected by
+  the generic typed decoder), 6 production failures
+  clustered fail-open: (1) thread/resume relative
+  runtimeWorkspaceRoots accepted on all three arms --
+  cold stored verbatim and loaded, running rejoined
+  under live roots, history created+persisted a thread
+  ignoring the roots (absolute history roots were also
+  dropped); (2) resume/fork sandbox+permissions conflict
+  missing (sandbox silently won); (3) fork relative
+  roots stored verbatim, attach conflict checked only
+  after source lookup; (4) thread/settings/update
+  environments never resolved (relative cwd/root and
+  unknown ids stored + notified); (5) explicit roots
+  stored verbatim without absolutize normalization or
+  dedupe on start/resume/fork.  Fixed fail-closed with
+  upstream guard order: resume conflict before running
+  probe/history load (precedes no-rollout), native-roots
+  check after history/source load on cold/history/fork
+  arms (no-rollout wording wins) and inside the running
+  arm after stale-path/isolated checks, history roots
+  gated before thread creation and absolute roots now
+  land on the fresh thread; fork attach+sandbox/
+  permissions conflicts before source lookup;
+  settings/update environments resolve (syntax, 8 KiB
+  cwd, duplicate/unknown id) before the
+  permissions/sandboxPolicy conflict.  Remaining:
+  turn/start runtimeWorkspaceRoots is
+  Vec<AbsolutePathBuf> (decode resolves relative paths
+  against the guard base / expands ~, a different arm
+  for the turn line); websocket/unix approval channels
+  still explicit-reject, not wired; ococ overlap
+  registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1678 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/utest-appserver5).

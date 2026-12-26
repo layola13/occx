@@ -58,6 +58,8 @@ module Unit_params_wiring =
   Codex_appserver_unit_empty_params_memory_read_production_wiring_semantics
 module Config_write_wiring =
   Codex_appserver_config_write_production_wiring_semantics
+module Resume_decode_wiring =
+  Codex_appserver_unit_thread_resume_decode_semantics
 module Thread_id_wiring =
   Codex_appserver_unit_thread_id_parse_normalize_semantics
 module Project_section_wiring =
@@ -3166,6 +3168,16 @@ let dispatch ctx id wire raw_params =
       then
         invalid id
           "`experimentalPredictionMode` requires `ephemeral: true`"
+      else if
+        bool_field params "attachToSource" = Some true
+        && (bool_field params "ephemeral" = Some true
+           || bool_field params "deferGoalContinuation" = Some true)
+      then
+        invalid id
+          "attachToSource cannot be combined with ephemeral or \
+           deferGoalContinuation"
+      else if Resume_decode_wiring.sandbox_permissions_conflict params
+      then invalid id Resume_decode_wiring.conflict_error
       else
       with_thread_missing ctx id params
         (fun thread_id ->
@@ -3273,6 +3285,15 @@ let dispatch ctx id wire raw_params =
               | _ ->
                   "`thread_unload_delay_secs` must be a non-negative \
                    integer")
+          else if Resume_decode_wiring.roots_gate_error params <> None
+          then
+            (* native_runtime_workspace_roots after source load
+               (round 5): relative roots reject instead of being
+               stored verbatim on the fork *)
+            invalid id
+              (Option.value
+                 (Resume_decode_wiring.roots_gate_error params)
+                 ~default:"")
           else
           (* config overrides land on the fork's resolved
              settings (thread_fork_inner override mapping);
@@ -3371,13 +3392,9 @@ let dispatch ctx id wire raw_params =
             end
             else false
           in
-          (match J.find "runtimeWorkspaceRoots" params with
-          | Some (J.Array items) ->
-              fork.Store.runtime_workspace_roots <-
-                Some
-                  (List.filter_map
-                     (function J.String root -> Some root | _ -> None)
-                     items);
+          (match Resume_decode_wiring.native_roots_of_params params with
+          | Ok (Some roots) ->
+              fork.Store.runtime_workspace_roots <- Some roots;
               fork.Store.saved_roots_cwd <- Some fork.Store.cwd
           | _ -> ());
           fork.Store.rollout_path <-
@@ -4769,6 +4786,28 @@ let dispatch ctx id wire raw_params =
                     | some -> some
                   in
                   if
+                    (* resolve_turn_environment_requests runs
+                       before build_thread_settings_overrides
+                       (round 5): relative environment cwd/root
+                       and unknown/duplicate ids reject instead
+                       of being stored *)
+                    Resume_decode_wiring.environments_gate_error
+                      ~known:(fun environment_id ->
+                        environment_id = "local"
+                        || Hashtbl.mem ctx.environments environment_id)
+                      params
+                    <> None
+                  then
+                    invalid id
+                      (Option.value
+                         (Resume_decode_wiring.environments_gate_error
+                            ~known:(fun environment_id ->
+                              environment_id = "local"
+                              || Hashtbl.mem ctx.environments
+                                   environment_id)
+                            params)
+                         ~default:"")
+                  else if
                     present "permissions" <> None
                     && present "sandboxPolicy" <> None
                   then

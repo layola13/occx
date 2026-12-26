@@ -36858,6 +36858,270 @@ for line in sys.stdin:
      (any_ts {|"method":"thread/started"|} good_ts
       && any_ts {|"approvalPolicy":"untrusted"|} good_ts));
 
+
+  (* unit-test round 5 (appserver): thread/resume + thread/fork
+     runtimeWorkspaceRoots native arm and sandbox/permissions
+     conflict; relative roots or a conflicting override reject
+     fail-closed instead of resuming/forking under the stored
+     settings, and settings/update environments resolve
+     through the same absolute-syntax arm *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_unit_thread_resume_decode_semantics
+   in
+   let contains_tr needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_tr needle lines = List.exists (contains_tr needle) lines in
+   let err_tr = function Error message -> message | Ok () -> "" in
+   let decode_tr json =
+     match J.parse json with
+     | Ok value -> M.thread_resume_of_raw (Some value)
+     | Error _ -> Error "parse"
+   in
+   check "unit tresume blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 7);
+   check
+     "unit tresume decode empty-path/serviceTier-null/page ok, \
+      bogus page enums and defaulted-bool null reject"
+     (decode_tr
+        {|{"threadId":"t1","path":"","serviceTier":null,"excludeTurns":true,"initialTurnsPage":{"limit":5,"sortDirection":"asc","itemsView":"summary"}}|}
+      = Ok ()
+      && contains_tr "missing field `threadId`"
+           (err_tr (decode_tr {|{}|}))
+      && contains_tr "expected a boolean"
+           (err_tr
+              (decode_tr {|{"threadId":"t1","excludeTurns":null}|}))
+      && contains_tr "unknown variant `bogus` for `sortDirection`"
+           (err_tr
+              (decode_tr
+                 {|{"threadId":"t1","initialTurnsPage":{"sortDirection":"bogus"}}|}))
+      && contains_tr "unknown variant `bogus` for `itemsView`"
+           (err_tr
+              (decode_tr
+                 {|{"threadId":"t1","initialTurnsPage":{"itemsView":"bogus"}}|}))
+      && contains_tr "expected u32"
+           (err_tr
+              (decode_tr
+                 {|{"threadId":"t1","initialTurnsPage":{"limit":-1}}|})));
+   check
+     "unit tresume native roots absolutize and dedupe, home-relative \
+      and empty reject verbatim"
+     (M.native_roots [ "/tmp//a"; "/tmp/./a"; "/tmp/b/../a"; "/tmp/c" ]
+      = Ok [ "/tmp/a"; "/tmp/c" ]
+      && M.native_roots [ "~/extra" ]
+         = Error
+             "invalid runtimeWorkspaceRoots: path is not absolute: \
+              ~/extra"
+      && M.native_roots [ "" ]
+         = Error "invalid runtimeWorkspaceRoots: path is not absolute: ");
+   let home_tr =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-tr-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_tr 0o755 with Unix.Unix_error _ -> ());
+   let session_tr =
+     S.create_session { S.default_config with codex_home = home_tr }
+   in
+   ignore
+     (feed session_tr
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-tr","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_tr {|{"method":"initialized"}|});
+   let rpc_tr id method_ params =
+     feed session_tr
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let thread_id_tr lines =
+     let text = String.concat "\n" lines in
+     let marker = {|"thread":{"id":"|} in
+     let rec find i =
+       if i + String.length marker > String.length text then ""
+       else if String.sub text i (String.length marker) = marker then
+         let start = i + String.length marker in
+         let rec stop j =
+           if j >= String.length text || text.[j] = '"' then j
+           else stop (j + 1)
+         in
+         String.sub text start (stop start - start)
+       else find (i + 1)
+     in
+     find 0
+   in
+   (* cold thread: start, archive, unarchive leaves it unloaded
+      with a rollout on disk *)
+   let cold_tr =
+     thread_id_tr
+       (rpc_tr 10 "thread/start"
+          {|{"cwd":"/tmp","runtimeWorkspaceRoots":["/tmp/cold"]}|})
+   in
+   ignore
+     (rpc_tr 11 "thread/archive"
+        (Printf.sprintf {|{"threadId":"%s"}|} cold_tr));
+   ignore
+     (rpc_tr 12 "thread/unarchive"
+        (Printf.sprintf {|{"threadId":"%s"}|} cold_tr));
+   let bad_cold_tr =
+     rpc_tr 13 "thread/resume"
+       (Printf.sprintf
+          {|{"threadId":"%s","runtimeWorkspaceRoots":["relative/path"],"model":"bogus-model"}|}
+          cold_tr)
+   in
+   check
+     "negative probe cold resume relative roots reject, thread stays \
+      unloaded for the valid resume"
+     (any_tr
+        "invalid runtimeWorkspaceRoots: path is not absolute: \
+         relative/path"
+        bad_cold_tr
+      && not (any_tr {|"result"|} bad_cold_tr)
+      && any_tr {|"runtimeWorkspaceRoots":["/tmp/cold"]|}
+           (rpc_tr 14 "thread/resume"
+              (Printf.sprintf {|{"threadId":"%s"}|} cold_tr)));
+   (* running thread (materialized via goal/set): relative roots
+      hit the mismatch-collection native check *)
+   let bad_running_tr =
+     rpc_tr 15 "thread/resume"
+       (Printf.sprintf
+          {|{"threadId":"%s","runtimeWorkspaceRoots":["~/extra"]}|}
+          cold_tr)
+   in
+   check
+     "negative probe running resume home-relative roots reject \
+      instead of rejoining under live roots"
+     (any_tr
+        "invalid runtimeWorkspaceRoots: path is not absolute: ~/extra"
+        bad_running_tr
+      && not (any_tr {|"result"|} bad_running_tr));
+   (* conflict precedes no-rollout; roots check follows it *)
+   let conflict_tr =
+     rpc_tr 16 "thread/resume"
+       {|{"threadId":"00000000-0000-4000-8000-000000000000","sandbox":"read-only","permissions":":workspace"}|}
+   in
+   let norollout_tr =
+     rpc_tr 17 "thread/resume"
+       {|{"threadId":"00000000-0000-4000-8000-000000000000","runtimeWorkspaceRoots":["relative/path"]}|}
+   in
+   check
+     "negative probe resume sandbox+permissions conflict precedes \
+      no-rollout, relative roots follow it"
+     (any_tr "`permissions` cannot be combined with `sandbox`"
+        conflict_tr
+      && any_tr "no rollout found for thread id" norollout_tr
+      && not (any_tr "path is not absolute" norollout_tr));
+   (* history resume: relative roots reject with no thread
+      created; absolute roots land on the fresh thread *)
+   let bad_history_tr =
+     rpc_tr 18 "thread/resume"
+       {|{"threadId":"00000000-0000-4000-8000-000000000000","history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"runtimeWorkspaceRoots":["relative/path"]}|}
+   in
+   let good_history_tr =
+     rpc_tr 19 "thread/resume"
+       {|{"threadId":"00000000-0000-4000-8000-000000000000","history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"runtimeWorkspaceRoots":["/tmp//hist","/tmp/./hist"]}|}
+   in
+   check
+     "negative probe history resume relative roots reject, absolute \
+      roots normalize+dedupe on the fresh thread"
+     (any_tr "path is not absolute: relative/path" bad_history_tr
+      && not (any_tr {|"result"|} bad_history_tr)
+      && any_tr {|"runtimeWorkspaceRoots":["/tmp/hist"]|}
+           good_history_tr);
+   (* fork: conflict precedes source lookup, relative roots
+      reject after it with no fork started, absolute roots
+      normalize+dedupe in the fork response *)
+   let fork_conflict_tr =
+     rpc_tr 20 "thread/fork"
+       {|{"threadId":"00000000-0000-4000-8000-000000000000","sandbox":"read-only","permissions":":workspace"}|}
+   in
+   let fork_bad_roots_tr =
+     rpc_tr 21 "thread/fork"
+       (Printf.sprintf
+          {|{"threadId":"%s","runtimeWorkspaceRoots":["relative/path"]}|}
+          cold_tr)
+   in
+   let fork_good_tr =
+     rpc_tr 22 "thread/fork"
+       (Printf.sprintf
+          {|{"threadId":"%s","runtimeWorkspaceRoots":["/tmp//fork","/tmp/./fork","/tmp/other"]}|}
+          cold_tr)
+   in
+   check
+     "negative probe fork conflict precedes lookup, relative roots \
+      reject, absolute roots normalize+dedupe"
+     (any_tr "`permissions` cannot be combined with `sandbox`"
+        fork_conflict_tr
+      && any_tr "path is not absolute: relative/path"
+           fork_bad_roots_tr
+      && not (any_tr {|"method":"thread/started"|} fork_bad_roots_tr)
+      && any_tr {|"runtimeWorkspaceRoots":["/tmp/fork","/tmp/other"]|}
+           fork_good_tr);
+   (* settings/update environments: relative cwd/root reject
+      with no settings notification *)
+   let bad_env_cwd_tr =
+     rpc_tr 23 "thread/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","environments":[{"environmentId":"local","cwd":"relative"}]}|}
+          cold_tr)
+   in
+   let bad_env_root_tr =
+     rpc_tr 24 "thread/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","environments":[{"environmentId":"local","cwd":"/tmp","runtimeWorkspaceRoots":["relative"]}]}|}
+          cold_tr)
+   in
+   let unknown_env_tr =
+     rpc_tr 25 "thread/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","environments":[{"environmentId":"nope","cwd":"/tmp"}]}|}
+          cold_tr)
+   in
+   check
+     "negative probe settings/update relative environment cwd/root \
+      and unknown id reject, no notification"
+     (any_tr
+        "invalid cwd for environment `local`: path `relative` does \
+         not use absolute POSIX or Windows path syntax"
+        bad_env_cwd_tr
+      && any_tr
+           "invalid runtime workspace root for environment `local`: \
+            path `relative` does not use absolute POSIX or Windows \
+            path syntax"
+           bad_env_root_tr
+      && any_tr "unknown turn environment id `nope`" unknown_env_tr
+      && not
+           (any_tr {|"method":"thread/settings/updated"|}
+              (bad_env_cwd_tr @ bad_env_root_tr @ unknown_env_tr)));
+   (* malformed resume decode batch rejects before dispatch *)
+   let bad_resumes_tr =
+     List.mapi
+       (fun index params -> rpc_tr (30 + index) "thread/resume" params)
+       [
+         {|{"threadId":42}|};
+         {|{}|};
+         {|{"threadId":"t1","history":{}}|};
+         {|{"threadId":"t1","path":42}|};
+         {|{"threadId":"t1","excludeTurns":null}|};
+         {|{"threadId":"t1","sandbox":"bogus"}|};
+         {|{"threadId":"t1","config":[]}|};
+         {|{"threadId":"t1","initialTurnsPage":{"limit":-1}}|};
+         {|{"threadId":"t1","runtimeWorkspaceRoots":["/tmp",42]}|};
+       ]
+   in
+   check
+     "negative probe malformed thread/resume params reject at decode"
+     (List.for_all
+        (fun lines ->
+          any_tr "Invalid request" lines
+          && not (any_tr {|"result"|} lines))
+        bad_resumes_tr));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
