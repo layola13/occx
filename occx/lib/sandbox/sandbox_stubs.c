@@ -580,6 +580,32 @@ CAMLprim value caml_codex_lstat_identity(value path) {
   CAMLreturn(caml_copy_string(buf));
 }
 
+/* linux_credential_files.rs stderr_matches: fs::metadata follows
+ * symlinks, so a credential reached through an alias path still
+ * matches stderr. Same reply shape as caml_codex_lstat_identity,
+ * stat semantics. */
+CAMLprim value caml_codex_stat_identity(value path) {
+  CAMLparam1(path);
+  struct stat st;
+  if (stat(String_val(path), &st) != 0) uerror("stat", path);
+  char kind = '?';
+  if (S_ISREG(st.st_mode)) kind = 'f';
+  else if (S_ISDIR(st.st_mode)) kind = 'd';
+  else if (S_ISLNK(st.st_mode)) kind = 'l';
+  else if (S_ISFIFO(st.st_mode)) kind = 'p';
+  else if (S_ISCHR(st.st_mode)) kind = 'c';
+  else if (S_ISBLK(st.st_mode)) kind = 'b';
+  else if (S_ISSOCK(st.st_mode)) kind = 's';
+  char buf[256];
+  snprintf(buf, sizeof(buf), "%u %u %u %u %c %lld %u %lld %lld %ld %lld",
+           major(st.st_dev), minor(st.st_dev),
+           major(st.st_rdev), minor(st.st_rdev), kind,
+           (long long)st.st_nlink, (unsigned)st.st_mode,
+           (long long)st.st_size, (long long)st.st_ctime,
+           (long)st.st_ctim.tv_nsec, (long long)st.st_ino);
+  CAMLreturn(caml_copy_string(buf));
+}
+
 /* fd_mount.rs: descriptor metadata is fstat (File::metadata), not
  * lstat of /proc/self/fd/<fd> (that names the proc symlink itself,
  * whose dev/ino never match the destination). Same reply shape as

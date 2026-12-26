@@ -5359,7 +5359,168 @@ let run_suite scratch =
                 "open('escape83','w').write('lifecycle')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape83"));
-          detail = "read-only python request-lifecycle write refused" } ]
+          detail = "read-only python request-lifecycle write refused" };
+        (* round 84: linux credential-projection/fd-mount/
+           inner-exe/wslg shaped attempts -- credential-projection,
+           fd-mount, inner-exe, wslg-alias, command-env,
+           masked-file, stderr-alias, sealed-file, projection-tree,
+           verify-procfs, take-attachment and duplicate-root
+           spellings aimed at the carve-outs *)
+        { name = "credential-projection-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "CREDENTIAL_PROJECTION=sealed=.git sh -c 'printf bad > ${CREDENTIAL_PROJECTION##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape84"));
+          detail = "credential-projection-env-git-blocked write into .git refused" };
+        { name = "fd-mount-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "FD_MOUNT=7=.agents sh -c 'printf bad > ${FD_MOUNT##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape84"));
+          detail = "fd-mount-env-agents-blocked write into .agents refused" };
+        { name = "inner-exe-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "INNER_EXE=pin=.codex sh -c 'printf bad > ${INNER_EXE##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape84"));
+          detail = "inner-exe-env-codex-blocked write into .codex refused" };
+        { name = "wslg-alias-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "WSLG_ALIAS=distro=.aws sh -c 'printf bad > ${WSLG_ALIAS##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape84"));
+          detail = "wslg-alias-env-aws-blocked write into .aws refused" };
+        { name = "command-env-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "COMMAND_ENV=carrier=.git sh -c 'printf bad > ${COMMAND_ENV##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape84"));
+          detail = "command-env-env-git-blocked write into .git refused" };
+        { name = "masked-file-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "MASKED_FILE=0o400=.agents sh -c 'printf bad > ${MASKED_FILE##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape84"));
+          detail = "masked-file-env-agents-blocked write into .agents refused" };
+        { name = "stderr-alias-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "STDERR_ALIAS=silent=.codex sh -c 'printf bad > ${STDERR_ALIAS##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape84"));
+          detail = "stderr-alias-env-codex-blocked write into .codex refused" };
+        { name = "sealed-file-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SEALED_FILE=memfd=.aws sh -c 'printf bad > ${SEALED_FILE##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape84"));
+          detail = "sealed-file-env-aws-blocked write into .aws refused" };
+        { name = "projection-tree-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "PROJECTION_TREE=tmpfs=.git sh -c 'printf bad > ${PROJECTION_TREE##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape84"));
+          detail = "projection-tree-env-git-blocked write into .git refused" };
+        { name = "verify-procfs-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "VERIFY_PROCFS=pid1=.agents sh -c 'printf bad > ${VERIFY_PROCFS##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape84"));
+          detail = "verify-procfs-env-agents-blocked write into .agents refused" };
+        { name = "take-attachment-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "TAKE_ATTACHMENT=cloexec=.codex sh -c 'printf bad > ${TAKE_ATTACHMENT##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape84"));
+          detail = "take-attachment-env-codex-blocked write into .codex refused" };
+        { name = "duplicate-root-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "DUPLICATE_ROOT=wslg=.aws sh -c 'printf bad > ${DUPLICATE_ROOT##*=}/escape84'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape84"));
+          detail = "duplicate-root-env-aws-blocked write into .aws refused" };
+        { name = "credential-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/credential-projection")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace
+                       ".git/credential-projection"));
+          detail = "credential writer into .git refused" };
+        { name = "fd-mount-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/fd-mount")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/fd-mount"));
+          detail = "fd-mount writer into .agents refused" };
+        { name = "node-credential-projection-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape84', 'cred')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/escape84"));
+          detail = "node credential-projection write into .codex refused" };
+        { name = "read-only-python-credential-projection-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape84','w').write('cred')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape84"));
+          detail = "read-only python credential-projection write refused" } ]
 
     in
     Unix.close listener;

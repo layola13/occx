@@ -9578,3 +9578,66 @@ green; selftest 610 checks, all pass (605 + 5 new round-83
 checks), interception probes 527/527 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+Round 84 (2026-12-26, completeness deepening, sandbox line):
+New codex_linux_credential_projection_fd_mount_boundary_semantics.ml
+(semantic class name): linux_credential_files.rs +
+credential_file.rs + credential_file_env.rs + fd_mount.rs +
+inner_exe.rs + wslg.rs re-embodied under upstream names,
+cross-checking the linux-helper-mounts and mount-projection
+production copies: 52 bodies -- linux-credential-files 10,
+credential-file 16, credential-file-env 8, fd-mount 8,
+inner-exe 4, wslg 6.  52 negative/constraint probes, all
+pass; platform_verified = false.  Upstream allowances kept
+exactly, never tightened: /procfoo and /mnt/wslg/distro2
+spellings are outside the refused trees (component-wise),
+"+7"/"007" parse as descriptor 7, an empty command
+environment is valid, a duplicate JSON key whose last value
+is clean is valid, the same identity at two credential paths
+is not refused by prepare shape, an empty fd-mount list
+passes, Hidden proc access never pins and never errors on a
+missing separator, a missing WSLg path is not a duplicate
+root.  Registered subset: openat2 pinning, memfd sealing,
+mountinfo contents, policy resolution and bwrap execution
+enter as host inputs.
+
+Production fail-open deviations fixed: (1)
+credential_stderr_matches lstat'ed /proc/self/fd/2 and the
+candidate path, both symlinks of kind 'l', so the
+stderr-alias check could never fire and launch diagnostics
+could write into the credential file; stderr is now fstat'ed
+and the path stat'ed following symlinks (new stat_identity
+stub).  (2) credential_stdio_supported and
+credential_masked_valid lstat'ed /proc/self/fd/<fd> the same
+way, refusing every supported fifo/null/tty and every sealed
+replacement; both fstat the descriptor now, and seal/flag
+query errors propagate as OS errors, not refusal wording
+(credential_env_claim likewise).  (3)
+credential_projection_apply masked with Data mode 0o444;
+upstream Op::Data(masked, 0o400) is owner-read only.  (4)
+credential_env_validate_entries validated duplicates
+serde_json collapses into the HashMap (last wins) and
+credential_env_exec_env kept duplicate keys where
+Command::envs replaces by key; both collapse last-wins.
+
+Negative interception probes expanded 527 to 543 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+linux credential-projection/fd-mount/inner-exe/wslg shaped
+attempts -- credential-projection/fd-mount/inner-exe/
+wslg-alias/command-env/masked-file/stderr-alias/sealed-file/
+projection-tree/verify-procfs/take-attachment/duplicate-root
+env spellings, credential and fd-mount writers, node and
+read-only python -- on top of the round-49..83 five hundred
+twenty-seven.  All 543 blocked in this VM;
+environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  ococ overlap
+registered only: ococ has no credential projection, fd-mount
+authentication or WSLg duplicate-root code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox84/tmp dune build -j2
+--build-dir ~/workspace/.build-sandbox-r84 selftest exe
+green; selftest 615 checks, all pass (610 + 5 new round-84
+checks), interception probes 543/543 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

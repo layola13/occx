@@ -38,6 +38,7 @@ external disable_process_dumping : unit -> unit
 external open_path_nofollow : string -> int = "caml_codex_open_path_nofollow"
 external statx_mount : string -> string = "caml_codex_statx_mount"
 external lstat_identity : string -> string = "caml_codex_lstat_identity"
+external stat_identity : string -> string = "caml_codex_stat_identity"
 external fstat_identity : int -> string = "caml_codex_fstat_identity"
 
 let fd_cloexec = 1 (* FD_CLOEXEC *)
@@ -77,6 +78,9 @@ let identity_of_reply reply =
   | _ -> failwith "identity stub: malformed reply"
 
 let identity_of_path path = identity_of_reply (lstat_identity path)
+
+(* fs::metadata: follows symlinks (stderr_matches alias check). *)
+let identity_of_path_follow path = identity_of_reply (stat_identity path)
 
 (* fd_mount.rs descriptor_metadata: File::metadata is fstat on the
    descriptor itself.  lstat("/proc/self/fd/<fd>") names the proc
@@ -982,15 +986,19 @@ let sealed_file bytes =
    diagnostics can reach stderr. *)
 let credential_stderr_matches paths =
   try
-    let stderr = identity_of_path "/proc/self/fd/2" in
+    (* metadata("/proc/self/fd/2") is fstat of stderr itself, and
+       metadata(path) follows symlinks: lstat of either side names
+       a symlink and the alias check could never fire, letting
+       launch diagnostics write into the credential file. *)
+    let stderr = identity_of_fd 2 in
     Ok
       (stderr.kind = 'f'
        && List.exists
             (fun path ->
-              try same_identity stderr (identity_of_path path)
+              try same_identity stderr (identity_of_path_follow path)
               with _ -> false)
             paths)
-  with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+  with Unix.Unix_error (e, _, _) -> Error (io_error_display e)
 
 (* prepare() synchronous validation wording, in upstream order.
    Returns the per-file helper args (--credential-file-path /
@@ -1101,7 +1109,10 @@ let credential_stdio_supported () =
     if fd > 2 then Ok ()
     else
       try
-        let meta = identity_of_path (Printf.sprintf "/proc/self/fd/%d" fd) in
+        (* metadata("/proc/self/fd/<fd>") follows to the descriptor
+           object; lstat names the proc symlink (kind 'l') and
+           refused every supported fifo/null/tty. *)
+        let meta = identity_of_fd fd in
         let supported =
           meta.kind = 'p'
           || (meta.kind = 'c'
@@ -1119,14 +1130,23 @@ let credential_stdio_supported () =
 (* Sealed replacement check: distinct sealed read-only contents. *)
 let credential_masked_valid ~masked_fd ~source_identity =
   try
-    let meta = identity_of_path (Printf.sprintf "/proc/self/fd/%d" masked_fd) in
+    (* received.metadata() is fstat; lstat of the proc fd symlink
+       is kind 'l' and rejected every sealed replacement.  Seal /
+       flag query errors propagate upstream (fcntl_get_seals? /
+       fcntl_getfl?), they are not the refusal wording. *)
+    let meta = identity_of_fd masked_fd in
     let required = seal_write lor seal_shrink lor seal_grow in
     let seals = get_seals masked_fd in
-    let accmode = fcntl_getfl masked_fd land 0o3 in
-    Ok
-      (meta.kind = 'f' && seals land required = required && accmode = 0
-       && not (same_identity meta source_identity))
-  with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
+    if seals < 0 then Error (io_error_display Unix.EINVAL)
+    else
+      let flags = fcntl_getfl masked_fd in
+      if flags < 0 then Error (io_error_display Unix.EBADF)
+      else
+        Ok
+          (meta.kind = 'f' && seals land required = required
+           && flags land 0o3 = 0
+           && not (same_identity meta source_identity))
+  with Unix.Unix_error (e, _, _) -> Error (io_error_display e)
 
 (* ---- credential_file_env.rs ---- *)
 
@@ -1141,7 +1161,10 @@ let credential_env_claim fd =
   else
     let required = seal_write lor seal_grow lor seal_shrink lor seal_seal in
     let seals = get_seals fd in
-    if seals land required <> required then
+    (* fcntl_get_seals? propagates the OS error upstream; only a
+       readable seal set missing a required seal is "unsealed". *)
+    if seals < 0 then Error (io_error_display Unix.EINVAL)
+    else if seals land required <> required then
       Error "unsealed command environment"
     else
       try
@@ -1152,7 +1175,17 @@ let credential_env_claim fd =
 (* read() entry validation: no empty/=//NUL keys, no NUL values, no
    proxy env keys smuggled through the carrier. [proxy_env_keys]
    is network-proxy's PROXY_ENV_KEYS (codex_linux_managed_proxy_routing). *)
+(* serde_json into HashMap: duplicate keys collapse, last wins,
+   and validation runs over the collapsed map only. *)
+let credential_env_collapse entries =
+  List.fold_left
+    (fun acc (key, value) ->
+      (key, value) :: List.filter (fun (k, _) -> k <> key) acc)
+    [] entries
+  |> List.rev
+
 let credential_env_validate_entries ~proxy_env_keys entries =
+  let entries = credential_env_collapse entries in
   if
     List.exists
       (fun (key, value) ->
@@ -1171,12 +1204,15 @@ let credential_env_check_size len =
    The host-side attribution token has already been consumed by the
    trusted bridge and must never be restored from the command map. *)
 let credential_env_exec_env ~command_env ~current_env ~proxy_env_keys =
-  command_env
-  @ List.filter
-      (fun (key, _) ->
-        key <> proxy_attribution_token_env_key
-        && List.mem key proxy_env_keys)
-      current_env
+  (* Command::envs replaces by key: the post-netns proxy values
+     override any same-key command entry, one entry per key. *)
+  credential_env_collapse
+    (command_env
+    @ List.filter
+        (fun (key, _) ->
+          key <> proxy_attribution_token_env_key
+          && List.mem key proxy_env_keys)
+        current_env)
 
 let credential_env_exec_panic error =
   Printf.sprintf "failed to execute protected command: %s" error

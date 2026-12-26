@@ -144,7 +144,8 @@
   codex_proxy_state_attribution_secret_boundary_semantics
   codex_proxy_managed_ca_blocked_response_boundary_semantics
   codex_proxy_standalone_entry_execution_scope_boundary_semantics
-  codex_proxy_request_lifecycle_windows_ingress_boundary_semantics)
+  codex_proxy_request_lifecycle_windows_ingress_boundary_semantics
+  codex_linux_credential_projection_fd_mount_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

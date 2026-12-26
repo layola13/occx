@@ -1401,8 +1401,10 @@ let credential_projection_apply mounts ~credential_files =
     @ List.map
         (fun (path, replacement_fd) ->
           Codex_bwrap.at
+            (* Op::Data(masked, 0o400) upstream: owner-read only,
+               never world-readable inside the sandbox. *)
             (Codex_bwrap.Data
-               ((Obj.magic replacement_fd : Unix.file_descr), 0o444))
+               ((Obj.magic replacement_fd : Unix.file_descr), 0o400))
             path)
         credential_files
     @ List.map
