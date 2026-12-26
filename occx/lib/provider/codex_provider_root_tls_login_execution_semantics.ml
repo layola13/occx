@@ -487,7 +487,7 @@ type oauth_session_manager = {
   mutable status_changes : (O.oauth_session_status * string option) list;
   mutable allow_interactive_login : bool;
   mutable explicit_login : bool;
-  mutable login_attempt_lock : Unix.file_descr option;
+  mutable login_attempt_lock : O.lock_handle option;
   send : send;
   open_browser : string -> unit;
   prefer_device_login : unit -> bool;
@@ -724,7 +724,7 @@ let refresh manager policy =
   | Error _ as error -> error
   | Ok credential_lock ->
       Fun.protect
-        ~finally:(fun () -> Unix.close credential_lock)
+        ~finally:(fun () -> O.unlock_lock credential_lock)
         (fun () ->
           let rec round rounds_left =
             match reconcile_stored_token manager credential_lock with
@@ -791,7 +791,7 @@ let try_start_login manager =
 let finish_login_attempt manager =
   match manager.login_attempt_lock with
   | Some fd ->
-      Unix.close fd;
+      O.unlock_lock fd;
       manager.login_attempt_lock <- None
   | None -> ()
 (* ---------- loopback callback listener本体 ---------- *)
@@ -938,7 +938,7 @@ let authorize_with_browser manager open_browser =
            | Error _ as error -> error
            | Ok credential_lock ->
                Fun.protect
-                 ~finally:(fun () -> Unix.close credential_lock)
+                 ~finally:(fun () -> O.unlock_lock credential_lock)
                  (fun () ->
                    match load_token_async manager with
                    | Error _ as error -> error
@@ -1137,7 +1137,7 @@ let logout manager =
   | Error _ as error -> error
   | Ok credential_lock ->
       Fun.protect
-        ~finally:(fun () -> Unix.close credential_lock)
+        ~finally:(fun () -> O.unlock_lock credential_lock)
         (fun () ->
           match
             O.storage_delete manager.storage (credential_id manager)

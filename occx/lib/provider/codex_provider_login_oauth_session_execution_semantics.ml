@@ -181,7 +181,7 @@ let control_for_host codex_home factory_id =
   controls :=
     List.filter
       (fun (_, _, control) ->
-        control.control_refs > 1 || !(control.subscribers) <> [])
+        control.control_refs > 0 || !(control.subscribers) <> [])
       !controls;
   let found =
     List.find_opt
@@ -255,11 +255,10 @@ type manager = {
   send : send_fn;
   open_browser_hook : (string -> unit) ref;
   prefer_device_hook : (unit -> bool) ref;
-  device_authorize_hook :
-    (endpoint:string ->
-    present:(device_prompt -> unit) ->
-    (OS.token_response, io_error) result)
-    ref;
+  (* restrict_to_endpoints arm of the factory network policy:
+     None is unmanaged, Some is the exact allowed endpoint URL
+     set the device permits check before either request. *)
+  network_policy_endpoints : string list option ref;
   status_tx : login_control;
 }
 
@@ -270,12 +269,9 @@ let manager_create ~config ~codex_home ~factory_id ~send ~load_key ~save_key () 
   (* HttpClientBuilder without_redirects/without_request_logging
      respecting outbound proxy policy; construction failure
      wording verbatim *)
-  match
-    Codex_http_client.validate_endpoint_url config.P.token_url
-      "provider OAuth token endpoint"
-  with
-  | Error _ -> Error (other_error "failed to create provider OAuth HTTP client")
-  | Ok _ ->
+  match Codex_http_client.parse_url config.P.token_url with
+  | None -> Error (other_error "failed to create provider OAuth HTTP client")
+  | Some _ ->
       let control = control_for_host codex_home factory_id in
       let session =
         control_session control (storage_id ~codex_home config)
@@ -295,10 +291,7 @@ let manager_create ~config ~codex_home ~factory_id ~send ~load_key ~save_key () 
           open_browser_hook = ref (fun _ -> ());
           prefer_device_hook =
             ref (fun () -> Codex_auth_modes.prefer_device_login ());
-          device_authorize_hook =
-            ref
-              (fun ~endpoint:_ ~present:_ ->
-                Error (io_error "Unsupported" "device authorization unavailable"));
+          network_policy_endpoints = ref None;
           status_tx = control;
         }
 
@@ -314,9 +307,11 @@ let shares_credentials_with manager config =
   manager.config.P.credentials_store = config.P.credentials_store
   && credential_id manager = storage_id ~codex_home:manager.codex_home config
 
+let oauth_session_config_debug _config = "OAuthSessionConfig { .. }"
+
 let manager_debug manager =
   Printf.sprintf "OAuthSessionManager { config: %s, .. }"
-    manager.config.P.client_id
+    (oauth_session_config_debug manager.config)
 
 (* set_cached_token: removing/replacing the grant invalidates
    the owner generation; first load and same-grant refresh keep
@@ -543,7 +538,7 @@ let endpoint_error_of manager grant_type redirect_uri error =
 let refresh manager cache policy =
   let* credential_lock = lock_credentials manager in
   let finish result =
-    Unix.close credential_lock;
+    OS.unlock_lock credential_lock;
     result
   in
   let rec attempt remaining =
@@ -760,7 +755,7 @@ let callback_listener_create redirect_port expected_state =
       Ok listener
 
 let callback_wait ?(timeout_seconds = float_of_int browser_timeout_seconds)
-    listener =
+    ?(cancelled = fun () -> false) listener =
   let deadline = Unix.gettimeofday () +. timeout_seconds in
   let rec poll () =
     Mutex.lock listener.result_mutex;
@@ -769,7 +764,9 @@ let callback_wait ?(timeout_seconds = float_of_int browser_timeout_seconds)
     match result with
     | Some result -> result
     | None ->
-        if Unix.gettimeofday () >= deadline then
+        if cancelled () then
+          Error (io_error "Interrupted" "Gateway sign-in was canceled")
+        else if Unix.gettimeofday () >= deadline then
           Error (other_error "timed out waiting for provider OAuth sign-in")
         else begin
           Unix.sleepf 0.01;
@@ -780,6 +777,8 @@ let callback_wait ?(timeout_seconds = float_of_int browser_timeout_seconds)
 
 let callback_close listener =
   listener.closed <- true;
+  (try Unix.shutdown listener.server Unix.SHUTDOWN_ALL
+   with Unix.Unix_error _ -> ());
   try Unix.close listener.server with Unix.Unix_error _ -> ()
 
 (* open_browser: legacy CLI/TUI handoff *)
@@ -794,7 +793,7 @@ let open_browser url =
     Printf.eprintf "Browser launch failed; open the URL above manually.\n%!"
 
 (* authorize_with_browser *)
-let authorize_with_browser manager cache open_browser_fn =
+let authorize_with_browser manager cache ~cancelled open_browser_fn =
   let pkce = A.generate_pkce () in
   let state = A.generate_state () in
   let* listener =
@@ -809,14 +808,14 @@ let authorize_with_browser manager cache open_browser_fn =
   in
   ignore scope;
   open_browser_fn authorization_url;
-  let code_result = callback_wait listener in
+  let code_result = callback_wait ~cancelled listener in
   callback_close listener;
   let* code = code_result in
   (* wait for user interaction without the store lock, then
      serialize issuance and persistence with refreshes *)
   let* credential_lock = lock_credentials manager in
   let finish result =
-    Unix.close credential_lock;
+    OS.unlock_lock credential_lock;
     result
   in
   finish
@@ -835,18 +834,21 @@ let authorize_with_browser manager cache open_browser_fn =
            (endpoint_error_of manager "authorization_code" (Some redirect_uri)
               error)
      | Ok response -> (
-         match OS.token_response_into_stored response None with
-         | Error message -> Error (other_error message)
-         | Ok stored ->
-             cache.pending <- Some stored;
-             let* token = persist_pending manager cache in
-             ignore (publish_status manager Succeeded (Some token));
-             Ok token))
+         if cancelled () then
+           Error (io_error "Interrupted" "Gateway sign-in was canceled")
+         else
+           match OS.token_response_into_stored response None with
+           | Error message -> Error (other_error message)
+           | Ok stored ->
+               cache.pending <- Some stored;
+               let* token = persist_pending manager cache in
+               ignore (publish_status manager Succeeded (Some token));
+               Ok token))
 
 (* try_start_login / login attempt *)
 type login_attempt = {
   attempt_manager : manager;
-  attempt_lock : Unix.file_descr;
+  attempt_lock : OS.lock_handle;
 }
 
 let try_start_login manager =
@@ -857,8 +859,7 @@ let try_start_login manager =
         Error (session_error "WouldBlock" Login_in_progress)
       else Error (other_error message)
 
-let release_attempt attempt =
-  try Unix.close attempt.attempt_lock with Unix.Unix_error _ -> ()
+let release_attempt attempt = OS.unlock_lock attempt.attempt_lock
 
 (* automatic_login *)
 let automatic_login manager cache open_browser_fn =
@@ -872,7 +873,10 @@ let automatic_login manager cache open_browser_fn =
     Error (session_error "PermissionDenied" Device_login_required)
   else
     let* attempt = try_start_login manager in
-    let result = authorize_with_browser manager cache open_browser_fn in
+    let result =
+      authorize_with_browser manager cache ~cancelled:(fun () -> false)
+        open_browser_fn
+    in
     release_attempt attempt;
     result
 
@@ -993,7 +997,7 @@ let logout manager =
             ignore (publish_status manager Not_ready None);
             Ok removed
       in
-      Unix.close credential_lock;
+      OS.unlock_lock credential_lock;
       result)
 
 (* ---------- login coordination ---------- *)
@@ -1082,15 +1086,281 @@ let status_blocking manager =
 
 let status manager = status_blocking manager
 
+(* ---------- oauth/device.rs authorize_device ---------- *)
+
+let device_error kind message = io_error kind message
+
+let device_expired_message =
+  "Device authorization expired; start sign-in again"
+
+let device_denied_message =
+  "Device authorization was denied; start sign-in again when ready"
+
+let device_invalid_verification_url_message =
+  "The authorization server returned an invalid device verification URL"
+
+let device_invalid_user_code_message =
+  "The authorization server returned an invalid user code"
+
+(* DeviceAuthorizationError display values survive login_with_method
+   verbatim; every other issuer error is replaced by the safe
+   failure message so echoed credentials cannot leak. *)
+let is_device_authorization_message message =
+  List.mem message
+    [
+      device_expired_message;
+      device_denied_message;
+      device_invalid_verification_url_message;
+      device_invalid_user_code_message;
+      Codex_http_client.network_policy_denied_to_string
+        Codex_http_client.Destination_denied;
+      Codex_http_client.network_policy_denied_to_string
+        Codex_http_client.Revoked;
+      Codex_http_client.network_policy_denied_to_string
+        Codex_http_client.Unavailable;
+    ]
+
+let device_grant_error_kind = function
+  | "unsupported_grant_type" | "unauthorized_client" -> "Unsupported"
+  | _ -> "Other"
+
+(* DeviceHttpClient body clearing: oauth2 drops the status, so a
+   non-200/400/401/403 response whose body is not a recognized
+   non-unsupported Basic error is emptied and cannot warrant
+   browser fallback. *)
+let device_body_cleared ~status ~error_code =
+  if List.mem status [ 200; 400; 401; 403 ] then false
+  else
+    match error_code with
+    | None -> true
+    | Some code -> device_grant_error_kind code = "Unsupported"
+
+let device_error_code body =
+  match J.of_string body with
+  | Ok json -> (
+      match J.get "error" json with
+      | Some (J.Str code) -> Some code
+      | _ -> None)
+  | Error _ -> None
+
+let device_post manager url parameters =
+  let req =
+    {
+      T.meth = "POST";
+      url;
+      headers = [ ("content-type", "application/x-www-form-urlencoded") ];
+      body = Some (U.encode_query parameters);
+    }
+  in
+  manager.send req
+
+let device_permit manager url =
+  match !(manager.network_policy_endpoints) with
+  | None -> Ok ()
+  | Some allowed ->
+      if List.mem url allowed then Ok ()
+      else
+        Error
+          (device_error "PermissionDenied"
+             (Codex_http_client.network_policy_denied_to_string
+                Codex_http_client.Destination_denied))
+
+(* authorize_device over the manager send seam, preserving the
+   upstream ordering: device permit, challenge request, user-code
+   control check, verification URL validation, token permit,
+   present, then polling (authorization_pending / slow_down keep
+   polling at the advertised interval; access_denied and
+   expired_token are terminal device errors; only unsupported
+   grant errors are Unsupported for browser fallback).  Issuer
+   error bodies never reach the returned error. *)
+let authorize_device manager ~endpoint ~cancelled present =
+  let config = manager.config in
+  match Codex_http_client.parse_url endpoint with
+  | None -> Error (other_error "Invalid device authorization URL")
+  | Some _ -> (
+      match Codex_http_client.parse_url config.P.token_url with
+      | None -> Error (other_error "Invalid OAuth token URL")
+      | Some _ -> (
+          let* () = device_permit manager endpoint in
+          let challenge_parameters =
+            [ ("client_id", config.P.client_id) ]
+            @ (if config.P.scopes = [] then []
+               else [ ("scope", String.concat " " config.P.scopes) ])
+            @ (match config.P.resource with
+               | Some resource -> [ ("resource", resource) ]
+               | None -> [])
+          in
+          match device_post manager endpoint challenge_parameters with
+          | Error _ ->
+              Error (other_error "Device authorization request failed")
+          | Ok resp when resp.T.status <> 200 ->
+              let code = device_error_code resp.T.body in
+              if device_body_cleared ~status:resp.T.status ~error_code:code
+              then Error (other_error "Device authorization request failed")
+              else
+                (match code with
+                 | Some code ->
+                     Error (device_error (device_grant_error_kind code) code)
+                 | None ->
+                     Error
+                       (other_error "Device authorization request failed"))
+          | Ok resp -> (
+              let challenge =
+                match J.of_string resp.T.body with
+                | Ok (J.Obj fields) ->
+                    let get_string name =
+                      match List.assoc_opt name fields with
+                      | Some (J.Str value) -> Some value
+                      | _ -> None
+                    in
+                    let get_int name =
+                      match List.assoc_opt name fields with
+                      | Some (J.Num raw) -> int_of_string_opt raw
+                      | _ -> None
+                    in
+                    (match
+                       ( get_string "device_code",
+                         get_string "user_code",
+                         get_string "verification_uri",
+                         get_int "expires_in" )
+                     with
+                     | Some device_code, Some user_code, Some verification_uri,
+                       Some expires_in ->
+                         Some
+                           ( device_code,
+                             user_code,
+                             verification_uri,
+                             expires_in,
+                             Option.value (get_int "interval") ~default:5 )
+                     | _ -> None)
+                | _ -> None
+              in
+              match challenge with
+              | None ->
+                  Error (other_error "Device authorization request failed")
+              | Some (device_code, user_code, verification_uri, expires_in, interval)
+                ->
+                  if
+                    String.exists
+                      (fun c -> Char.code c < 0x20 || Char.code c = 0x7f)
+                      user_code
+                  then
+                    Error
+                      (device_error "InvalidData"
+                         device_invalid_user_code_message)
+                  else
+                    match
+                      Codex_http_client.validate_endpoint_url verification_uri
+                        "device verification URL"
+                    with
+                    | Error _ ->
+                        Error
+                          (device_error "InvalidData"
+                             device_invalid_verification_url_message)
+                    | Ok _ -> (
+                        let* () = device_permit manager config.P.token_url in
+                        present
+                          { verification_url = verification_uri; user_code };
+                        let deadline =
+                          Unix.gettimeofday () +. float_of_int expires_in
+                        in
+                        let poll_parameters =
+                          [
+                            ( "grant_type",
+                              "urn:ietf:params:oauth:grant-type:device_code" );
+                            ("device_code", device_code);
+                            ("client_id", config.P.client_id);
+                          ]
+                          @ (match config.P.resource with
+                             | Some resource -> [ ("resource", resource) ]
+                             | None -> [])
+                        in
+                        let rec poll interval =
+                          if cancelled () then
+                            Error
+                              (io_error "Interrupted"
+                                 "Gateway sign-in was canceled")
+                          else if Unix.gettimeofday () >= deadline then
+                            Error
+                              (device_error "TimedOut" device_expired_message)
+                          else
+                            match
+                              device_post manager config.P.token_url
+                                poll_parameters
+                            with
+                            | Error _ ->
+                                Error
+                                  (other_error "Device authorization failed")
+                            | Ok resp when resp.T.status = 200 -> (
+                                match decode_token_response resp.T.body with
+                                | Ok response -> Ok response
+                                | Error `Invalid ->
+                                    Error
+                                      (other_error
+                                         "Device authorization failed")
+                                | Error (`Policy message) ->
+                                    Error (other_error message))
+                            | Ok resp -> (
+                                let code = device_error_code resp.T.body in
+                                if
+                                  device_body_cleared ~status:resp.T.status
+                                    ~error_code:code
+                                then
+                                  Error
+                                    (other_error
+                                       "Device authorization failed")
+                                else
+                                  match code with
+                                  | Some "authorization_pending" ->
+                                      sleep_cancellable interval
+                                  | Some "slow_down" ->
+                                      sleep_cancellable (interval + 5)
+                                  | Some "access_denied" ->
+                                      Error
+                                        (device_error "PermissionDenied"
+                                           device_denied_message)
+                                  | Some "expired_token" ->
+                                      Error
+                                        (device_error "TimedOut"
+                                           device_expired_message)
+                                  | Some code
+                                    when device_grant_error_kind code
+                                         = "Unsupported" ->
+                                      Error (device_error "Unsupported" code)
+                                  | _ ->
+                                      Error
+                                        (other_error
+                                           "Device authorization failed"))
+                        and sleep_cancellable seconds =
+                          let until =
+                            Unix.gettimeofday () +. float_of_int seconds
+                          in
+                          let rec wait () =
+                            if cancelled () then
+                              Error
+                                (io_error "Interrupted"
+                                   "Gateway sign-in was canceled")
+                            else if Unix.gettimeofday () >= until then
+                              poll seconds
+                            else begin
+                              Unix.sleepf 0.02;
+                              wait ()
+                            end
+                          in
+                          wait ()
+                        in
+                        poll interval))))
+
 (* authorize_with_device_code *)
 let authorize_with_device_code manager cache endpoint previous_token present
-    browser_fallback =
-  match !(manager.device_authorize_hook) ~endpoint ~present with
+    browser_fallback ~cancelled =
+  match authorize_device manager ~endpoint ~cancelled present with
   | Error error
     when browser_fallback <> None && error.kind = "Unsupported" ->
       let open_browser_fn = Option.get browser_fallback in
       let* _token =
-        authorize_with_browser manager cache (fun url -> open_browser_fn url)
+        authorize_with_browser manager cache ~cancelled (fun url ->
+            open_browser_fn url)
       in
       Ok ()
   | Error e -> Error e
@@ -1110,7 +1380,7 @@ let authorize_with_device_code manager cache endpoint previous_token present
                  | Ok _ -> Ok ()
                  | Error e -> Error e)
           in
-          Unix.close credential_lock;
+          OS.unlock_lock credential_lock;
           result)
 
 type login_method =
@@ -1121,59 +1391,119 @@ type login_method =
       browser_fallback : (string -> unit) option;
     }
 
-(* login_with_method + LoginStatusGuard *)
+(* login_with_method + LoginStatusGuard.  Cancellation is
+   observed while queued for the cache lock (no status is
+   published yet), during the credential read, the browser
+   callback wait, and the device poll/save: the login body runs
+   on a worker thread so a blocking keyring read or save cannot
+   retain the login/cache locks after cancellation, mirroring
+   the upstream spawn_blocking + select(cancel) shape.  An
+   abandoned worker checks the flag before consuming a code,
+   presenting a device prompt, or persisting, and any pending
+   rotation it already recorded stays for the next request. *)
 let login_with_method manager ~cancelled method_ failure_message =
   let* () = validate_config manager in
   if cancelled () then
     Error (io_error "Interrupted" "Gateway sign-in was canceled")
-  else begin
-    (* cache lock is taken directly: a concurrent login holds it *)
-    Mutex.lock manager.session.cache_mutex;
-    let cache = manager.session.cached in
-    let guard_credential = ref cache.token in
-    let completed = ref false in
-    ignore (publish_status manager Started None);
-    let result =
-      if cancelled () then
+  else
+    let rec queue () =
+      if Mutex.try_lock manager.session.cache_mutex then `Acquired
+      else if cancelled () then `Cancelled
+      else begin
+        Unix.sleepf 0.01;
+        queue ()
+      end
+    in
+    match queue () with
+    | `Cancelled ->
         Error (io_error "Interrupted" "Gateway sign-in was canceled")
-      else
-        match load_token manager with
-        | Error e -> Error e
-        | Ok stored ->
-            guard_credential := stored;
-            (match method_ with
-             | Browser_method open_browser_fn ->
-                 (match authorize_with_browser manager cache open_browser_fn with
-                  | Ok _ -> Ok ()
-                  | Error e -> Error e)
-             | Device_method { endpoint; present; browser_fallback } ->
-                 authorize_with_device_code manager cache endpoint
-                   !guard_credential present browser_fallback)
-    in
-    let result =
-      match result with
-      | Ok () -> Ok ()
-      | Error error ->
-          (* issuer errors may echo credentials; only safe text
-             reaches the returned error and shared status *)
-          let message =
-            if error.kind = "Interrupted" then "Gateway sign-in was canceled"
-            else failure_message
-          in
-          Error (io_error error.kind message)
-    in
-    if result = Ok () then guard_credential := cache.token;
-    (match result with
-     | Ok () ->
-         ignore (publish_status manager Succeeded !guard_credential)
-     | Error error ->
-         ignore
-           (publish_status manager (Failed error.message) !guard_credential));
-    completed := true;
-    ignore completed;
-    Mutex.unlock manager.session.cache_mutex;
-    result
-  end
+    | `Acquired ->
+        let cache = manager.session.cached in
+        let guard_credential = ref cache.token in
+        ignore (publish_status manager Started None);
+        let abandoned = ref false in
+        let effective_cancelled () = cancelled () || !abandoned in
+        let worker_result = ref None in
+        let worker =
+          Thread.create
+            (fun () ->
+              let result =
+                try
+                  if effective_cancelled () then
+                    Error
+                      (io_error "Interrupted" "Gateway sign-in was canceled")
+                  else
+                    match load_token manager with
+                    | Error e -> Error e
+                    | Ok stored ->
+                        guard_credential := stored;
+                        if effective_cancelled () then
+                          Error
+                            (io_error "Interrupted"
+                               "Gateway sign-in was canceled")
+                        else
+                          (match method_ with
+                           | Browser_method open_browser_fn -> (
+                               match
+                                 authorize_with_browser manager cache
+                                   ~cancelled:effective_cancelled
+                                   open_browser_fn
+                               with
+                               | Ok _ -> Ok ()
+                               | Error e -> Error e)
+                           | Device_method
+                               { endpoint; present; browser_fallback } ->
+                               authorize_with_device_code manager cache
+                                 endpoint !guard_credential present
+                                 browser_fallback
+                                 ~cancelled:effective_cancelled)
+                with exn ->
+                  Error (other_error (Printexc.to_string exn))
+              in
+              worker_result := Some result)
+            ()
+        in
+        let rec wait_worker () =
+          match !worker_result with
+          | Some result -> result
+          | None ->
+              if cancelled () then begin
+                abandoned := true;
+                Error (io_error "Interrupted" "Gateway sign-in was canceled")
+              end
+              else begin
+                Unix.sleepf 0.005;
+                wait_worker ()
+              end
+        in
+        let result = wait_worker () in
+        if !worker_result <> None then Thread.join worker;
+        let result =
+          match result with
+          | Ok () -> Ok ()
+          | Error error ->
+              (* issuer errors may echo credentials; only safe text
+                 reaches the returned error and shared status, but
+                 device authorization errors are already safe *)
+              let message =
+                if error.kind = "Interrupted" then
+                  "Gateway sign-in was canceled"
+                else if is_device_authorization_message error.message then
+                  error.message
+                else failure_message
+              in
+              Error (io_error error.kind message)
+        in
+        if result = Ok () then guard_credential := cache.token;
+        (match result with
+         | Ok () ->
+             ignore (publish_status manager Succeeded !guard_credential)
+         | Error error ->
+             ignore
+               (publish_status manager (Failed error.message)
+                  !guard_credential));
+        Mutex.unlock manager.session.cache_mutex;
+        result
 
 let attempt_login attempt failure_message =
   let manager = attempt.attempt_manager in
@@ -1239,7 +1569,7 @@ let start_login_if_missing manager =
         | Ok attempt -> Ok (Some attempt)
         | Error e -> Error e)
   in
-  Unix.close credential_lock;
+  OS.unlock_lock credential_lock;
   result
 
 (* needs_login *)
@@ -1265,7 +1595,7 @@ let start_reauth_if_required manager =
             if cache.pending <> None then
               let* credential_lock = lock_credentials manager in
               let result = reconcile_stored_token manager cache in
-              Unix.close credential_lock;
+              OS.unlock_lock credential_lock;
               match result with Ok () -> Ok None | Error e -> Error e
             else Ok None
           end
@@ -1282,7 +1612,7 @@ let start_reauth_if_required manager =
                      | Ok attempt -> Ok (Some attempt)
                      | Error e -> Error e)
             in
-            Unix.close credential_lock;
+            OS.unlock_lock credential_lock;
             result)
 
 (* authorization_id *)
@@ -1296,7 +1626,7 @@ let authorization_id manager =
         | Some id -> Ok id
         | None -> Error (session_error "PermissionDenied" Login_required))
   in
-  Unix.close credential_lock;
+  OS.unlock_lock credential_lock;
   result
 
 (* replace_login: isolated candidate grant; neither token nor
@@ -1316,7 +1646,7 @@ let replace_login attempt validate =
   in
   candidate.session.refcount <- 1;
   let candidate_attempt =
-    { attempt_manager = candidate; attempt_lock = Unix.dup attempt.attempt_lock }
+    { attempt_manager = candidate; attempt_lock = OS.dup_lock attempt.attempt_lock }
   in
   let* previous = load_token manager in
   let result = validate candidate candidate_attempt in
@@ -1331,7 +1661,7 @@ let replace_login attempt validate =
   with_cached manager (fun cache ->
       let* credential_lock = lock_credentials manager in
       let finish result =
-        Unix.close credential_lock;
+        OS.unlock_lock credential_lock;
         result
       in
       finish

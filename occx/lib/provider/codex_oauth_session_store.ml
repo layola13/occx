@@ -476,9 +476,64 @@ let storage_delete storage credential_id =
       Ok existed
 
 (* Cross-process locks: secrets/<name>.login.lock (try) and
-   secrets/gateway_oauth.lock (60s, 50ms poll). Unix.lockf F_TLOCK
-   is the flock equivalent for a held fd. *)
-let open_lock_file ~codex_home name =
+   secrets/gateway_oauth.lock (60s, 50ms poll).  Upstream holds
+   std File locks, which are flock(2): they exclude other open
+   descriptions in the same process as well as other processes.
+   OCaml stdlib only exposes POSIX fcntl locks (Unix.lockf),
+   which live in a different domain and never conflict within
+   one process, so a second sign-in or a second configuration's
+   refresh in this runtime would not be excluded at all (and a
+   flock(1) helper process deadlocks under the runtime's own
+   threads: a contender forking its helper inherits the
+   holder's release pipe, so the holder can never observe EOF).
+   The lock is therefore a per-path in-process mutex, which
+   restores same-process exclusion, plus lockf on the lock
+   file, which excludes other occx processes.  Residual: an
+   external flock(2) holder (upstream codex) is not excluded,
+   because the two lock domains do not interact. *)
+
+type lock_handle = {
+  lock_path : string;
+  lock_fd : Unix.file_descr;
+  lock_mutex : Mutex.t;
+  lock_refs : int ref;
+}
+
+let lock_mutexes : (string, Mutex.t) Hashtbl.t = Hashtbl.create 16
+let lock_mutexes_guard = Mutex.create ()
+
+let lock_mutex_for path =
+  Mutex.lock lock_mutexes_guard;
+  let mutex =
+    match Hashtbl.find_opt lock_mutexes path with
+    | Some mutex -> mutex
+    | None ->
+        let mutex = Mutex.create () in
+        Hashtbl.replace lock_mutexes path mutex;
+        mutex
+  in
+  Mutex.unlock lock_mutexes_guard;
+  mutex
+
+let dup_lock handle =
+  incr handle.lock_refs;
+  handle
+
+let unlock_lock handle =
+  (* only the 1 -> 0 transition releases; a surplus release
+     (existing callers release a cloned attempt and then the
+     original) must not unlock a mutex this handle no longer
+     owns *)
+  let before = !(handle.lock_refs) in
+  handle.lock_refs := before - 1;
+  if before = 1 then begin
+    (try Unix.lockf handle.lock_fd Unix.F_ULOCK 0
+     with Unix.Unix_error _ -> ());
+    (try Unix.close handle.lock_fd with Unix.Unix_error _ -> ());
+    try Mutex.unlock handle.lock_mutex with Sys_error _ -> ()
+  end
+
+let lock_file_path ~codex_home name =
   let directory = Filename.concat codex_home "secrets" in
   let rec mkdir_all d =
     if d <> "" && d <> "." && not (Sys.file_exists d) then begin
@@ -487,37 +542,54 @@ let open_lock_file ~codex_home name =
     end
   in
   mkdir_all directory;
-  Unix.openfile (Filename.concat directory name)
-    [ Unix.O_RDWR; Unix.O_CREAT ] 0o600
+  Filename.concat directory name
+
+(* One non-blocking attempt: in-process mutex first (so a
+   second thread or manager in this runtime is excluded even
+   though fcntl locks would not conflict), then lockf for
+   other processes. *)
+let try_acquire_lock path =
+  let mutex = lock_mutex_for path in
+  if not (Mutex.try_lock mutex) then `Contended
+  else
+    let fd = Unix.openfile path [ Unix.O_RDWR; Unix.O_CREAT ] 0o600 in
+    try
+      Unix.lockf fd Unix.F_TLOCK 0;
+      `Acquired
+        {
+          lock_path = path;
+          lock_fd = fd;
+          lock_mutex = mutex;
+          lock_refs = ref 1;
+        }
+    with Unix.Unix_error (Unix.EAGAIN, _, _) ->
+      Unix.close fd;
+      Mutex.unlock mutex;
+      `Contended
 
 let try_lock_login ~codex_home credential_id =
   match secret_name credential_id with
   | Error e -> Error e
   | Ok name -> (
-      let fd = open_lock_file ~codex_home (name ^ ".login.lock") in
-      try
-        Unix.lockf fd Unix.F_TLOCK 0;
-        Ok fd
-      with Unix.Unix_error (Unix.EAGAIN, _, _) ->
-        Unix.close fd;
-        Error (oauth_session_error_to_string Login_in_progress))
+      let path = lock_file_path ~codex_home (name ^ ".login.lock") in
+      match try_acquire_lock path with
+      | `Acquired handle -> Ok handle
+      | `Contended ->
+          Error (oauth_session_error_to_string Login_in_progress))
 
 let lock_credentials ?(timeout_seconds = 60.0) ~codex_home () =
-  let fd = open_lock_file ~codex_home "gateway_oauth.lock" in
+  let path = lock_file_path ~codex_home "gateway_oauth.lock" in
   let deadline = Unix.gettimeofday () +. timeout_seconds in
   let rec loop () =
-    try
-      Unix.lockf fd Unix.F_TLOCK 0;
-      Ok fd
-    with Unix.Unix_error (Unix.EAGAIN, _, _) ->
-      if Unix.gettimeofday () >= deadline then begin
-        Unix.close fd;
-        Error "timed out waiting for provider OAuth credentials"
-      end
-      else begin
-        Unix.sleepf 0.05;
-        loop ()
-      end
+    match try_acquire_lock path with
+    | `Acquired handle -> Ok handle
+    | `Contended ->
+        if Unix.gettimeofday () >= deadline then
+          Error "timed out waiting for provider OAuth credentials"
+        else begin
+          Unix.sleepf 0.05;
+          loop ()
+        end
   in
   loop ()
 

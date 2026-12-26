@@ -1490,3 +1490,109 @@ new unit surface round fifteen registry checks; the only
 previously passing check that flipped was the encoding
 strictness pin encoding R53, corrected to upstream
 semantics.
+
+## Round sixteen expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 698 -> 750 (+52 new
+cases pinned: 34 in
+codex_provider_oauth_session_unit_surface.ml, registry_count
+34, and 18 in codex_provider_oauth_device_unit_surface.ml,
+registry_count 18, plus 2 extra permanent negative probes
+not counted in the registry). Remaining unregistered: 504,
+same exclusion classes as round fifteen. No cross-track
+sums.
+
+Cluster: the login gateway OAuth session surface
+(oauth_session_tests 21, oauth_session_login_tests 13,
+oauth_session_device_tests 8, oauth_session_storage_tests 3,
+oauth_session_request_tests 2, oauth/client_tests 4,
+oauth/authorization_tests 1). Lion four-class split: pure
+semantic 5 (loopback endpoint validation, reserved
+authorization parameters, config/manager Debug redaction,
+callback state-before-code, insecure/credentialed endpoint
+rejection), mock IO 47 (mock token/device send seam with
+recorded grant parameters, mock keyring with one-shot gates
+and failures, temp homes, real loopback callback listener,
+concurrent refresh/login/cancel threads, age-encrypted
+gateway file), blocked 0, implementation detail 4 arms
+(mid-body policy revocation and body-read failure pinned at
+the production decode/rejection seams because the transport
+send seam has no streaming body channel; readiness keyring
+read on the probe thread instead of a spawn_blocking pool;
+most arms use the plaintext File credential store where
+upstream defaults to the encrypted Keyring store, while arms
+pinning encrypted storage, keyring failure or store identity
+use Keyring).
+
+True-difference roots found and fixed in production
+(fail-open first: credential locking, device grant,
+cancellation):
+
+- R54 credential/login locks did not exclude within the
+  process: Unix.lockf fcntl locks never conflict in one
+  process, so a duplicate sign-in, a second configuration's
+  refresh, and blocked-refresh readiness were all fail-open
+  in-process. Locks are now a per-path in-process mutex plus
+  lockf for other occx processes, with clone refcounting
+  where only the final release unlocks. Residual: an
+  external flock(2) holder (upstream codex) is not excluded,
+  because the fcntl and flock domains do not interact; a
+  flock(1) helper deadlocks under the runtime's own threads
+  and was rejected on evidence.
+- R55 device authorization was not wired: the manager's
+  device hook defaulted to Unsupported, so device sign-in
+  never performed the RFC 8628 grant. The manager now runs
+  the device challenge and token poll itself: exact-endpoint
+  network-policy permits for both endpoints, user-code
+  control-character and verification-URL validation before
+  the prompt is shown, authorization_pending/slow_down
+  pacing, access_denied/expired_token wording,
+  unsupported_grant_type/unauthorized_client browser
+  fallback only on opt-in, the body-clearing rule that a
+  non-200/400/401/403 response without a supported error
+  code never falls back, deadline and cancellation in the
+  poll loop, and issuer error bodies never reaching the
+  returned error.
+- R56 cancellation was not wired: login checked the cancel
+  flag only at entry, the callback wait ignored it, queueing
+  on the cache mutex was uninterruptible, and a blocking
+  keyring read/save retained the login locks. The callback
+  wait now polls cancellation and the listener socket is
+  shut down on close so the port is released; queueing
+  cancels without publishing Started; the login body runs on
+  a worker thread and an abandoned worker checks the flag
+  before consuming a code, presenting a prompt or
+  persisting, while a pending rotation already recorded
+  stays for the next request to reconcile.
+- R57 login-control registry evicted a live control: the
+  retention filter kept only controls with more than one
+  reference, so a second manager for the same home and
+  factory got a different control and session, and logout
+  was not observed by it. Retention is now any live
+  reference.
+- R58 manager construction and Debug shape: construction
+  rejected credentialed/insecure token URLs that upstream
+  only rejects at resolve/login, and manager Debug exposed
+  the client id in a non-upstream shape. Construction now
+  fails only on an unparseable URL, validate_config owns
+  endpoint policy, and config/manager Debug render the
+  upstream non-exhaustive redacted forms.
+
+Negative probes permanent in the same checks: logout never
+revives a rejected credential (extra), a denied device poll
+never shows the device secret (extra), reserved parameters
+reject before login starts, mismatched callback state is
+ignored even for provider errors, query credentials and
+refresh tokens never appear in endpoint errors, token grants
+do not follow redirects to another origin, and insecure
+verification links and terminal controls in the user code
+reject before the prompt. Wiring: every probe drives
+production entries (manager resolve/refresh/login/logout/
+status/device, the credential store locks, the callback
+listener over real loopback HTTP, and the oauth client
+exchange/rejection seams), not local models. Synthetic
+values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+758 ok checks, all self-checks passed, including the
+two new unit surface round sixteen registry checks.

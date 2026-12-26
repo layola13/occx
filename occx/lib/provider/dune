@@ -291,11 +291,13 @@
   codex_provider_workload_identity_unit_surface
   codex_provider_agent_secrets_unit_surface
   codex_provider_storage_unit_surface
-  codex_provider_websocket_unit_surface))
+  codex_provider_websocket_unit_surface
+  codex_provider_oauth_session_unit_harness
+  codex_provider_oauth_session_unit_surface
+  codex_provider_oauth_device_unit_surface))
 
 (executable
  (name codex_provider_selftest)
  (libraries codex_provider)
  (modules codex_provider_selftest))
-
 
