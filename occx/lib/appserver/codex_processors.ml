@@ -38,6 +38,8 @@ module Catalog_list_wiring =
   Codex_appserver_catalog_list_production_wiring_semantics
 module Content_wiring =
   Codex_appserver_thread_content_production_wiring_semantics
+module Search_git_wiring =
+  Codex_appserver_search_git_mcp_status_production_wiring_semantics
 
 
 type command_session = {
@@ -7170,71 +7172,75 @@ let dispatch ctx id wire raw_params =
      persist to the user config.toml, version is the TOML
      fingerprint; errors carry data.config_write_error_code,
      config_processor::config_write_error) --- *)
-  | "config/value/write" | "config/batchWrite" ->
+  | "config/value/write" | "config/batchWrite" -> (
+      (* config_processor write_value/batch_write (deepening74):
+         every edit decodes required keyPath/value/mergeStrategy
+         (replace|upsert) -- a malformed edit rejects instead of
+         being silently dropped -- and the runtime override is
+         recorded only after apply_edits succeeds, so a rejected
+         write (version conflict, readonly layer, typed
+         validation) mutates neither the file nor live config. *)
       let module Origins = Codex_appserver_config_origins in
-      let edits =
+      let decode_edit edit =
+        match Search_git_wiring.config_edit_of_json edit with
+        | Error _ as error -> error
+        | Ok (key_path, value, merge_strategy) ->
+            Ok { Origins.key_path; value; merge_strategy }
+      in
+      let edits_result =
         if wire = "config/value/write" then
-          match (str_field params "keyPath", J.find "value" params) with
-          | Some key, Some value ->
-              [
-                {
-                  Origins.key_path = key;
-                  value;
-                  merge_strategy =
-                    Option.value
-                      (str_field params "mergeStrategy")
-                      ~default:"replace";
-                };
-              ]
-          | _ -> []
+          match decode_edit params with
+          | Ok edit -> Ok [ edit ]
+          | Error _ as error -> error
         else
           match J.find "edits" params with
+          | None -> Error "missing field `edits`"
           | Some (J.Array edits) ->
-              List.filter_map
-                (fun edit ->
-                  match
-                    (str_field edit "keyPath", J.find "value" edit)
-                  with
-                  | Some key, Some value ->
-                      Some
-                        {
-                          Origins.key_path = key;
-                          value;
-                          merge_strategy =
-                            Option.value
-                              (str_field edit "mergeStrategy")
-                              ~default:"replace";
-                        }
-                  | _ -> None)
-                edits
-          | _ -> []
+              let rec go acc = function
+                | [] -> Ok (List.rev acc)
+                | edit :: rest -> (
+                    match decode_edit edit with
+                    | Ok edit -> go (edit :: acc) rest
+                    | Error _ as error -> error)
+              in
+              go [] edits
+          | Some _ ->
+              Error
+                (Search_git_wiring.type_error "edits" "a sequence")
       in
-      List.iter
-        (fun edit ->
-          Hashtbl.replace ctx.config_overrides edit.Origins.key_path
-            edit.Origins.value)
-        edits;
-      (match
-         Origins.apply_edits ~codex_home:ctx.codex_home
-           ~file_path:(str_field params "filePath")
-           ~expected_version:(str_field params "expectedVersion")
-           edits
-       with
-      | Ok response -> ok id response
-      | Error err ->
-          [
-            respond_error id
-              {
-                (R.invalid_request err.Origins.message) with
-                R.data =
-                  Some
-                    (J.Object
-                       [
-                         ( "config_write_error_code",
-                           J.String err.Origins.code );
-                       ]);
-              };
-          ])
+      match
+        ( edits_result,
+          Search_git_wiring.optional_string params "filePath",
+          Search_git_wiring.optional_string params "expectedVersion" )
+      with
+      | Error message, _, _ | _, Error message, _ | _, _, Error message ->
+          invalid id message
+      | Ok edits, Ok file_path, Ok expected_version -> (
+          match
+            Origins.apply_edits ~codex_home:ctx.codex_home ~file_path
+              ~expected_version edits
+          with
+          | Ok response ->
+              List.iter
+                (fun edit ->
+                  Hashtbl.replace ctx.config_overrides
+                    edit.Origins.key_path edit.Origins.value)
+                edits;
+              ok id response
+          | Error err ->
+              [
+                respond_error id
+                  {
+                    (R.invalid_request err.Origins.message) with
+                    R.data =
+                      Some
+                        (J.Object
+                           [
+                             ( "config_write_error_code",
+                               J.String err.Origins.code );
+                           ]);
+                  };
+              ]))
   | "configRequirements/read" -> (
       (* config_processor.rs config_requirements_read: requirements
          are re-read fresh (an invalid allowed_login_methods entry
@@ -7350,53 +7356,117 @@ let dispatch ctx id wire raw_params =
         ignore (Mcp_client.connect_all ctx.mcp_registry);
         empty id))
   (* --- MCP methods (mcp_processor.rs) --- *)
-  | "mcpServerStatus/list" ->
-      (* mcp_processor.rs: serverName/environmentId select
-         registrations (same-named environments stay separate),
-         connectorId filters tools, cursor/limit page over
-         registrations with a decimal-offset nextCursor; only the
-         requested page is discovered. *)
-      let server_name = str_field params "serverName" in
-      let environment_id = str_field params "environmentId" in
-      let connector_id = str_field params "connectorId" in
-      let selected =
-        List.filter
-          (fun (name, (config : Mcp.mcp_server_config)) ->
-            (server_name = None || server_name = Some name)
-            && (environment_id = None
-               || environment_id = Some config.Mcp.environment_id))
-          ctx.mcp_registry.Mcp_client.configs
-      in
-      let offset =
-        match str_field params "cursor" with
-        | None -> 0
-        | Some cursor ->
-            Option.value (int_of_string_opt cursor) ~default:0
-      in
-      let remaining =
-        List.filteri (fun index _ -> index >= offset) selected
-      in
-      let page, next_cursor =
-        match int_field params "limit" with
-        | None -> (remaining, J.Null)
-        | Some limit ->
-            let page =
-              List.filteri (fun index _ -> index < limit) remaining
-            in
-            let next =
-              if offset + List.length page < List.length selected then
-                J.String (string_of_int (offset + List.length page))
-              else J.Null
-            in
-            (page, next)
-      in
-      let data =
-        List.map
-          (Mcp_client.status_json ?connector_id ctx.mcp_registry)
-          page
-      in
-      ok id
-        (J.Object [ ("data", J.Array data); ("nextCursor", next_cursor) ])
+  | "mcpServerStatus/list" -> (
+      (* mcp_processor.rs list_mcp_server_status (deepening74):
+         threadId loads first (ThreadId parse, thread-not-found),
+         environmentId requires serverName and threadId, then
+         status_page over sorted deduped keys: cursor usize
+         parse, over-total rejection, limit clamped at least 1.
+         connectorId filters tools; only the requested page is
+         discovered. *)
+      let optional name = Search_git_wiring.optional_string params name in
+      match
+        ( optional "threadId", optional "serverName",
+          optional "environmentId", optional "connectorId",
+          optional "cursor" )
+      with
+      | Error message, _, _, _, _
+      | _, Error message, _, _, _
+      | _, _, Error message, _, _
+      | _, _, _, Error message, _
+      | _, _, _, _, Error message ->
+          invalid id message
+      | Ok thread_id, Ok server_name, Ok environment_id, Ok connector_id,
+        Ok cursor -> (
+          let limit_error =
+            match J.find "limit" params with
+            | None | Some J.Null -> None
+            | Some (J.Number token) -> (
+                match int_of_string_opt token with
+                | Some limit when limit >= 0 -> None
+                | _ ->
+                    Some
+                      "invalid type for `limit`: expected an unsigned \
+                       integer")
+            | Some _ ->
+                Some
+                  "invalid type for `limit`: expected an unsigned \
+                   integer"
+          in
+          match limit_error with
+          | Some message -> invalid id message
+          | None -> (
+              match
+                match thread_id with
+                | None -> Ok ()
+                | Some thread_id -> (
+                    match catalog_thread ctx thread_id with
+                    | Ok _ -> Ok ()
+                    | Error message -> Error message)
+              with
+              | Error message -> invalid id message
+              | Ok () -> (
+                  match
+                    Search_git_wiring.environment_id_gate_error
+                      ~environment_id ~server_name ~thread_id
+                  with
+                  | Some message -> invalid id message
+                  | None ->
+                      let selected =
+                        List.filter
+                          (fun (name, (config : Mcp.mcp_server_config)) ->
+                            (server_name = None
+                            || server_name = Some name)
+                            && (environment_id = None
+                               || environment_id
+                                  = Some config.Mcp.environment_id))
+                          ctx.mcp_registry.Mcp_client.configs
+                        |> List.sort
+                             (fun
+                               (a, (ca : Mcp.mcp_server_config))
+                               (b, (cb : Mcp.mcp_server_config))
+                             ->
+                               match String.compare a b with
+                               | 0 ->
+                                   String.compare ca.Mcp.environment_id
+                                     cb.Mcp.environment_id
+                               | order -> order)
+                      in
+                      let selected =
+                        List.fold_left
+                          (fun acc entry ->
+                            if List.mem entry acc then acc
+                            else acc @ [ entry ])
+                          [] selected
+                      in
+                      match
+                        Search_git_wiring.status_page
+                          ~total:(List.length selected) ~cursor
+                          ~limit:(int_field params "limit")
+                      with
+                      | Error message -> invalid id message
+                      | Ok (start, end_exclusive, next_cursor) ->
+                          let page =
+                            List.filteri
+                              (fun index _ ->
+                                index >= start && index < end_exclusive)
+                              selected
+                          in
+                          let data =
+                            List.map
+                              (Mcp_client.status_json ?connector_id
+                                 ctx.mcp_registry)
+                              page
+                          in
+                          ok id
+                            (J.Object
+                               [
+                                 ("data", J.Array data);
+                                 ( "nextCursor",
+                                   match next_cursor with
+                                   | Some cursor -> J.String cursor
+                                   | None -> J.Null );
+                               ])))))
   | "mcpServer/resource/read" -> (
       (* mcp_processor.rs read_mcp_resource (deepening62):
          unknown threadId fails thread-not-found before server
@@ -7557,12 +7627,14 @@ let dispatch ctx id wire raw_params =
                 thread_id;
               empty id
             end)
-  | "mcpServer/event/stream/stop" ->
-      (match str_field params "subscriptionId" with
-      | Some subscription_id ->
-          Hashtbl.remove ctx.event_streams subscription_id
-      | None -> ());
-      empty id
+  | "mcpServer/event/stream/stop" -> (
+      (* mcp_event_stream.rs stop (deepening74): subscriptionId
+         is required; stopping an unknown id stays a no-op. *)
+      match Search_git_wiring.required_string params "subscriptionId" with
+      | Error message -> invalid id message
+      | Ok subscription_id ->
+          Hashtbl.remove ctx.event_streams subscription_id;
+          empty id)
   (* --- environment / diagnostics / misc local --- *)
   | "environment/add" -> (
       (* environment_add (deepening71): environmentId and
@@ -7883,62 +7955,347 @@ let dispatch ctx id wire raw_params =
           | Some thread -> summary_json thread resolved
           | None -> invalid id "thread not found")
       | None, None -> invalid id "missing field `conversationId`")
-  | "gitDiffToRemote" ->
-      let cwd = Option.value (str_field params "cwd") ~default:ctx.cwd in
-      let _, sha, _ = run_capture [ "git"; "-C"; cwd; "rev-parse"; "HEAD" ] None in
-      let _, diff, _ = run_capture [ "git"; "-C"; cwd; "diff"; "HEAD" ] None in
-      ok id
-        (J.Object
-           [
-             ("sha", J.String (String.trim sha));
-             ("diff", J.String diff);
-           ])
-  | "fuzzyFileSearch" ->
-      let roots =
-        match J.find "roots" params with
-        | Some (J.Array items) ->
-            List.filter_map (function J.String s -> Some s | _ -> None) items
-        | _ -> [ ctx.cwd ]
-      in
-      let query = Option.value (str_field params "query") ~default:"" in
-      ok id (J.Object [ ("files", J.Array (fuzzy_search roots query)) ])
-  | "fuzzyFileSearch/sessionStart" ->
-      (match str_field params "sessionId" with
-      | Some session_id ->
-          let roots =
-            match J.find "roots" params with
-            | Some (J.Array items) ->
-                List.filter_map
-                  (function J.String s -> Some s | _ -> None)
-                  items
-            | _ -> [ ctx.cwd ]
+  | "gitDiffToRemote" -> (
+      (* git_processor.rs + git-utils git_diff_to_remote
+         (deepening74): cwd is required; the closest sha on a
+         remote (current/default/containing branch ancestry,
+         origin first) and the diff against it incl. untracked
+         files; any failure rejects instead of answering an
+         empty sha/diff.  Git timeouts and fsmonitor handling
+         stay behind this decision. *)
+      match Search_git_wiring.required_string params "cwd" with
+      | Error message -> invalid id message
+      | Ok cwd ->
+          let git args = run_capture ("git" :: "-C" :: cwd :: args) None in
+          let lines text =
+            String.split_on_char '\n' text
+            |> List.map String.trim
+            |> List.filter (fun line -> line <> "")
           in
-          Hashtbl.replace ctx.fuzzy_sessions session_id roots
-      | None -> ());
-      empty id
-  | "fuzzyFileSearch/sessionUpdate" ->
-      (match str_field params "sessionId" with
-      | Some session_id ->
-          let roots =
-            Option.value (Hashtbl.find_opt ctx.fuzzy_sessions session_id)
-              ~default:[ ctx.cwd ]
+          let repo_root =
+            let rec ascend dir =
+              let dot_git = Filename.concat dir ".git" in
+              if
+                Sys.file_exists dot_git
+                && ((not (Sys.is_directory dot_git))
+                   || Sys.file_exists (Filename.concat dot_git "HEAD"))
+              then Some dir
+              else
+                let parent = Filename.dirname dir in
+                if parent = dir then None else ascend parent
+            in
+            let base =
+              if Sys.file_exists cwd && Sys.is_directory cwd then cwd
+              else Filename.dirname cwd
+            in
+            ascend base
           in
-          let query = Option.value (str_field params "query") ~default:"" in
-          ignore
-            (ctx.notify "fuzzyFileSearch/sessionUpdated"
-               (J.Object
-                  [
-                    ("sessionId", J.String session_id);
-                    ("query", J.String query);
-                    ("files", J.Array (fuzzy_search roots query));
-                  ]))
-      | None -> ());
-      empty id
-  | "fuzzyFileSearch/sessionStop" ->
-      (match str_field params "sessionId" with
-      | Some session_id -> Hashtbl.remove ctx.fuzzy_sessions session_id
-      | None -> ());
-      empty id
+          let remotes =
+            match git [ "remote" ] with
+            | 0, out, _ ->
+                let remotes = lines out in
+                Some
+                  (if List.mem "origin" remotes then
+                     "origin"
+                     :: List.filter (fun r -> r <> "origin") remotes
+                   else remotes)
+            | _ -> None
+          in
+          let default_branch remotes =
+            let rec from_remote = function
+              | [] -> None
+              | remote :: rest -> (
+                  let symbolic =
+                    match
+                      git
+                        [
+                          "symbolic-ref"; "--quiet";
+                          "refs/remotes/" ^ remote ^ "/HEAD";
+                        ]
+                    with
+                    | 0, out, _ -> (
+                        let sym = String.trim out in
+                        let prefix = "refs/remotes/" ^ remote ^ "/" in
+                        if
+                          String.length sym > String.length prefix
+                          && String.sub sym 0 (String.length prefix)
+                             = prefix
+                        then
+                          Some
+                            (String.sub sym (String.length prefix)
+                               (String.length sym - String.length prefix))
+                        else None)
+                    | _ -> None
+                  in
+                  match symbolic with
+                  | Some _ as branch -> branch
+                  | None -> (
+                      let shown =
+                        match git [ "remote"; "show"; remote ] with
+                        | 0, out, _ ->
+                            List.find_map
+                              (fun line ->
+                                let line = String.trim line in
+                                let prefix = "HEAD branch:" in
+                                if
+                                  String.length line
+                                  > String.length prefix
+                                  && String.sub line 0
+                                       (String.length prefix)
+                                     = prefix
+                                then
+                                  let name =
+                                    String.trim
+                                      (String.sub line
+                                         (String.length prefix)
+                                         (String.length line
+                                          - String.length prefix))
+                                  in
+                                  if name = "" then None else Some name
+                                else None)
+                              (String.split_on_char '\n' out)
+                        | _ -> None
+                      in
+                      match shown with
+                      | Some _ as branch -> branch
+                      | None -> from_remote rest))
+            in
+            match from_remote remotes with
+            | Some _ as branch -> branch
+            | None ->
+                List.find_opt
+                  (fun candidate ->
+                    match
+                      git
+                        [
+                          "rev-parse"; "--verify"; "--quiet";
+                          "refs/heads/" ^ candidate;
+                        ]
+                    with
+                    | 0, _, _ -> true
+                    | _ -> false)
+                  [ "main"; "master" ]
+          in
+          let ancestry remotes =
+            let current =
+              match git [ "rev-parse"; "--abbrev-ref"; "HEAD" ] with
+              | 0, out, _ ->
+                  let branch = String.trim out in
+                  if branch = "" || branch = "HEAD" then None
+                  else Some branch
+              | _ -> None
+            in
+            let seed =
+              (match current with Some b -> [ b ] | None -> [])
+              @
+              match default_branch remotes with
+              | Some b -> [ b ]
+              | None -> []
+            in
+            let containing =
+              List.concat_map
+                (fun remote ->
+                  match
+                    git
+                      [
+                        "for-each-ref"; "--format=%(refname:short)";
+                        "--contains=HEAD"; "refs/remotes/" ^ remote;
+                      ]
+                  with
+                  | 0, out, _ ->
+                      List.filter_map
+                        (fun short ->
+                          let prefix = remote ^ "/" in
+                          if
+                            String.length short > String.length prefix
+                            && String.sub short 0 (String.length prefix)
+                               = prefix
+                          then
+                            Some
+                              (String.sub short (String.length prefix)
+                                 (String.length short
+                                  - String.length prefix))
+                          else None)
+                        (lines out)
+                  | _ -> [])
+                remotes
+            in
+            List.fold_left
+              (fun acc branch ->
+                if List.mem branch acc then acc else acc @ [ branch ])
+              [] (seed @ containing)
+          in
+          let branch_remote_and_distance remotes branch =
+            let rec find_remote = function
+              | [] -> None
+              | remote :: rest -> (
+                  let remote_ref =
+                    "refs/remotes/" ^ remote ^ "/" ^ branch
+                  in
+                  match
+                    git [ "rev-parse"; "--verify"; "--quiet"; remote_ref ]
+                  with
+                  | 0, out, _ -> Some (String.trim out, remote_ref)
+                  | _ -> find_remote rest)
+            in
+            let remote = find_remote remotes in
+            let count ref_ =
+              match git [ "rev-list"; "--count"; ref_ ^ "..HEAD" ] with
+              | 0, out, _ -> int_of_string_opt (String.trim out)
+              | _ -> None
+            in
+            let distance =
+              match count branch with
+              | Some _ as distance -> distance
+              | None -> (
+                  match remote with
+                  | Some (_, remote_ref) -> count remote_ref
+                  | None -> None)
+            in
+            match distance with
+            | None -> None
+            | Some distance ->
+                Some
+                  ( (match remote with
+                    | Some (sha, _) -> Some sha
+                    | None -> None),
+                    distance )
+          in
+          let closest_sha remotes branches =
+            let rec go best = function
+              | [] -> Option.map fst best
+              | branch :: rest -> (
+                  match branch_remote_and_distance remotes branch with
+                  | Some (Some sha, 0) -> Some sha
+                  | Some (Some sha, distance) ->
+                      let best =
+                        match best with
+                        | None -> Some (sha, distance)
+                        | Some (_, best_distance)
+                          when distance < best_distance ->
+                            Some (sha, distance)
+                        | Some _ as best -> best
+                      in
+                      go best rest
+                  | _ -> go best rest)
+            in
+            go None branches
+          in
+          let diff_against sha =
+            match
+              git [ "diff"; "--no-textconv"; "--no-ext-diff"; sha ]
+            with
+            | code, out, _ when code = 0 || code = 1 ->
+                let untracked =
+                  match
+                    git
+                      [ "ls-files"; "--others"; "--exclude-standard" ]
+                  with
+                  | 0, out, _ -> lines out
+                  | _ -> []
+                in
+                let extra =
+                  List.concat_map
+                    (fun file ->
+                      match
+                        git
+                          [
+                            "diff"; "--no-textconv"; "--no-ext-diff";
+                            "--binary"; "--no-index"; "--"; "/dev/null";
+                            file;
+                          ]
+                      with
+                      | code, out, _ when code = 0 || code = 1 -> [ out ]
+                      | _ -> [])
+                    untracked
+                in
+                Some (out ^ String.concat "" extra)
+            | _ -> None
+          in
+          (match (repo_root, remotes) with
+          | Some _, Some remotes -> (
+              match closest_sha remotes (ancestry remotes) with
+              | Some sha -> (
+                  match diff_against sha with
+                  | Some diff ->
+                      ok id
+                        (J.Object
+                           [
+                             ("sha", J.String sha);
+                             ("diff", J.String diff);
+                           ])
+                  | None ->
+                      invalid id (Search_git_wiring.git_diff_error cwd))
+              | None -> invalid id (Search_git_wiring.git_diff_error cwd))
+          | _ -> invalid id (Search_git_wiring.git_diff_error cwd)))
+  | "fuzzyFileSearch" -> (
+      (* search.rs fuzzy_file_search (deepening74): query and
+         roots are required, non-string roots reject instead of
+         being dropped, and an empty query answers no files
+         instead of matching everything. *)
+      match
+        ( Search_git_wiring.required_string params "query",
+          Search_git_wiring.required_string_list params "roots",
+          Search_git_wiring.optional_string params "cancellationToken" )
+      with
+      | Error message, _, _ | _, Error message, _ | _, _, Error message ->
+          invalid id message
+      | Ok query, Ok roots, Ok _ ->
+          let files = if query = "" then [] else fuzzy_search roots query in
+          ok id (J.Object [ ("files", J.Array files) ]))
+  | "fuzzyFileSearch/sessionStart" -> (
+      (* search.rs session_start (deepening74): sessionId and
+         roots required, empty sessionId rejects and registers
+         nothing. *)
+      match
+        ( Search_git_wiring.required_string params "sessionId",
+          Search_git_wiring.required_string_list params "roots" )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok session_id, Ok roots -> (
+          match Search_git_wiring.fuzzy_session_start_error session_id with
+          | Some message -> invalid id message
+          | None ->
+              Hashtbl.replace ctx.fuzzy_sessions session_id roots;
+              empty id))
+  | "fuzzyFileSearch/sessionUpdate" -> (
+      (* search.rs session_update (deepening74): an unknown
+         session rejects and notifies nothing; a known session
+         reports sessionUpdated (empty query, no files) then
+         sessionCompleted. *)
+      match
+        ( Search_git_wiring.required_string params "sessionId",
+          Search_git_wiring.required_string params "query" )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok session_id, Ok query -> (
+          match Hashtbl.find_opt ctx.fuzzy_sessions session_id with
+          | None ->
+              invalid id
+                (Search_git_wiring.fuzzy_session_not_found_error
+                   session_id)
+          | Some roots ->
+              let files =
+                if query = "" then [] else fuzzy_search roots query
+              in
+              ctx.notify "fuzzyFileSearch/sessionUpdated"
+                (J.Object
+                   [
+                     ("sessionId", J.String session_id);
+                     ("query", J.String query);
+                     ("files", J.Array files);
+                   ])
+              @ ctx.notify "fuzzyFileSearch/sessionCompleted"
+                  (J.Object [ ("sessionId", J.String session_id) ])
+              @ empty id))
+  | "fuzzyFileSearch/sessionStop" -> (
+      (* search.rs session_stop (deepening74): sessionId
+         required; unknown ids stay a no-op upstream. *)
+      match Search_git_wiring.required_string params "sessionId" with
+      | Error message -> invalid id message
+      | Ok session_id ->
+          Hashtbl.remove ctx.fuzzy_sessions session_id;
+          empty id)
   | "remoteControl/status/read" ->
       if
         Account_marketplace.remote_control_disabled_by_requirements

@@ -22779,9 +22779,8 @@ for line in sys.stdin:
       && contains "connector_id" reserved);
    check "resource read unknown thread thread-not-found first"
      (contains "thread not found" unknown_thread);
-   check "status list cursor past end empty page no next cursor"
-     (contains {|"data":[]|} status_page
-      && contains {|"nextCursor":null|} status_page));
+   check "status list cursor past end rejects exceeds total"
+     (contains "cursor 2 exceeds total MCP servers 0" status_page));
 
   (* deepening round 40: remote-control websocket/tracker/retry core *)
   (let module T =
@@ -32847,6 +32846,239 @@ for line in sys.stdin:
            metadata_unknown
       && List.exists (contains73 {|"unavailableTurnIds":[]|})
            metadata_ok));
+
+
+  (* deepening round 74 (dispatch round 73): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); search/git/
+     mcp-status/config-write/event-stop production arms wired
+     fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_search_git_mcp_status_production_wiring_semantics
+   in
+   let contains74 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any74 needle lines = List.exists (contains74 needle) lines in
+   check "deepening74 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 7);
+   check "status page cursor parse, over-total and limit clamp"
+     (M.status_page ~total:3 ~cursor:None ~limit:None = Ok (0, 3, None)
+      && M.status_page ~total:3 ~cursor:(Some "1") ~limit:(Some 0)
+         = Ok (1, 2, Some "2")
+      && M.status_page ~total:3 ~cursor:(Some "x") ~limit:None
+         = Error "invalid cursor: x"
+      && M.status_page ~total:3 ~cursor:(Some "-1") ~limit:None
+         = Error "invalid cursor: -1"
+      && M.status_page ~total:3 ~cursor:(Some "4") ~limit:None
+         = Error "cursor 4 exceeds total MCP servers 3"
+      && M.environment_id_gate_error ~environment_id:(Some "e")
+           ~server_name:None ~thread_id:(Some "t")
+         = Some "environmentId requires serverName and threadId"
+      && M.environment_id_gate_error ~environment_id:(Some "e")
+           ~server_name:(Some "s") ~thread_id:(Some "t")
+         = None);
+   check "negative probe fuzzy session and git diff errors"
+     (M.fuzzy_session_start_error "" = Some "sessionId must not be empty"
+      && M.fuzzy_session_start_error "s1" = None
+      && M.fuzzy_session_not_found_error "s1"
+         = "fuzzy file search session not found: s1"
+      && M.git_diff_error "/tmp/x"
+         = "failed to compute git diff to remote for cwd: \"/tmp/x\"");
+   check "negative probe config edit decode requires strategy enum"
+     (match
+        M.config_edit_of_json
+          (J.Object
+             [
+               ("keyPath", J.String "model");
+               ("value", J.String "x");
+               ("mergeStrategy", J.String "merge");
+             ])
+      with
+     | Error message -> contains74 "unknown variant `merge`" message
+     | Ok _ -> false)
+     ;
+   let home74 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest74-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home74 0o755 with Unix.Unix_error _ -> ());
+   let write_file74 path text =
+     let oc = open_out path in
+     output_string oc text;
+     close_out oc
+   in
+   write_file74 (Filename.concat home74 "needle-file.txt") "hi\n";
+   let config74 = { S.default_config with codex_home = home74 } in
+   let session = S.create_session config74 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest74","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc74 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let fuzzy_missing = rpc74 2 "fuzzyFileSearch" {|{}|} in
+   let fuzzy_empty =
+     rpc74 3 "fuzzyFileSearch"
+       (Printf.sprintf {|{"query":"","roots":["%s"]}|} home74)
+   in
+   let fuzzy_bad_root =
+     rpc74 4 "fuzzyFileSearch" {|{"query":"needle","roots":[42]}|}
+   in
+   let fuzzy_ok =
+     rpc74 5 "fuzzyFileSearch"
+       (Printf.sprintf {|{"query":"needle","roots":["%s"]}|} home74)
+   in
+   check "negative probe fuzzyFileSearch required, empty query, bad root"
+     (any74 "missing field `query`" fuzzy_missing
+      && any74 {|"files":[]|} fuzzy_empty
+      && any74 "expected a string" fuzzy_bad_root
+      && any74 "needle-file.txt" fuzzy_ok);
+   let start_empty =
+     rpc74 6 "fuzzyFileSearch/sessionStart"
+       (Printf.sprintf {|{"sessionId":"","roots":["%s"]}|} home74)
+   in
+   let update_unknown =
+     rpc74 7 "fuzzyFileSearch/sessionUpdate"
+       {|{"sessionId":"ghost","query":"needle"}|}
+   in
+   let start_ok =
+     rpc74 8 "fuzzyFileSearch/sessionStart"
+       (Printf.sprintf {|{"sessionId":"s74","roots":["%s"]}|} home74)
+   in
+   let update_ok =
+     rpc74 9 "fuzzyFileSearch/sessionUpdate"
+       {|{"sessionId":"s74","query":"needle"}|}
+   in
+   let stop_missing = rpc74 10 "fuzzyFileSearch/sessionStop" {|{}|} in
+   let stop_unknown =
+     rpc74 11 "fuzzyFileSearch/sessionStop" {|{"sessionId":"ghost"}|}
+   in
+   let stop_ok =
+     rpc74 12 "fuzzyFileSearch/sessionStop" {|{"sessionId":"s74"}|}
+   in
+   let update_stopped =
+     rpc74 13 "fuzzyFileSearch/sessionUpdate"
+       {|{"sessionId":"s74","query":"needle"}|}
+   in
+   check "negative probe fuzzy session empty/unknown/stopped lifecycle"
+     (any74 "sessionId must not be empty" start_empty
+      && any74 "fuzzy file search session not found: ghost" update_unknown
+      && not (any74 "sessionUpdated" update_unknown)
+      && any74 {|"result":{}|} start_ok
+      && any74 "fuzzyFileSearch/sessionUpdated" update_ok
+      && any74 "fuzzyFileSearch/sessionCompleted" update_ok
+      && any74 "needle-file.txt" update_ok
+      && any74 "missing field `sessionId`" stop_missing
+      && any74 {|"result":{}|} stop_unknown
+      && any74 {|"result":{}|} stop_ok
+      && any74 "fuzzy file search session not found: s74" update_stopped);
+   let git_missing = rpc74 14 "gitDiffToRemote" {|{}|} in
+   let git_no_repo =
+     rpc74 15 "gitDiffToRemote"
+       (Printf.sprintf {|{"cwd":"%s"}|} home74)
+   in
+   check "negative probe gitDiffToRemote missing cwd and non-repo"
+     (any74 "missing field `cwd`" git_missing
+      && any74 "failed to compute git diff to remote for cwd:" git_no_repo
+      && not (any74 {|"sha":""|} git_no_repo));
+   let repo74 = Filename.concat home74 "repo74" in
+   (try Unix.mkdir repo74 0o755 with Unix.Unix_error _ -> ());
+   let sh74 command = ignore (Sys.command command) in
+   sh74 (Printf.sprintf "cd %s && git init -q && git config user.email t@t && git config user.name t" repo74);
+   write_file74 (Filename.concat repo74 "tracked.txt") "one\n";
+   sh74 (Printf.sprintf "cd %s && git add . && git commit -qm init && git remote add origin %s && git fetch -q origin" repo74 repo74);
+   write_file74 (Filename.concat repo74 "tracked.txt") "two\n";
+   write_file74 (Filename.concat repo74 "untracked74.txt") "new\n";
+   let git_ok =
+     rpc74 16 "gitDiffToRemote"
+       (Printf.sprintf {|{"cwd":"%s"}|} repo74)
+   in
+   check "gitDiffToRemote closest remote sha with tracked+untracked diff"
+     (any74 {|"sha":"|} git_ok
+      && not (any74 {|"sha":""|} git_ok)
+      && any74 "tracked.txt" git_ok
+      && any74 "untracked74.txt" git_ok);
+   let status_bad_cursor =
+     rpc74 17 "mcpServerStatus/list" {|{"cursor":"x"}|}
+   in
+   let status_over =
+     rpc74 18 "mcpServerStatus/list" {|{"cursor":"2","limit":1}|}
+   in
+   let status_env_alone =
+     rpc74 19 "mcpServerStatus/list" {|{"environmentId":"e1"}|}
+   in
+   let status_unknown_thread =
+     rpc74 20 "mcpServerStatus/list"
+       {|{"threadId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"}|}
+   in
+   let status_bad_thread =
+     rpc74 21 "mcpServerStatus/list" {|{"threadId":"nope!"}|}
+   in
+   let status_ok =
+     rpc74 22 "mcpServerStatus/list" {|{"limit":0}|}
+   in
+   check "negative probe mcpServerStatus cursor/env/thread gates"
+     (any74 "invalid cursor: x" status_bad_cursor
+      && any74 "cursor 2 exceeds total MCP servers 0" status_over
+      && any74 "environmentId requires serverName and threadId"
+           status_env_alone
+      && any74
+           "thread not found: aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+           status_unknown_thread
+      && any74 "invalid thread id:" status_bad_thread
+      && any74 {|"data":[]|} status_ok
+      && any74 {|"nextCursor":null|} status_ok);
+   let write_no_strategy =
+     rpc74 23 "config/value/write" {|{"keyPath":"model","value":"x74"}|}
+   in
+   let write_ok =
+     rpc74 24 "config/value/write"
+       {|{"keyPath":"model","value":"x74","mergeStrategy":"replace"}|}
+   in
+   let write_conflict =
+     rpc74 25 "config/value/write"
+       {|{"keyPath":"model","value":"y74","mergeStrategy":"replace","expectedVersion":"bogus74"}|}
+   in
+   let batch_bad =
+     rpc74 26 "config/batchWrite"
+       {|{"edits":[{"keyPath":"model","value":"z74","mergeStrategy":"merge"}]}|}
+   in
+   let batch_missing =
+     rpc74 27 "config/batchWrite" {|{"edits":[{"keyPath":"model"}]}|}
+   in
+   let config_text74 =
+     let ic = open_in (Filename.concat home74 "config.toml") in
+     let text = really_input_string ic (in_channel_length ic) in
+     close_in ic;
+     text
+   in
+   check "negative probe config write decode and rejected write mutates nothing"
+     (any74 "missing field `mergeStrategy`" write_no_strategy
+      && any74 {|"status":"ok"|} write_ok
+      && any74 "configVersionConflict" write_conflict
+      && any74 "unknown variant `merge`" batch_bad
+      && any74 "missing field `value`" batch_missing
+      && contains74 "x74" config_text74
+      && not (contains74 "y74" config_text74)
+      && not (contains74 "z74" config_text74));
+   let stop_no_id = rpc74 28 "mcpServer/event/stream/stop" {|{}|} in
+   let stop_unknown_stream =
+     rpc74 29 "mcpServer/event/stream/stop" {|{"subscriptionId":"ghost"}|}
+   in
+   check "negative probe event stream stop requires subscriptionId"
+     (any74 "missing field `subscriptionId`" stop_no_id
+      && any74 {|"result":{}|} stop_unknown_stream));
 
 
   (* completeness census: every remaining upstream test/file/module

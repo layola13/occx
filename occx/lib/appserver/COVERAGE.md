@@ -8222,3 +8222,69 @@ one unrelated sigterm check flaked once and passed on rerun);
   RPC rejects and shapes); full appserver selftest 1513
   checks, 0 failures (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver72).
+
+## Deepening round 74 (appserver round73 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+...+74): re-scan
+  each arm on a native windows/macOS host, convert only
+  then.
+- Production wiring layer in
+  `codex_appserver_search_git_mcp_status_production_wiring_semantics.ml`:
+  the search/git/mcp-status/config-write arms answered
+  fail-open while their decision cores sat unwired.  Fixed
+  in codex_processors.ml: fuzzyFileSearch requires
+  query/roots, rejects non-string roots and answers no
+  files for an empty query (was matching everything);
+  fuzzyFileSearch/sessionStart rejects an empty sessionId
+  and registers nothing; sessionUpdate rejects an unknown
+  session ("fuzzy file search session not found: {id}")
+  with no notification (was fabricating a cwd search),
+  known sessions report sessionUpdated then
+  sessionCompleted; sessionStop requires sessionId
+  (unknown stays a no-op); gitDiffToRemote requires cwd,
+  computes the closest remote sha (current/default/
+  containing branch ancestry, origin first) plus the diff
+  against it incl. untracked files, and rejects "failed
+  to compute git diff to remote for cwd: {cwd:?}" instead
+  of {sha: "", diff: ""}; mcpServerStatus/list loads the
+  named thread first (ThreadId parse, thread-not-found),
+  rejects environmentId without serverName+threadId,
+  parses the cursor as usize with invalid/over-total
+  rejection, clamps limit at least 1 and pages sorted
+  deduped keys; config/value/write and config/batchWrite
+  decode every edit (required keyPath/value/mergeStrategy
+  replace|upsert, malformed edits reject instead of being
+  dropped) and record the runtime override only after
+  apply_edits succeeds, so a rejected write mutates
+  neither file nor live config; mcpServer/event/stream/
+  stop requires subscriptionId.  Live file-search
+  indexing, git timeouts/fsmonitor, MCP discovery and
+  config reload fan-out stay behind these decisions.
+  ococ overlap (no app-server search/git/mcp-status
+  surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 11 new deepening74 checks incl. production and
+  negative probes (blocked registry, status-page cursor/
+  clamp, fuzzy/git errors, config edit decode, fuzzy
+  required/empty/bad-root, session lifecycle, git
+  missing/non-repo/closest-remote diff, mcp status gates,
+  config write rejected-mutates-nothing, event stop);
+  one stale deepening39 status-page pin corrected to the
+  upstream over-total rejection; full appserver selftest
+  1524 checks, 0 failures (dune -j 2, TMPDIR/build-dir
+  under ~/workspace/.tmp-cache/appserver73).
