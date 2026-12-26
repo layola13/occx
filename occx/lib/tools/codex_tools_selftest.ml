@@ -10398,14 +10398,12 @@ let () =
     (let wrapped =
        S.Runtimes.maybe_wrap_shell_lc_with_snapshot ~windows:false
          ~snapshot_exists:(fun _ -> true)
-         ~detect_shell_type:(fun _ -> Some S.Runtimes.Bash)
-         ~proxy_env_keys:[] ~brokered_credential_env_keys:(fun _ -> [])
-         ~custom_ca_env_keys:[]
-         ~shell_exports_after_snapshot:(fun _ -> "")
+         ~brokered_credential_env_keys:(fun _ -> [])
          [ "/bin/bash"; "-lc"; "echo hi" ]
          ~session_shell_type:S.Runtimes.Bash
          ~session_shell_path:"/bin/bash"
          (Some "/tmp/snap.sh") ~explicit_env_overrides:[] []
+         S.Runtimes.runtime_path_prepends_default
      in
      List.length wrapped = 3
      && List.nth wrapped 1 = "-c"
@@ -10413,14 +10411,12 @@ let () =
      && contains (List.nth wrapped 2) "echo hi"
      && S.Runtimes.maybe_wrap_shell_lc_with_snapshot ~windows:true
           ~snapshot_exists:(fun _ -> true)
-          ~detect_shell_type:(fun _ -> None) ~proxy_env_keys:[]
           ~brokered_credential_env_keys:(fun _ -> [])
-          ~custom_ca_env_keys:[]
-          ~shell_exports_after_snapshot:(fun _ -> "")
           [ "/bin/bash"; "-lc"; "echo hi" ]
           ~session_shell_type:S.Runtimes.Bash
           ~session_shell_path:"/bin/bash" (Some "/tmp/snap.sh")
           ~explicit_env_overrides:[] []
+          S.Runtimes.runtime_path_prepends_default
         = [ "/bin/bash"; "-lc"; "echo hi" ]);
   check "r4 unified exec errors + env policy + traversal"
     (U.Errors.with_output_collection_metadata

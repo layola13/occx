@@ -3552,3 +3552,120 @@ build).  ococ overlap: none (opencode has no codex
 approval-resolution, permission-preapproval or
 user-messaging delivery-evidence surface to reuse);
 registered only.
+
+## Unit-test surface sixteenth round (tools, 2026-12-27)
+
+Denominator expands into core/src/tools/runtimes/
+mod_tests.rs (27 of 35 named cases, 28 expansions) and
+the inline prepare_powershell_command_tests in
+runtimes/mod.rs (8 named, 13 expansions): 35 newly
+pinned named cases (41 expansions), truly run in the
+new codex_runtime_snapshot_upstream_unit_test_selftest
+(77/77: upstream assertions verbatim, rewritten shell
+commands really executed, plus resident probes).  The
+tools unit-test registry rises 707 -> 742 named cases,
+pinned 742/742 in this denominator.  Occurrence
+caliber unchanged (frozen, equivalent-deduction
+residual about 14,714; long tail registered, not
+cleared per family).  This round resumes a predecessor
+interrupted by restart drain; its in-flight changes
+were salvaged, verified against upstream, and
+completed, not discarded.
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| explicit escalation env: user CA kept, user proxy kept without marker | 2 | pure semantic, fail-open priority (managed env leak into escalated exec) | 一致 after fix 1 |
+| RuntimePathPrepends record / drop empty / ignore empty | 3 | pure semantic | 一致 after fix 2 |
+| maybe_wrap bootstrap shapes, quote escaping, trailing args, brokered zsh reuse | 6 | pure semantic | 一致 |
+| maybe_wrap executed restores: overrides, metadata, profile, absent metadata (2), apply-patch state, metrics env, proxy env, user proxy inactive, live env, snapshot/explicit/package PATH, argv secrecy, unset override | 15 expansions | mock IO (temp snapshot, real shell execution), fail-open priority (stale proxy/credential resurrection, secret in argv) | 一致 after fix 1 |
+| brokered credential exports stop on readonly real credential | 1 | mock IO (real bash), fail-open priority (real credential leak) | 一致 |
+| prepare_powershell: -NoProfile insert/preserve, restricted-token/unsandboxed/non-powershell alone, local fallback, remote keeps store path | 13 expansions | pure semantic, fail-open priority (profile load in sandbox account, remote path rewrite) | 一致 after fix 2 |
+
+Blocked this round (8 named, frozen, not fake-pinned):
+capture_reports_proxy_setup_errors_for_the_requested_
+environment, capture_preserves_the_proxy_environment_
+bound_by_build_exec_request, explicit_escalation_
+prepares_exec_without_managed_network,
+snapshot_wrapper_preserves_readonly_dummy_credentials
+and snapshot_wrapper_replays_dummy_and_preserves_
+unbrokered_credentials (live NetworkProxy / sandbox
+attempt stack, class C), and the three maybe_wrap_
+shell_lc_with_snapshot_*_git_ssh_command cases
+(cfg macos, class C; the macOS GIT_SSH_COMMAND marker
+export blocks are not transcribed, non-macOS upstream
+is empty and pinned).  Wiring gaps registered, not
+fake-connected (root/host): Runtimes.maybe_wrap_shell_
+lc_with_snapshot, exec_env_for_sandbox_permissions,
+prepare_brokered_shell_snapshot_env and prepare_
+powershell_command_for_windows_sandbox have no
+assembly/root caller in occx yet (only selftests);
+brokered_credential_env_keys stays a provider-registry
+seam; managed_ca_dir resolution from CODEX_HOME and
+fallback PowerShell discovery are host seams.
+
+Fixes (tools partition only):
+1. FAIL-OPEN: PROXY_ENV_KEYS / CUSTOM_CA_ENV_KEYS /
+   strip_managed_proxy_env / brokered marker+value key
+   derivation were caller seams in Runtimes, so a caller
+   passing empty key lists silently dropped proxy-env
+   restore after snapshot and managed-env stripping on
+   escalation (dummy credentials and managed proxy
+   settings could leak into an escalated command).
+   New codex_network_proxy_env.ml transcribes network-
+   proxy proxy.rs / certs.rs / credential_broker
+   environment.rs semantic 1:1 and Runtimes consumes
+   it; platform cfg arms are parameters.
+2. RuntimePathPrepends / prepend_path_entry /
+   apply_package_path_prepend and prepare_powershell_
+   command_for_windows_sandbox_with_fallback were
+   caller seams; real bodies transcribed from
+   runtimes/mod.rs (empty PATH entry never adds cwd,
+   re-prepend dedupes to front, -NoProfile only for
+   elevated, remote discovery never runs).
+3. is_managed_mitm_ca_trust_bundle_path in the salvaged
+   transcription checked only the bundle filename; 
+   upstream also reads the file and requires its
+   SHA-256 to equal the name hash.  Restored, so a
+   same-named user CA file or a missing path is never
+   stripped from an escalated environment.
+
+Resident negative probes added: windows/no-snapshot/
+missing-snapshot/short-command/non-login-unbrokered
+wrap no-ops, brokered non-login wraps; escalation
+strips managed proxy + marked dummy only under the
+marker, default/additional permissions keep managed
+env, unparseable marker and rotated credential never
+strip a real credential, managed CA bundle stripped
+only on content-hash match (forged/missing/unresolved
+kept); prepare_brokered gates and copy/mark/park
+(incl. empty dummy records no marker); runtime
+prepend re-prepend dedupes; PowerShell empty command,
+lowercase -noprofile and unknown shell alone; invalid
+override names never reach argv; real proxy/CA key
+lists wired (windows ports key windows-only).  Prior
+probes unchanged.  One salvaged probe expectation
+(empty-dummy unset marker) contradicted upstream
+marker derivation and was corrected to upstream; no
+upstream assertion was edited.
+
+Selftest: codex_runtime_snapshot_upstream_unit_test_
+selftest 77/77, codex_approvals_upstream_unit_test_
+selftest 33/33, codex_tool_registry_upstream_unit_
+test_selftest 86/86, codex_tool_router_upstream_unit_
+test_selftest 71/71, codex_mcp_pagination_upstream_
+unit_test_selftest 27/27, codex_stdin_approval_
+upstream_unit_test_selftest 57/57, codex_network_
+approval_upstream_unit_test_selftest 33/33, codex_
+exec_sandbox_upstream_unit_test_selftest 25/25,
+codex_shell_snapshot_upstream_unit_test_selftest
+38/38, codex_shell_command_parse_upstream_unit_test_
+selftest 93/93, codex_shell_command_upstream_unit_
+test_selftest 102/102, codex_tools_upstream_unit_
+test_selftest 113/113, codex_apply_patch_upstream_
+unit_test_selftest 72/72, codex_tools_selftest
+2204/2204, all dune -j 2 (own build dir under
+.tmp-cache/ut16-tools-build).  ococ overlap: shell
+snapshot capture/replay (lib/web_shell_snapshot.ml,
+lib/snapshot.ml) registered only; no replacement,
+proxy/brokered-credential env semantics have no ococ
+counterpart.

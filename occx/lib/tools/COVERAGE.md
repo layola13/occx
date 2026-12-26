@@ -21,6 +21,34 @@ inner occurrences inside bodied verbatim spans
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
 
+Unit-test surface round 16 (2026-12-27, tools line):
+core/src/tools/runtimes/mod_tests.rs 27 of 35 named
+cases (28 expansions) plus inline prepare_powershell_
+command_tests 8 named (13 expansions) truly run in
+codex_runtime_snapshot_upstream_unit_test_selftest
+77/77 (rewritten shell commands really executed);
+tools unit-test registry 707 -> 742 named, pinned
+742/742 in this denominator.  Blocked 8 named frozen
+(live NetworkProxy/sandbox stack 5, cfg-macos
+GIT_SSH_COMMAND 3), not fake-pinned.  New production
+module codex_network_proxy_env.ml (PROXY_ENV_KEYS /
+CUSTOM_CA_ENV_KEYS / strip_managed_proxy_env /
+brokered marker+value derivation, previously caller
+seams whose empty lists silently dropped proxy-env
+restore and escalation stripping); RuntimePathPrepends
+and PowerShell -NoProfile/fallback bodies transcribed
+from seams; managed CA bundle path now also verifies
+the file SHA-256 against the bundle name, as upstream.
+Wiring gaps registered: no assembly/root caller yet
+for maybe_wrap / exec_env_for_sandbox_permissions /
+prepare_brokered_shell_snapshot_env / prepare_
+powershell; provider-registry brokered keys,
+managed_ca_dir resolution and fallback-shell discovery
+stay host seams.  Occurrence long tail frozen
+(equivalent-deduction residual about 14,714, not
+cleared per family).  Detail in
+DIFFERENTIAL_SCAN_VERDICTS.md round 16.
+
 Completeness deepening round 86 (2026-12-26, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250; rounds 30-85 bodied

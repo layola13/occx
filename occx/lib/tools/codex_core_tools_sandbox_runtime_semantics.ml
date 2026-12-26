@@ -12,6 +12,7 @@
 
 module Snapshot = Codex_shell_snapshot_body
 module Spawn_env = Codex_shell_spawn_environment
+module Proxy_env = Codex_network_proxy_env
 
 let is_valid_shell_variable_name =
   Snapshot.is_valid_shell_variable_name
@@ -451,10 +452,10 @@ end
 (* ============ runtimes/mod.rs ============ *)
 
 module Runtimes = struct
-  let proxy_active_env_key = "CODEX_NETWORK_PROXY_ACTIVE"
+  let proxy_active_env_key = Proxy_env.proxy_active_env_key
 
   let credential_broker_active_env_key =
-    "CODEX_NETWORK_PROXY_CREDENTIAL_BROKER_ACTIVE"
+    Proxy_env.credential_broker_active_env_key
 
   let snapshot_brokered_value_env_prefix =
     Snapshot.snapshot_brokered_value_env_prefix
@@ -481,39 +482,162 @@ module Runtimes = struct
     | Use_default | With_additional_permissions -> false
 
   (* Escalated commands intentionally use the original,
-     unbrokered environment. *)
-  let exec_env_for_sandbox_permissions ~strip_managed_proxy_env
-      env sandbox_permissions =
+     unbrokered environment.  This branch is defensive
+     cleanup for a caller that passes an environment
+     already prepared by Codex: without the proxy-active
+     marker nothing is stripped, so user proxy/CA settings
+     survive escalation.  [managed_ca_dir] / [macos] feed
+     strip_managed_proxy_env (see Codex_network_proxy_env). *)
+  let exec_env_for_sandbox_permissions ~windows ~macos
+      ~managed_ca_dir env sandbox_permissions =
     if
       requires_escalated_permissions sandbox_permissions
       && env_contains env proxy_active_env_key
-    then strip_managed_proxy_env env
+    then
+      Proxy_env.strip_managed_proxy_env ~windows ~macos
+        ~managed_ca_dir env
     else env
 
-  let apply_package_path_prepend ~package_path_dir
-      ~prepend env =
+  (* prepend_path_entry (unix): prepends [path_entry] to
+     PATH, removing duplicate and empty existing entries.
+     Returns the updated env and PATH value, or the env
+     untouched with [None] when [path_entry] is empty, so
+     an empty entry does not add the current working
+     directory to command lookup. *)
+  let prepend_path_entry env path_entry =
+    if path_entry = "" then (env, None)
+    else
+      let updated_path =
+        match env_get env "PATH" with
+        | Some path when path <> "" ->
+            path_entry
+            :: (String.split_on_char ':' path
+               |> List.filter (fun entry ->
+                      entry <> "" && entry <> path_entry))
+            |> String.concat ":"
+        | _ -> path_entry
+      in
+      (env_insert env "PATH" updated_path, Some updated_path)
+
+  (* RuntimePathPrepends: PATH entries owned by Codex
+     runtime setup, applied to the live exec environment
+     immediately and replayed after restoring a shell
+     snapshot, unless the user explicitly overrides PATH. *)
+  type runtime_path_prepends = { entries : string list }
+
+  let runtime_path_prepends_default = { entries = [] }
+
+  let runtime_path_prepends_prepend prepends env path_entry =
+    let env, updated = prepend_path_entry env path_entry in
+    match updated with
+    | None -> (prepends, env)
+    | Some _ ->
+        ( {
+            entries =
+              List.filter (fun entry -> entry <> path_entry)
+                prepends.entries
+              @ [ path_entry ];
+          },
+          env )
+
+  let shell_single_quote input =
+    let buf = Buffer.create (String.length input + 8) in
+    String.iter
+      (fun c ->
+        if c = '\'' then Buffer.add_string buf "'\"'\"'"
+        else Buffer.add_char buf c)
+      input;
+    Buffer.contents buf
+
+  let runtime_path_prepends_shell_exports_after_snapshot
+      prepends explicit_env_overrides =
+    if env_contains explicit_env_overrides "PATH" then ""
+    else
+      prepends.entries
+      |> List.filter (fun entry -> entry <> "")
+      |> List.map (fun entry ->
+             let entry = shell_single_quote entry in
+             Printf.sprintf
+               "if [ -n \"${PATH:-}\" ]; then export PATH='%s':\"$PATH\"; else export PATH='%s'; fi"
+               entry entry)
+      |> String.concat "\n"
+
+  (* apply_package_path_prepend (unix): the package layout
+     path dir is root-owned install context, a parameter;
+     absent layout or path dir leaves env and prepends
+     untouched. *)
+  let apply_package_path_prepend ~package_path_dir prepends
+      env =
     match package_path_dir with
-    | None -> env
-    | Some path_dir -> prepend env path_dir
+    | None -> (prepends, env)
+    | Some path_dir ->
+        runtime_path_prepends_prepend prepends env path_dir
 
   type shell_type = Bash | Zsh | Sh | Powershell | Cmd
 
+  type windows_sandbox_selection =
+    | Selection_disabled
+    | Selection_restricted_token
+    | Selection_elevated
+    | Selection_mxc
+
+  (* prepare_powershell_command_for_windows_sandbox_with_
+     fallback: only PowerShell, only when a sandbox was
+     requested, only for the elevated/Mxc backends, never
+     an empty command.  A local command may be rewritten
+     to the discovered fallback shell; a remote command
+     keeps its remote store path and discovery never runs.
+     Only the elevated backend inserts -NoProfile (it runs
+     as a dedicated sandbox account while HOME/USERPROFILE
+     may still point at the real user profile), and only
+     when no -NoProfile is already present
+     (case-insensitive). *)
+  let prepare_powershell_command_for_windows_sandbox_with_fallback
+      ~find_fallback command shell_type sandbox_requested
+      windows_sandbox environment_is_remote =
+    if
+      shell_type <> Some Powershell
+      || not sandbox_requested
+      || not
+           (windows_sandbox = Selection_elevated
+           || windows_sandbox = Selection_mxc)
+      || command = []
+    then command
+    else
+      let command =
+        if not environment_is_remote then
+          match find_fallback (List.hd command) with
+          | Some fallback_path -> fallback_path :: List.tl command
+          | None -> command
+        else command
+      in
+      if
+        windows_sandbox <> Selection_elevated
+        || List.exists
+             (fun arg ->
+               String.lowercase_ascii arg = "-noprofile")
+             (List.tl command)
+      then command
+      else
+        match command with
+        | program :: rest -> program :: "-NoProfile" :: rest
+        | [] -> command
+
   let prepare_powershell_command_for_windows_sandbox
-      ~with_fallback ~fallback_powershell_shell command
+      ~fallback_powershell_shell_for_windows_sandbox command
       shell_type sandbox_requested windows_sandbox
       environment_is_remote =
-    with_fallback command shell_type sandbox_requested
-      windows_sandbox environment_is_remote
-      fallback_powershell_shell
+    prepare_powershell_command_for_windows_sandbox_with_fallback
+      ~find_fallback:fallback_powershell_shell_for_windows_sandbox
+      command shell_type sandbox_requested windows_sandbox
+      environment_is_remote
 
   let starts_with ~prefix s =
     let plen = String.length prefix in
     String.length s >= plen && String.sub s 0 plen = prefix
 
-  let prepare_brokered_shell_snapshot_env ~windows
-      ~brokered_credential_value_env_keys
-      ~brokered_credential_marker_env_keys env shell_snapshot
-      shell_type =
+  let prepare_brokered_shell_snapshot_env ~windows env
+      shell_snapshot shell_type =
     if
       shell_snapshot <> None
       && env_get env credential_broker_active_env_key = Some "1"
@@ -542,7 +666,7 @@ module Runtimes = struct
                       (snapshot_brokered_value_env_prefix ^ key)
                       value
               | None -> ())
-          (brokered_credential_value_env_keys !env);
+          (Proxy_env.brokered_credential_value_env_keys ~windows !env);
         List.iter
           (fun key ->
             if is_valid_shell_variable_name key then
@@ -563,7 +687,7 @@ module Runtimes = struct
                     env_insert !env
                       (snapshot_brokered_unset_env_prefix ^ key)
                       "1")
-          (brokered_credential_marker_env_keys !env)
+          (Proxy_env.brokered_credential_marker_env_keys ~windows !env)
       end;
       let bash_env, rest = env_remove !env "BASH_ENV" in
       env := rest;
@@ -596,15 +720,6 @@ module Runtimes = struct
 
   (* Private helpers of runtimes/mod.rs, transcribed with
      the one public entry that uses them. *)
-  let shell_single_quote input =
-    let buf = Buffer.create (String.length input + 8) in
-    String.iter
-      (fun c ->
-        if c = '\'' then Buffer.add_string buf "'\"'\"'"
-        else Buffer.add_char buf c)
-      input;
-    Buffer.contents buf
-
   let join_shell_blocks blocks =
     blocks
     |> List.filter (fun block -> block <> "")
@@ -665,12 +780,18 @@ module Runtimes = struct
     build_override_exports_for_keys "__CODEX_SNAPSHOT_OVERRIDE"
       keys
 
-  let build_proxy_env_exports ~proxy_env_keys
-      ~brokered_credential_env_keys ~custom_ca_env_keys env =
+  (* build_proxy_env_exports: the proxy and custom-CA key
+     lists are the real network-proxy constants; only the
+     provider-registry brokered keys stay a seam.  The
+     macOS GIT_SSH_COMMAND marker blocks are cfg(macos)
+     upstream and are not transcribed here (registered
+     platform residual, round 16). *)
+  let build_proxy_env_exports ~windows
+      ~brokered_credential_env_keys env =
     let keys =
-      (proxy_env_keys
+      (Proxy_env.proxy_env_keys ~windows
       @ brokered_credential_env_keys env
-      @ custom_ca_env_keys
+      @ Proxy_env.custom_ca_env_keys
       @
       (match env_get env credential_broker_active_env_key with
       | Some "1" -> [ "BASH_ENV" ]
@@ -701,11 +822,9 @@ module Runtimes = struct
   let plugin_metrics_output_env_var = "CODEX_PLUGIN_METRICS_OUTPUT"
 
   let maybe_wrap_shell_lc_with_snapshot ~windows
-      ~snapshot_exists ~detect_shell_type ~proxy_env_keys
-      ~brokered_credential_env_keys ~custom_ca_env_keys
-      ~shell_exports_after_snapshot command ~session_shell_type
-      ~session_shell_path shell_snapshot
-      ~explicit_env_overrides env =
+      ~snapshot_exists ~brokered_credential_env_keys command
+      ~session_shell_type ~session_shell_path shell_snapshot
+      ~explicit_env_overrides env runtime_path_prepends =
     if windows then command
     else
       match shell_snapshot with
@@ -735,8 +854,9 @@ module Runtimes = struct
               in
               let original_shell_is_zsh =
                 command_uses_session_zsh
-                || detect_shell_type (List.hd command)
-                   = Some Zsh
+                || Spawn_env.detect_shell_type ~windows:false
+                     (List.hd command)
+                   = Some Spawn_env.Shell_zsh
               in
               let brokered_zsh_flag =
                 if flag = "-lc" then "-lfc" else "-fc"
@@ -791,9 +911,8 @@ module Runtimes = struct
                   ]
               in
               let proxy_captures, proxy_exports =
-                build_proxy_env_exports ~proxy_env_keys
-                  ~brokered_credential_env_keys
-                  ~custom_ca_env_keys env
+                build_proxy_env_exports ~windows
+                  ~brokered_credential_env_keys env
               in
               let env_captures, replayed_startup_capture,
                   env_exports =
@@ -862,8 +981,8 @@ module Runtimes = struct
                 else List.nth command 2
               in
               let runtime_path_prepend_exports =
-                shell_exports_after_snapshot
-                  explicit_env_overrides
+                runtime_path_prepends_shell_exports_after_snapshot
+                  runtime_path_prepends explicit_env_overrides
               in
               let override_captures =
                 join_shell_blocks
