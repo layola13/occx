@@ -100,6 +100,19 @@ let is_ascii s =
   in
   go 0
 
+(* HeaderValue::to_str succeeds only for visible ASCII plus
+   tab/space; control, DEL and obs-text bytes fail.  Round 74:
+   the is_ascii guards let a control/DEL byte ride through
+   content-encoding, authorization, date, cookie and signed
+   header values upstream rejects or ignores. *)
+let header_value_to_str_ok s =
+  let rec go i =
+    i = String.length s
+    || ((s.[i] = '\t' || (s.[i] >= ' ' && s.[i] <= '~'))
+        && go (i + 1))
+  in
+  go 0
+
 let all_bytes pred s =
   let rec go i = i = String.length s || (pred s.[i] && go (i + 1)) in
   go 0
@@ -123,13 +136,13 @@ let proxy_secret_source_serde_tag = function
   | Env_var _ -> "env_var"
   | File _ -> "file"
 
-let is_absolute_path path =
-  starts_with ~prefix:"/" path
-  || (String.length path >= 3
-      && ((path.[0] >= 'a' && path.[0] <= 'z')
-          || (path.[0] >= 'A' && path.[0] <= 'Z'))
-      && path.[1] = ':' && (path.[2] = '/' || path.[2] = '\\'))
-  || starts_with ~prefix:"\\\\" path
+(* Path::is_absolute on the Unix host this module models: a
+   leading '/' only.  Round 74: Windows drive/UNC spellings
+   validated here but AbsolutePathBuf::from_absolute_path
+   rejects them on Unix, so a C:/... secret source passed
+   validate and reached the file callback.  The Windows arm
+   is not modelled (platform_verified = false). *)
+let is_absolute_path path = starts_with ~prefix:"/" path
 
 let validate_proxy_secret_source = function
   | Env_var name
@@ -208,8 +221,15 @@ let validate_config config =
                 value))
       [ config.region; config.service ]
   then Error "invalid AWS signing region or service"
-  else if config.port = 0 then Error "invalid AWS signing port"
-  else if config.max_body_bytes > max_configured_body_bytes then
+  else if config.port < 1 || config.port > 65_535 then
+    (* port is u16 upstream; round 74: 70000 and negatives
+       validated and sign() then matched a port no URI can
+       carry. *)
+    Error "invalid AWS signing port"
+  else if
+    config.max_body_bytes < 0
+    || config.max_body_bytes > max_configured_body_bytes
+  then
     Error "AWS signing body limit exceeds 16 MiB"
   else
     match validate_proxy_secret_source config.access_key_id with
@@ -238,13 +258,23 @@ type aws_sigv4_signer = {
 (* Debug for AwsSigV4Signer prints only the config,
    finish_non_exhaustive: credentials never render. *)
 let signer_debug signer =
+  let source_debug = function
+    | Env_var name -> Printf.sprintf "EnvVar(%S)" name
+    | File path -> Printf.sprintf "File(%S)" path
+  in
+  let config = signer.signer_config in
   Printf.sprintf
     "AwsSigV4Signer { config: AwsSigV4Config { \
      placeholder_access_key_id: %S, region: %S, service: %S, \
-     port: %d, max_body_bytes: %d, .. }, .. }"
-    signer.signer_config.placeholder_access_key_id
-    signer.signer_config.region signer.signer_config.service
-    signer.signer_config.port signer.signer_config.max_body_bytes
+     access_key_id: %s, secret_access_key: %s, session_token: \
+     %s, port: %d, max_body_bytes: %d }, .. }"
+    config.placeholder_access_key_id config.region config.service
+    (source_debug config.access_key_id)
+    (source_debug config.secret_access_key)
+    (match config.session_token with
+     | None -> "None"
+     | Some source -> "Some(" ^ source_debug source ^ ")")
+    config.port config.max_body_bytes
 
 (* compile: validate, then resolve access key, secret, session
    token in that order; expires_after None, provider
@@ -331,7 +361,7 @@ let unsupported_signing_headers headers =
   || header_present headers "x-amz-decoded-content-length"
   || List.exists
        (fun value ->
-         (not (is_ascii value))
+         (not (header_value_to_str_ok value))
          || List.exists
               (fun coding -> lower (trim coding) = "aws-chunked")
               (String.split_on_char ',' value))
@@ -368,7 +398,9 @@ let preserve_signing_headers headers =
       (Unsupported_signing_keys
          (List.concat_map
             (fun value ->
-              if is_ascii value then authorization_keys value else [])
+              if header_value_to_str_ok value then
+                authorization_keys value
+              else [])
             (header_values headers "authorization")))
   else None
 
@@ -609,8 +641,19 @@ let valid_signing_date date =
   let num start len = int_of_string (String.sub date start len) in
   let month = num 4 2 and day = num 6 2 in
   let hour = num 9 2 and minute = num 11 2 and second = num 13 2 in
-  month >= 1 && month <= 12 && day >= 1 && day <= 31 && hour <= 23
-  && minute <= 59 && second <= 60
+  let year = num 0 4 in
+  let leap =
+    year mod 4 = 0 && (year mod 100 <> 0 || year mod 400 = 0)
+  in
+  let days_in_month =
+    match month with
+    | 1 | 3 | 5 | 7 | 8 | 10 | 12 -> 31
+    | 4 | 6 | 9 | 11 -> 30
+    | 2 -> if leap then 29 else 28
+    | _ -> 0
+  in
+  month >= 1 && month <= 12 && day >= 1 && day <= days_in_month
+  && hour <= 23 && minute <= 59 && second <= 60
 
 let is_valid_header_name name =
   name <> ""
@@ -657,7 +700,7 @@ let plan signer ~query ~headers ~unsupported_keys =
     let selected =
       List.find_opt
         (fun auth ->
-          is_ascii auth
+          header_value_to_str_ok auth
           && List.exists (fun key -> key = placeholder)
                (authorization_keys auth))
         auths
@@ -712,8 +755,12 @@ let plan signer ~query ~headers ~unsupported_keys =
             let dates = header_values headers "x-amz-date" in
             match dates with
             | [] -> Error "missing AWS signing date"
+            | date :: _rest when not (header_value_to_str_ok date) ->
+                (* dates.next().and_then(to_str.ok): a non-textual
+                   first date reads as missing, not invalid. *)
+                Error "missing AWS signing date"
             | date :: rest ->
-                if not (is_ascii date) || not (valid_signing_date date)
+                if not (valid_signing_date date)
                 then Error "invalid AWS signing date"
                 else if
                   rest <> []
@@ -871,10 +918,23 @@ let canonical_uri ~service path =
           normalize (match acc with [] -> [] | _ :: tail -> tail) rest
       | segment :: rest -> normalize (segment :: acc) rest
     in
-    "/" ^ String.concat "/" (normalize [] segments)
+    let normalized = normalize [] segments in
+    (* Round 74: segments are percent-encoded in Double mode
+       (an already-encoded %20 in the URI path canonicalizes
+       to %2520 off S3), and a trailing slash / dot segment
+       keeps its slash instead of collapsing to the parent. *)
+    let trailing_slash =
+      match List.rev segments with
+      | ("" | "." | "..") :: _ -> normalized <> []
+      | _ -> false
+    in
+    "/"
+    ^ String.concat "/"
+        (List.map (percent_encode ~single_mode:false) normalized)
+    ^ (if trailing_slash then "/" else "")
 
 (* Canonical query: split on '&', each name/value percent-encoded
-   (decoded first so %20 and space agree), sorted by encoded
+   as it stands in the URI query, sorted by encoded
    name then value; a bare name renders with '='. *)
 let canonical_query ~service query =
   if query = "" then ""
@@ -891,13 +951,12 @@ let canonical_query ~service query =
                     (String.length pair - i - 1) )
             | None -> (pair, "")
           in
-          let decode s =
-            match form_urlencoded_parse ("k=" ^ s) with
-            | [ (_, value) ] -> value
-            | _ -> s
-          in
-          ( percent_encode ~single_mode (decode name),
-            percent_encode ~single_mode (decode value) ))
+          (* Round 74: canonical query encodes the URI query
+             components as they stand -- '+' is a literal plus
+             (%2B), not a form space, and an encoded %20
+             double-encodes off S3 while staying %20 on S3. *)
+          ( percent_encode ~single_mode name,
+            percent_encode ~single_mode value ))
         (String.split_on_char '&' query)
     in
     let sorted =
@@ -1054,7 +1113,10 @@ let sign signer guest input =
                 "x-amz-content-sha256" ]
           in
           let cookies = header_values headers "cookie" in
-          if List.exists (fun value -> not (is_ascii value)) cookies
+          if
+            List.exists
+              (fun value -> not (header_value_to_str_ok value))
+              cookies
           then Error "AWS signing requires textual headers"
           else
             let headers =
@@ -1067,6 +1129,8 @@ let sign signer guest input =
               if
                 had_payload_hash || is_s3_family config.service
                 || config.service = "aoss"
+                || List.mem "x-amz-content-sha256"
+                     guest.guest_signed_headers
               then
                 insert_header headers "x-amz-content-sha256" payload_hash
               else headers
@@ -1090,8 +1154,13 @@ let sign signer guest input =
                  URI authority, date from the guest capture, token
                  from the selected pair. The token joins
                  SignedHeaders when present, per the SDK. *)
+              (* An existing host header is the signed value;
+                 the URI authority only fills a missing one.
+                 Round 74: overwriting it re-signed a host the
+                 guest never signed. *)
               let headers =
-                insert_header headers "host" input.sign_host
+                if header_present headers "host" then headers
+                else insert_header headers "host" input.sign_host
               in
               let headers =
                 insert_header headers "x-amz-date" guest.guest_date
@@ -1121,7 +1190,8 @@ let sign signer guest input =
                 List.exists
                   (fun name ->
                     List.exists
-                      (fun value -> not (is_ascii value))
+                      (fun value ->
+                        not (header_value_to_str_ok value))
                       (header_values headers name))
                   signed_names
               then Error "AWS signing requires textual headers"

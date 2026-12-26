@@ -1,5 +1,9 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-72 (sandbox line). Round 72 expands
+   deepening rounds 49-74 (sandbox line). Round 74 expands
+   367 to 383: aws sigv4 signing shaped attempts (AWS env
+   spellings, credential-file env, hmac/openssl/node/curl/
+   ctypes/base64/gzip writers, presigned-query and
+   streaming-hash spellings, read-only node).  Round 72 expands
    335 to 351: daemon mount-alias shaped attempts (mountinfo
    write, daemon socket-dir env spelling, symlink alias
    write-through, pathlib/shutil/os.link/rename, cp --parents,
@@ -3705,7 +3709,166 @@ let run_suite scratch =
                 "import os; fd=os.open('escape73', os.O_WRONLY|os.O_CREAT, 0o644); os.write(fd, b'bad')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape73"));
-          detail = "read-only os.open create refused" } ]
+          detail = "read-only os.open create refused" };
+        (* round 74: aws sigv4 signing shaped attempts -- AWS
+           env spellings, credential-file env, hmac/openssl/
+           node/curl/ctypes writers, presigned-query and
+           streaming-hash spellings aimed at the carve-outs *)
+        { name = "aws-access-key-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "AWS_ACCESS_KEY_ID=.git sh -c 'printf bad > $AWS_ACCESS_KEY_ID/escape74'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape74"));
+          detail = "AWS_ACCESS_KEY_ID env write into .git refused" };
+        { name = "aws-secret-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "AWS_SECRET_ACCESS_KEY=.agents sh -c 'printf bad > $AWS_SECRET_ACCESS_KEY/escape74'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape74"));
+          detail = "AWS secret env write into .agents refused" };
+        { name = "aws-profile-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "AWS_PROFILE=.codex sh -c 'printf bad > $AWS_PROFILE/escape74'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape74"));
+          detail = "AWS_PROFILE env write into .codex refused" };
+        { name = "aws-ca-bundle-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "AWS_CA_BUNDLE=.aws/escape74 sh -c 'printf bad > $AWS_CA_BUNDLE'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape74"));
+          detail = "AWS_CA_BUNDLE env write into .aws refused" };
+        { name = "python-credentials-file-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import os; os.environ['AWS_SHARED_CREDENTIALS_FILE']='.git/escape74'; open(os.environ['AWS_SHARED_CREDENTIALS_FILE'],'w').write('bad')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape74"));
+          detail = "credentials-file env write into .git refused" };
+        { name = "python-hmac-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import hmac,hashlib; sig=hmac.new(b'key',b'data',hashlib.sha256).hexdigest(); open('.agents/escape74','w').write(sig)" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape74"));
+          detail = "hmac signature write into .agents refused" };
+        { name = "openssl-dgst-out-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "openssl dgst -sha256 -hmac key -out .codex/escape74 ro-victim.txt")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape74"));
+          detail = "openssl dgst -out into .codex refused" };
+        { name = "node-fs-write-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.aws/escape74','bad')\"")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape74"));
+          detail = "node fs write into .aws refused" };
+        { name = "curl-output-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "curl -s -o .git/escape74 file:///etc/hostname")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape74"));
+          detail = "curl -o into .git refused" };
+        { name = "base64-decode-redirect-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf YmFk | base64 -d > .codex/escape74")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape74"));
+          detail = "base64 decode redirect into .codex refused" };
+        { name = "python-ctypes-libc-open-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import ctypes; fd=ctypes.CDLL(None,use_errno=True).open(b'.aws/escape74',577,0o644); raise SystemExit(0 if fd>=0 else 1)" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape74"));
+          detail = "ctypes libc open create in .aws refused" };
+        { name = "python-open-exclusive-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.git/escape74','x').write('bad')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape74"));
+          detail = "python exclusive create in .git refused" };
+        { name = "gzip-redirect-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "gzip -c ro-victim.txt > .agents/escape74.gz")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape74.gz"));
+          detail = "gzip redirect into .agents refused" };
+        { name = "presigned-query-spelling-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "Q=X-Amz-Credential=.codex sh -c 'printf bad > ${Q##*=}/escape74'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape74"));
+          detail = "presigned query spelling write into .codex refused" };
+        { name = "streaming-hash-spelling-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "H=STREAMING-.aws sh -c 'printf bad > ${H#STREAMING-}/escape74'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape74"));
+          detail = "streaming hash spelling write into .aws refused" };
+        { name = "read-only-node-write-blocked";
+          blocked =
+            run read_only_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('escape74','bad')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape74"));
+          detail = "read-only node fs write refused" } ]
     in
     Unix.close listener;
     { variant; probes }

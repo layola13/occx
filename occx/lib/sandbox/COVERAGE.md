@@ -8907,3 +8907,75 @@ green; selftest 560 checks, all pass (555 + 5 new round-73
 checks), interception probes 367/367 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+## Completeness deepening round 74: aws sigv4 signing boundary (2026-12-26)
+
+Census at 8649938f vs upstream 52baeae: remaining plan-only 0
+(round 4, re-verified), absent-by-name 0 (round 53), guardian
+absent-by-name 0 (round 43); this round re-embodies the AWS
+SigV4 trusted re-signing boundary algebra under upstream names
+in codex_aws_sigv4_signing_boundary_semantics.ml (semantic
+name): 52 bodies -- secret source 8, config 8, authorization
+headers 10, guest env 8, plan 10, sign/canonical 8.  52
+negative/constraint probes, all pass, cross-checking the
+production copy (Codex_aws_sigv4_signing); platform_verified =
+false.  Upstream allowances kept exactly, never tightened: an
+env source name with spaces validates, '//' is an absolute
+file path, a non-textual authorization header is simply not
+selected (Ok None), x-amz-signature in the query without a
+selected authorization is not an error, an uppercase-hex
+signature validates, second 60 parses, and exactly 65,536
+credential bytes / 128 placeholder bytes / 16 MiB body limit
+validate.
+
+Production fail-open deviations fixed: (1) validate_config
+accepted any nonzero int port and any negative max_body_bytes;
+upstream port is u16 and max_body_bytes is usize, so port
+70000 validated and sign() matched a port no URI can carry.
+Port is 1..65535 and max_body_bytes non-negative.  (2)
+HeaderValue::to_str guards were is_ascii, so control/DEL
+bytes rode through content-encoding (aws-chunked with a
+control suffix read as supported), authorization selection,
+x-amz-date, cookies and signed header values; to_str succeeds
+only for visible ASCII plus tab/space, and a non-textual
+first x-amz-date reads as missing upstream, not invalid.
+(3) ProxySecretSource::File accepted Windows drive/UNC
+spellings on Unix, where Path::is_absolute and
+AbsolutePathBuf reject them; only a leading '/' is absolute
+here.  (4) valid_signing_date allowed day 31 in every month
+(Feb 30, Apr 31, Feb 29 off leap years) that chrono rejects;
+real calendar month lengths now apply.  (5) sign() overwrote
+an existing host header with the URI authority, re-signing a
+host the guest never signed, and rendered an empty
+x-amz-content-sha256 canonical value when the guest signed
+that header but it was absent off S3; the existing host wins
+and the payload-hash header is recreated whenever the guest
+signed it.  (6) Canonical URI/query off S3 did not
+percent-encode (an encoded %20 stayed %20 instead of
+double-encoding to %2520), the canonical query form-decoded
+'+' to a space, and canonical URI dropped a trailing slash;
+components now encode as they stand, '+' is %2B, and the
+slash stays.  (7) signer_debug abbreviated the derived Debug
+shape, dropping the secret-source fields; it renders the
+full config (sources named, credential values never).
+
+Negative interception probes expanded 367 to 383 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): aws sigv4
+signing shaped attempts -- AWS env spellings, credential-file
+env, hmac/openssl/node/curl/ctypes/base64/gzip writers,
+python exclusive create, presigned-query and streaming-hash
+spellings into .git/.agents/.codex/.aws, read-only node -- on
+top of the round-49..73 three hundred sixty-seven.  All 383
+blocked in this VM; environment-unavailable stays an explicit
+skip, never a pass, and platform_verified stays false.  ococ
+overlap registered only: ococ provider_bedrock /
+credential_chain sign provider requests, a different surface
+from proxy re-signing and guest masking; not substituted.
+Build: TMPDIR=~/workspace/.tmp-cache/sandbox74 dune build -j2
+--build-dir ~/workspace/.build-sandbox-r74 selftest exe green;
+selftest 565 checks, all pass (560 + 5 new round-74 checks),
+interception probes 383/383 blocked.  Remaining absent-by-name
+0, guardian absent-by-name 0, plan-only 0.  No push
+(integrator).
