@@ -14583,7 +14583,7 @@ let () =
        match
          E.apply_workspace_routing ~base_url:"https://chatgpt.com/backend-api/codex?x=1"
            ~headers:[]
-           { E.backend_origin = "https://us.chatgpt.com"; account_routing_override = "us" }
+           { E.chatgpt_account_id = "acct-1"; backend_origin = "https://us.chatgpt.com"; account_routing_override = "us" }
        with
        | Ok (url, hdrs) ->
            url = "https://us.chatgpt.com/backend-api/codex?x=1"
@@ -19094,6 +19094,13 @@ let () =
        (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
        X.probes;
      X.production_agrees () && X.registry_count = 50);
+
+  check "unit surface round eight registry"
+    (let module X = P.Codex_provider_model_provider_unit_surface in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     X.production_agrees () && X.registry_count = 36);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

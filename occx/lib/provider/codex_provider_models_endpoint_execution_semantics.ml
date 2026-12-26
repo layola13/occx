@@ -386,9 +386,29 @@ let is_default_openai_route endpoint =
   match info.base_url with
   | None -> true
   | Some base_url -> (
+      (* Url::parse normalization: default port elided, dot
+         segments resolved, host lowercased; the trimmed
+         serialization must equal the default route. *)
       match H.parse_url base_url with
-      | Some _ ->
-          R.trim_end_slashes base_url = Info.chatgpt_codex_base_url
+      | Some url ->
+          let segments =
+            List.fold_left
+              (fun acc segment ->
+                match segment with
+                | "" | "." -> acc
+                | ".." -> ( match acc with [] -> [] | _ :: rest -> rest)
+                | segment -> segment :: acc)
+              [] (String.split_on_char '/' url.H.path)
+            |> List.rev
+          in
+          url.H.scheme = "https"
+          && (match url.H.host with
+             | Some host -> String.lowercase_ascii host = "chatgpt.com"
+             | None -> false)
+          && (url.H.port = None || url.H.port = Some 443)
+          && url.H.username = "" && url.H.password = None
+          && url.H.query = None && url.H.fragment = None
+          && segments = [ "backend-api"; "codex" ]
       | None -> false)
 
 let models_endpoint_uses_codex_backend endpoint =

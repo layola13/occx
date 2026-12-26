@@ -287,7 +287,7 @@ let default_memory_consolidation_preferred_model = "gpt-6.1-terra"
 let provider_uses_first_party_auth_path (info : Info.t) =
   info.requires_openai_auth && info.env_key = None
   && info.experimental_bearer_token = None && info.auth = None
-  && info.aws = None
+  && info.auth = None && info.aws = None
 
 (* resolve_api_provider: fedramp API-key default base URL. *)
 let resolve_api_provider (info : Info.t) ~auth_mode ~uses_fedramp_api_key =

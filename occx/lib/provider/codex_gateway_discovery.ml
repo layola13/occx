@@ -1721,16 +1721,37 @@ let is_default_openai_route info =
   &&
   match info.Info.base_url with
   | None -> true
-  | Some base_url ->
-      (match Http.parse_url base_url with
-      | Some _ -> trim_end_matches '/' base_url = Info.chatgpt_codex_base_url
+  | Some base_url -> (
+      (* Url::parse normalization: default port elided, dot
+         segments resolved, host lowercased; the trimmed
+         serialization must equal the default route. *)
+      match Http.parse_url base_url with
+      | Some url ->
+          let segments =
+            List.fold_left
+              (fun acc segment ->
+                match segment with
+                | "" | "." -> acc
+                | ".." -> ( match acc with [] -> [] | _ :: rest -> rest)
+                | segment -> segment :: acc)
+              [] (String.split_on_char '/' url.Http.path)
+            |> List.rev
+          in
+          url.Http.scheme = "https"
+          && (match url.Http.host with
+             | Some host -> String.lowercase_ascii host = "chatgpt.com"
+             | None -> false)
+          && (url.Http.port = None || url.Http.port = Some 443)
+          && url.Http.username = "" && url.Http.password = None
+          && url.Http.query = None && url.Http.fragment = None
+          && segments = [ "backend-api"; "codex" ]
       | None -> false)
 
 (* provider_uses_first_party_auth_path (provider.Info.rs). *)
 let provider_uses_first_party_auth_path info =
   info.Info.requires_openai_auth && info.Info.env_key = None
   && info.Info.experimental_bearer_token = None && info.Info.auth = None
-  && info.Info.aws = None
+  && info.Info.auth = None && info.Info.aws = None
 
 (* bundled_model_auth: only the default OpenAI route; a
    provider key means ApiKey, else the login auth mode on the

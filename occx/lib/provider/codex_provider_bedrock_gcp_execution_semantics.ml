@@ -1160,7 +1160,8 @@ let default_aws_info : Info.model_provider_aws_auth_info =
    (command auth gets its own manager). *)
 let amazon_bedrock_provider_new ?(getenv = Sys.getenv_opt) ?send ?export_run
     ?(policy = H.network_policy_unmanaged)
-    ?(create_command = fun _info _manager -> E.make_auth_manager ())
+    ?(create_command =
+      fun _info _manager -> E.make_auth_manager ~has_external_auth:true ())
     ?(create_gcp = fun _info -> E.make_auth_manager ()) (info : Info.t)
     (manager : E.auth_manager option) =
   let endpoint = bedrock_endpoint_of_info info in
@@ -1485,7 +1486,8 @@ type gcp_provider = {
 }
 
 let gcp_provider_new ?(getenv = Sys.getenv_opt)
-    ?(create_command = fun _info _manager -> E.make_auth_manager ())
+    ?(create_command =
+      fun _info _manager -> E.make_auth_manager ~has_external_auth:true ())
     ?(create_gcp = fun _info -> E.make_auth_manager ()) (info : Info.t)
     (manager : E.auth_manager option) =
   { gcp_info = info;

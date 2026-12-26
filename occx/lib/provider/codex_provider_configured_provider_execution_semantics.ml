@@ -65,7 +65,7 @@ type provider_auth_recovery_messages = { started : string; succeeded : string }
 let provider_uses_first_party_auth_path (info : Info.t) =
   info.requires_openai_auth && info.env_key = None
   && info.experimental_bearer_token = None && info.auth = None
-  && info.aws = None
+  && info.auth = None && info.aws = None
 
 (* resolve_api_provider *)
 let resolve_api_provider (info : Info.t) auth =
@@ -276,10 +276,18 @@ let provider_route_responses_api_provider provider api_provider auth context =
                    responses_redirect_policy = E.Default_redirect;
                  })
         | Ok (Some routing) -> (
-            match
-              E.apply_workspace_routing ~base_url:api_provider.base_url
-                ~headers:api_provider.headers routing
-            with
+            (* AuthManager::workspace_routing post-discovery
+               validation: routing for another workspace fails
+               closed instead of rerouting credentials. *)
+            if M.codex_auth_account_id auth <> Some routing.E.chatgpt_account_id
+            then
+              finish
+                (Error "account changed during workspace routing discovery")
+            else
+              (match
+                 E.apply_workspace_routing ~base_url:api_provider.base_url
+                   ~headers:api_provider.headers routing
+               with
             | Error e -> finish (Error e)
             | Ok (base_url, headers) ->
                 context.E.routing_previously_routed := true;
@@ -289,7 +297,7 @@ let provider_route_responses_api_provider provider api_provider auth context =
                        E.responses_base_url = base_url;
                        responses_headers = headers;
                        responses_redirect_policy = E.Reject_redirect;
-                     })))
+                     }))))
     | _ ->
         Ok
           {
@@ -474,7 +482,8 @@ let create_configured_provider (info : Info.t) manager runtime
   in
   let manager =
     E.auth_manager_for_provider manager info ~shared:E.process_shared_state
-      ~create_command:(fun _info _owner -> E.make_auth_manager ())
+      ~create_command:(fun _info _owner ->
+               E.make_auth_manager ~has_external_auth:true ())
       ~create_gcp:(fun _info -> E.make_auth_manager ())
   in
   let rec provider =

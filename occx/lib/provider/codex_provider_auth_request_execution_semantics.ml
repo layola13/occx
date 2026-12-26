@@ -341,6 +341,12 @@ type auth_manager = {
   codex_home : string;
   reload_with_cached_auth : unit -> (unit, string) result;
   auth_change_state : unit -> (int64 * int64) option;
+  (* AuthManager agent-identity bootstrap failure cooldown,
+     keyed by account id: (account, deadline, error).  Shared
+     across sessions on the same manager. *)
+  bootstrap_cooldown :
+    (string * float * agent_identity_bootstrap_error) option ref;
+  has_external_auth : bool;
 }
 
 let next_manager_id = ref 0
@@ -354,7 +360,7 @@ let make_auth_manager ?(auth_cached = fun () -> None)
     ?(agent_identity_auth = fun _ _ -> Ok None)
     ?(runtime_config_key = "") ?(codex_home = "")
     ?(reload_with_cached_auth = fun () -> Ok ())
-    ?(auth_change_state = fun () -> None) () =
+    ?(auth_change_state = fun () -> None) ?(has_external_auth = false) () =
   incr next_manager_id;
   {
     manager_id = !next_manager_id;
@@ -370,6 +376,8 @@ let make_auth_manager ?(auth_cached = fun () -> None)
     codex_home;
     reload_with_cached_auth;
     auth_change_state;
+    bootstrap_cooldown = ref None;
+    has_external_auth;
   }
 
 (* AuthManagerAuthProvider: headers always from the current
@@ -630,10 +638,39 @@ let resolve_provider_auth_for_scope manager auth (info : Info.t) scope =
         (match manager with
         | None -> plain ()
         | Some manager -> (
-            match
-              manager.agent_identity_auth scope.agent_identity_policy
-                scope.session_source
-            with
+            let account_id =
+              match auth with
+              | Some auth -> M.codex_auth_account_id auth
+              | None -> None
+            in
+            let cooldown_error =
+              match (!(manager.bootstrap_cooldown), account_id) with
+              | Some (account, deadline, error), Some current
+                when account = current && Unix.gettimeofday () < deadline ->
+                  Some error
+              | _ -> None
+            in
+            let result =
+              match cooldown_error with
+              | Some error -> Error error
+              | None ->
+                  let result =
+                    manager.agent_identity_auth scope.agent_identity_policy
+                      scope.session_source
+                  in
+                  (match (result, account_id) with
+                  | Error (Bootstrap_unavailable _ as error), Some account ->
+                      manager.bootstrap_cooldown :=
+                        Some
+                          ( account,
+                            Unix.gettimeofday ()
+                            +. float_of_int
+                                 M.agent_identity_bootstrap_failure_cooldown_seconds,
+                            error )
+                  | _ -> manager.bootstrap_cooldown := None);
+                  result
+            in
+            match result with
             | Ok (Some record) -> Ok (resolved_for_agent_identity record)
             | Ok None -> plain ()
             | Error
@@ -1198,6 +1235,7 @@ let workspace_routing_context_with_session context session =
   { context with routing_session = Some session }
 
 type workspace_routing = {
+  chatgpt_account_id : string;
   backend_origin : string;
   account_routing_override : string;
 }

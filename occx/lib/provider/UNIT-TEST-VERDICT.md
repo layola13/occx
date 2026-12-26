@@ -797,3 +797,96 @@ Selftest: dune build -j 2 green; full provider selftest
 747 ok checks, all self-checks passed, including the new
 unit surface round seven registry check; no previously
 passing check flipped.
+
+## Round eight expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 473 -> 509 (+36 new
+cases pinned in codex_provider_model_provider_unit_surface.ml,
+registry_count 36). Remaining unregistered: 745, same
+exclusion classes as round seven. No cross-track sums.
+
+Cluster: model-provider auth/provider main path —
+provider_tests.rs remainder (16 of 23; remote-compaction
+enablement and the six account-state cases were registered
+in round one), auth_tests.rs async remainder (8 of 17; the
+nine synchronous cases were registered earlier),
+models_identity_tests.rs (5), workspace_routing_tests.rs
+(3), request_preparation_tests.rs (1), and
+models_endpoint_tests.rs tool-search/command-auth cases
+(3). Lion four-class split: pure semantic 15 (capabilities,
+approval model, identity digest, endpoint predicates),
+mock IO 21 (manager snapshots/owner binding, bootstrap
+registration counter, workspace-routing resolver, AWS
+refresh/export commands, catalog fetch), blocked arms only:
+Arc strong-count and weak-release timing in the
+shared-bedrock case (sharing and configuration keying pin
+here), implementation detail 0. Harness adaptations,
+assertions unchanged: async manager/external-auth surfaces
+drive the production auth-provider and configured-provider
+records over snapshot/owner seams, and the wiremock
+registration endpoint becomes a counting bootstrap seam
+(three attempts per bootstrap).
+
+First real run: all 36 probes passed, baseline 747 ok
+checks unchanged, no assertion weakened. True-difference
+roots found and fixed in production before the run
+(fail-open first: credential scope):
+
+- R25 first-party auth path ignored command auth:
+  provider_uses_first_party_auth_path checked requires/
+  env-key/bearer/aws but not auth, so a command-auth
+  provider entered the ChatGPT agent-identity bootstrap
+  scope, workspace routing and tool-search fallback paths
+  upstream reserves for first-party credentials. Fixed in
+  all three copies (provider_runtime, gateway_discovery,
+  configured-provider execution).
+- R26 default OpenAI route was a string compare:
+  is_default_openai_route rejected the Url-normalized
+  spellings upstream accepts (explicit :443, trailing
+  dot-segment), so tool-search fallback and bundled-model
+  auth silently turned off for the default route spelled
+  that way. Both copies now compare the normalized
+  scheme/host/port/path and reject userinfo/query/fragment
+  and non-default ports.
+- R27 workspace routing carried no account identity: the
+  routing record dropped chatgpt_account_id, so routing
+  discovered for another workspace would reroute this
+  session's credentials instead of failing closed. The
+  record now carries the account id and the configured
+  provider validates it against the selected auth before
+  applying the origin rewrite.
+- R28 bootstrap failure cooldown was unwired: the
+  cooldown field existed but nothing recorded or consulted
+  it, so every new session re-ran agent registration
+  against a failing endpoint. The auth-manager seam now
+  records BootstrapUnavailable per account for the
+  upstream one-hour cooldown, suppresses re-registration
+  across sessions on the same manager, and clears on any
+  other outcome; a different account is not suppressed.
+- R29 command-auth manager was indistinguishable: the
+  provider built a plain manager for command auth with no
+  external-auth marker, so has_external_auth could not be
+  observed at the production seam. The manager record now
+  carries the flag and command-auth construction sets it.
+
+Negative probes permanent in the same checks: a switched
+account never revives a bound provider (even when its
+token is selected again), a permanent refresh failure
+never reuses the failed credential on a late rejection,
+policy denial never retries, another workspace's routing
+and a dropped routing owner fail closed, credentials
+never gain a build version on non-OpenAI destinations,
+explicit provider tokens survive a workspace switch
+during setup in one attempt, and catalog identity tracks
+account/email/user/plan/catalog URL while ignoring token
+rotation and unused logins. Wiring: every probe drives
+production entries (configured/bedrock provider records,
+auth_provider_from_auth{,_manager},
+resolve_provider_auth_for_scope, models identity,
+workspace routing, prepare_provider_request, endpoint
+predicates), not local models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+748 ok checks, all self-checks passed, including the new
+unit surface round eight registry check; no previously
+passing check flipped.
