@@ -3696,5 +3696,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit pure semantic probe: " ^ name) ok)
     (Codex_cli_unit_pure_semantic_probes.probes ());
+  List.iter
+    (fun (name, ok) -> check ("unit exec output probe: " ^ name) ok)
+    (Codex_cli_unit_exec_output_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

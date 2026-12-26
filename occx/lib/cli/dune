@@ -126,5 +126,5 @@
 
 (executable
  (name codex_cli_selftest)
- (modules codex_cli_selftest codex_cli_sandbox_argument_probes codex_cli_unit_transcription_probes codex_cli_unit_doctor_output_probes codex_cli_unit_pure_semantic_probes)
+ (modules codex_cli_selftest codex_cli_sandbox_argument_probes codex_cli_unit_transcription_probes codex_cli_unit_doctor_output_probes codex_cli_unit_pure_semantic_probes codex_cli_unit_exec_output_probes)
  (libraries codex_cli_parse))

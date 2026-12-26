@@ -414,17 +414,38 @@ let goal_complete_turn g turn_id =
   | None -> ()
 
 (* should_process_notification filter (lib.rs), by method name +
-   thread/turn scoping. *)
+   thread/turn scoping.  Exact upstream table: only the named
+   notifications pass, turn-scoped ones must match both ids,
+   hook notifications accept a missing turn id, and a cloud
+   turn/started is admitted once (the seen flag flips on the
+   first admitted start).  Everything else is dropped. *)
 let should_process_notification ~method_ ~thread_id ~turn_id
-    ~notification_thread_id ~notification_turn_id =
+    ~notification_thread_id ~notification_turn_id
+    ?(cloud_turn_started = None) () =
+  let same_thread = notification_thread_id = Some thread_id in
+  let same_turn = notification_turn_id = Some turn_id in
   match method_ with
   | "configWarning" | "deprecationNotice" -> true
   | "warning" ->
       notification_thread_id = None || notification_thread_id = Some thread_id
-  | "authRecoveryStarted" | "authRecoveryCompleted" ->
-      notification_thread_id = Some thread_id
-      && notification_turn_id = Some turn_id
-  | _ -> notification_thread_id = Some thread_id
+  | "hook/started" | "hook/completed" ->
+      same_thread && (notification_turn_id = None || same_turn)
+  | "turn/started" ->
+      same_thread && same_turn
+      &&
+      (match cloud_turn_started with
+      | None -> true
+      | Some seen ->
+          let was = !seen in
+          seen := true;
+          not was)
+  | "modelProvider/authRecoveryStarted" | "modelProvider/authRecoveryCompleted"
+  | "error" | "item/completed"
+  | "item/started" | "rawResponseItem/completed" | "item/mcpToolCall/progress"
+  | "model/rerouted" | "model/verification" | "thread/tokenUsage/updated"
+  | "turn/completed" | "turn/diff/updated" | "turn/plan/updated" ->
+      same_thread && same_turn
+  | _ -> false
 
 (* handle_server_request rejection table (lib.rs): exec mode never
    answers approvals interactively; MCP elicitation is cancelled. *)
@@ -832,3 +853,422 @@ let fork_source ~session_id ~resolve_thread_id ~read_latest_cwd ~shutdown =
   | Ok value, Ok () -> Ok value
   | Error e, _ -> Error e
   | Ok _, Error e -> Error e
+
+(* ---- human-output processor state (event_processor_with_
+   human_output.rs) + terminal sanitizer (utils/cli
+   terminal_text.rs) + permission summary (utils/sandbox-summary)
+   + jsonl final-message state (event_processor_with_jsonl_
+   output.rs).  Rendering returns plain stderr lines; ANSI
+   styling is the integrator's, as with the renderers above. ---- *)
+
+(* Strip CSI formatting, OSC 8 hyperlink markup, and controls
+   except tabs and newlines.  C1 controls arrive UTF-8 encoded
+   (0xC2 0x9B / 0xC2 0x9D / 0xC2 0x9C). *)
+let sanitize_terminal_text text =
+  let n = String.length text in
+  let buf = Buffer.create n in
+  let is_c1 i b =
+    i + 1 < n && Char.code text.[i] = 0xC2 && Char.code text.[i + 1] = b
+  in
+  let starts i s =
+    let m = String.length s in
+    i + m <= n && String.sub text i m = s
+  in
+  let rec skip_csi i =
+    (* i just past the introducer; final byte is 0x40..0x7E *)
+    if i >= n then n
+    else
+      let c = Char.code text.[i] in
+      if c >= 0x40 && c <= 0x7E then i + 1 else skip_csi (i + 1)
+  in
+  let rec skip_osc8 i =
+    if i >= n then n
+    else if text.[i] = '\x07' then i + 1
+    else if is_c1 i 0x9C then i + 2
+    else if starts i "\x1b\\" then i + 2
+    else skip_osc8 (i + 1)
+  in
+  let rec go i =
+    if i < n then
+      let c = text.[i] in
+      if starts i "\x1b[" then go (skip_csi (i + 2))
+      else if is_c1 i 0x9B then go (skip_csi (i + 2))
+      else if starts i "\x1b]8;" then go (skip_osc8 (i + 4))
+      else if is_c1 i 0x9D && starts (i + 2) "8;" then go (skip_osc8 (i + 4))
+      else if
+        (Char.code c < 0x20 && c <> '\n' && c <> '\t') || Char.code c = 0x7F
+      then go (i + 1)
+      else if is_c1 i 0x9C || (Char.code c = 0xC2 && i + 1 < n && Char.code text.[i + 1] >= 0x80 && Char.code text.[i + 1] <= 0x9F)
+      then go (i + 2)
+      else (
+        Buffer.add_char buf c;
+        go (i + 1))
+  in
+  go 0;
+  Buffer.contents buf
+
+type turn_item_text =
+  | Turn_agent_message of string
+  | Turn_plan of string
+  | Turn_other_item
+
+(* Latest agent message wins; otherwise the latest plan. *)
+let final_message_from_turn_items items =
+  let rec latest pick = function
+    | [] -> None
+    | item :: rest -> (
+        match pick item with Some _ as hit -> hit | None -> latest pick rest)
+  in
+  let rev = List.rev items in
+  match
+    latest (function Turn_agent_message t -> Some t | _ -> None) rev
+  with
+  | Some _ as hit -> hit
+  | None -> latest (function Turn_plan t -> Some t | _ -> None) rev
+
+type human_processor = {
+  mutable hp_final_message : string option;
+  mutable hp_final_message_rendered : bool;
+  mutable hp_emit_final_on_shutdown : bool;
+  mutable hp_last_turn_diff : string;
+  mutable hp_running_mcp : (string * (string * string)) list;
+}
+
+let human_processor () =
+  {
+    hp_final_message = None;
+    hp_final_message_rendered = false;
+    hp_emit_final_on_shutdown = false;
+    hp_last_turn_diff = "";
+    hp_running_mcp = [];
+  }
+
+let trim_is_empty s = String.trim s = ""
+
+(* ItemStarted McpToolCall: label + empty last-progress slot. *)
+let human_mcp_started p ~item_id ~server ~tool =
+  let label = server ^ "/" ^ tool in
+  p.hp_running_mcp <-
+    (item_id, (label, "")) :: List.remove_assoc item_id p.hp_running_mcp;
+  [ render_mcp_started ~server ~tool ]
+
+(* McpToolCallProgress: sanitized, newline/tab flattened,
+   printed only for active calls when changed and non-blank. *)
+let human_mcp_progress p ~item_id ~message =
+  let message =
+    String.map
+      (fun c -> if c = '\n' || c = '\t' then ' ' else c)
+      (sanitize_terminal_text message)
+  in
+  match List.assoc_opt item_id p.hp_running_mcp with
+  | Some (label, last) when (not (trim_is_empty message)) && last <> message ->
+      p.hp_running_mcp <-
+        (item_id, (label, message)) :: List.remove_assoc item_id p.hp_running_mcp;
+      [ "mcp: " ^ label ^ " " ^ message ]
+  | _ -> []
+
+(* ItemCompleted AgentMessage renders and becomes final. *)
+let human_agent_message_completed p text =
+  p.hp_final_message <- Some text;
+  p.hp_final_message_rendered <- true;
+  [ render_agent_message text ]
+
+type turn_status = Turn_in_progress | Turn_completed | Turn_failed | Turn_interrupted
+
+(* TurnCompleted notification.  Completed recovers/overwrites
+   the final message from turn items (rendered only when it is
+   the already-rendered text) and arms shutdown emission;
+   failed/interrupted clear it and disarm. *)
+let human_turn_completed p ~status ~items ~error =
+  match status with
+  | Turn_in_progress -> (Running, [])
+  | Turn_completed ->
+      let rendered_message =
+        if p.hp_final_message_rendered then p.hp_final_message else None
+      in
+      (match final_message_from_turn_items items with
+      | Some final ->
+          p.hp_final_message_rendered <- rendered_message = Some final;
+          p.hp_final_message <- Some final
+      | None -> ());
+      p.hp_emit_final_on_shutdown <- true;
+      (Initiate_shutdown, [])
+  | Turn_failed ->
+      p.hp_final_message <- None;
+      p.hp_final_message_rendered <- false;
+      p.hp_emit_final_on_shutdown <- false;
+      ( Initiate_shutdown,
+        match error with Some e -> [ render_turn_error e ] | None -> [] )
+  | Turn_interrupted ->
+      p.hp_final_message <- None;
+      p.hp_final_message_rendered <- false;
+      p.hp_emit_final_on_shutdown <- false;
+      (Initiate_shutdown, [ "turn interrupted" ])
+
+(* TurnDiffUpdated: render only changes; empty updates are
+   remembered so a restored diff renders again. *)
+let human_turn_diff p diff =
+  let lines =
+    if diff <> p.hp_last_turn_diff && not (trim_is_empty diff) then [ diff ]
+    else []
+  in
+  p.hp_last_turn_diff <- diff;
+  lines
+
+(* TurnStarted: a recovered-but-unrendered message prints now
+   (continuation skips shutdown); per-turn state resets. *)
+let human_turn_started p =
+  let lines =
+    match p.hp_final_message with
+    | Some message when not p.hp_final_message_rendered ->
+        [ render_agent_message message ]
+    | _ -> []
+  in
+  p.hp_final_message <- None;
+  p.hp_final_message_rendered <- false;
+  p.hp_running_mcp <- [];
+  p.hp_last_turn_diff <- "";
+  lines
+
+(* Permission-profile summary (utils/sandbox-summary), over
+   classified entries.  Access: can_write for Write; path kinds
+   mirror FileSystemPath (plain / special / glob). *)
+type summary_access = Summary_read | Summary_write | Summary_deny
+
+type summary_path =
+  | Summary_plain_path of string
+  | Summary_project_roots of string option (* subpath *)
+  | Summary_root
+  | Summary_tmpdir
+  | Summary_slash_tmp
+  | Summary_minimal_or_unknown
+  | Summary_glob
+
+type permission_profile_summary_input =
+  | Profile_disabled
+  | Profile_external of { network_enabled : bool }
+  | Profile_managed of {
+      entries : (summary_path * summary_access) list;
+      network_enabled : bool;
+      full_disk_write : bool;
+    }
+
+let summarize_permission_profile profile ~cwd ~workspace_roots =
+  let network_suffix enabled =
+    if enabled then " (network access enabled)" else ""
+  in
+  match profile with
+  | Profile_disabled -> "danger-full-access"
+  | Profile_external { network_enabled } ->
+      "external-sandbox" ^ network_suffix network_enabled
+  | Profile_managed { entries; network_enabled; full_disk_write } ->
+      if full_disk_write then
+        if network_enabled then "danger-full-access" else "external-sandbox"
+      else
+        let workspace_writable = ref false in
+        let other_writes = ref false in
+        let tmpdir_writable = ref false in
+        let slash_tmp_writable = ref false in
+        List.iter
+          (fun (path, access) ->
+            if access = Summary_write then
+              match path with
+              | Summary_plain_path p ->
+                  if p = cwd then workspace_writable := true
+                  else other_writes := true
+              | Summary_project_roots None -> workspace_writable := true
+              | Summary_project_roots (Some _) -> other_writes := true
+              | Summary_root -> other_writes := true
+              | Summary_tmpdir -> tmpdir_writable := true
+              | Summary_slash_tmp -> slash_tmp_writable := true
+              | Summary_minimal_or_unknown | Summary_glob -> ())
+          entries;
+        (* can_write_path over classified entries: a plain write
+           entry covering the path, project-roots covering cwd
+           and workspace roots, root covering everything; a
+           covering deny entry narrows it back off. *)
+        let covers entry_path path =
+          match entry_path with
+          | Summary_plain_path p ->
+              path = p
+              || (String.length path > String.length p
+                 && String.sub path 0 (String.length p) = p
+                 && (p = "/" || path.[String.length p] = '/'))
+          | Summary_project_roots None ->
+              path = cwd || List.mem path workspace_roots
+          | Summary_project_roots (Some sub) ->
+              List.exists
+                (fun root ->
+                  let base = root ^ "/" ^ sub in
+                  path = base
+                  || (String.length path > String.length base
+                     && String.sub path 0 (String.length base) = base
+                     && path.[String.length base] = '/'))
+                (cwd :: workspace_roots)
+          | Summary_root -> true
+          | Summary_tmpdir | Summary_slash_tmp | Summary_minimal_or_unknown
+          | Summary_glob ->
+              false
+        in
+        let can_write path =
+          List.exists
+            (fun (p, a) -> a = Summary_write && covers p path)
+            entries
+          && not
+               (List.exists
+                  (fun (p, a) -> a = Summary_deny && covers p path)
+                  entries)
+        in
+        let summary =
+          if !workspace_writable && can_write cwd then
+            let writable =
+              [ "workdir" ]
+              @ (if !slash_tmp_writable then [ "/tmp" ] else [])
+              @ (if !tmpdir_writable then [ "$TMPDIR" ] else [])
+              @ List.filter
+                  (fun root -> root <> cwd && can_write root)
+                  workspace_roots
+            in
+            "workspace-write [" ^ String.concat ", " writable ^ "]"
+          else if
+            !workspace_writable || !other_writes || !tmpdir_writable
+            || !slash_tmp_writable
+          then "custom permissions"
+          else "read-only"
+        in
+        summary ^ network_suffix network_enabled
+
+(* config_summary_entries sandbox row: only writable workspace
+   roots are listed (read-only roots filtered by the summary). *)
+let config_summary_sandbox profile ~cwd ~workspace_roots =
+  summarize_permission_profile profile ~cwd ~workspace_roots
+
+(* ---- jsonl processor final-message state ---- *)
+
+type jsonl_processor = {
+  mutable jp_final_message : string option;
+  mutable jp_emit_final_on_shutdown : bool;
+  mutable jp_next_item_id : int;
+}
+
+let jsonl_processor () =
+  { jp_final_message = None; jp_emit_final_on_shutdown = false; jp_next_item_id = 0 }
+
+let jsonl_agent_message_completed p text =
+  p.jp_final_message <- Some text;
+  Running
+
+(* TurnCompleted for jsonl: completed arms final emission
+   (recovering from items like human output); failed and
+   interrupted clear the final message and disarm, so
+   print_final_output never overwrites the last-message file. *)
+let jsonl_turn_completed p ~status ~items =
+  match status with
+  | Turn_in_progress -> Running
+  | Turn_completed ->
+      (match final_message_from_turn_items items with
+      | Some final -> p.jp_final_message <- Some final
+      | None -> ());
+      p.jp_emit_final_on_shutdown <- true;
+      Initiate_shutdown
+  | Turn_failed | Turn_interrupted ->
+      p.jp_final_message <- None;
+      p.jp_emit_final_on_shutdown <- false;
+      Initiate_shutdown
+
+(* Whether print_final_output writes the last-message file. *)
+let jsonl_writes_last_message p = p.jp_emit_final_on_shutdown
+
+(* Runtime warning: non-fatal error item with the next
+   synthetic item id (item_0, item_1, ...). *)
+let jsonl_warning_item_id p =
+  let id = Printf.sprintf "item_%d" p.jp_next_item_id in
+  p.jp_next_item_id <- p.jp_next_item_id + 1;
+  id
+
+(* ---- exec lib.rs small pure helpers ---- *)
+
+(* turn_items_for_thread: items of the matching turn only. *)
+let turn_items_for_thread turns turn_id =
+  match List.find_opt (fun (id, _) -> id = turn_id) turns with
+  | Some (_, items) -> Some items
+  | None -> None
+
+(* should_backfill_turn_completed_items: persisted (non-
+   ephemeral) turn/completed whose items are not Full. *)
+let should_backfill_turn_completed_items ~thread_ephemeral ~is_turn_completed
+    ~items_view_full =
+  is_turn_completed && (not thread_ephemeral) && not items_view_full
+
+(* permission_profile_id_from_active_profile: id only. *)
+let permission_profile_id_from_active_profile ~id = id
+
+let built_in_permission_profile_workspace = ":workspace"
+
+(* canceled_mcp_server_elicitation_response: cancel action;
+   the non-interactive reason meta is attached only for MCP
+   tool-call approvals (codex_approval_kind = mcp_tool_call).
+   Returns the JSON object fields in wire order. *)
+let canceled_mcp_elicitation_response ~approval_kind =
+  let meta =
+    if approval_kind = Some "mcp_tool_call" then
+      Some [ ("codex_approval_cancellation_reason", "non_interactive") ]
+    else None
+  in
+  ("cancel", None, meta)
+
+(* session_configured_from_thread_response: ids must parse as
+   UUIDs (wording per field), live permission profile and
+   reviewer win over the response sandbox, thread source and
+   parent/forked ids are preserved. *)
+type session_configured = {
+  sc_session_id : string;
+  sc_thread_id : string;
+  sc_forked_from_id : string option;
+  sc_parent_thread_id : string option;
+  sc_thread_source : string option;
+  sc_thread_name : string option;
+  sc_model : string;
+  sc_model_provider_id : string;
+  sc_approvals_reviewer : string;
+  sc_permission_profile : string;
+}
+
+let session_configured_from_thread_response ~session_id ~thread_id
+    ~forked_from_id ~parent_thread_id ~thread_source ~thread_name ~model
+    ~model_provider_id ~approvals_reviewer ~permission_profile =
+  let check label value =
+    if is_uuid value then Ok value
+    else Error (Printf.sprintf "%s `%s` is invalid" label value)
+  in
+  let check_opt label = function
+    | None -> Ok None
+    | Some value ->
+        if is_uuid value then Ok (Some value)
+        else Error (Printf.sprintf "%s is invalid" label)
+  in
+  match check "session id" session_id with
+  | Error _ as e -> e
+  | Ok session_id -> (
+      match check "thread id" thread_id with
+      | Error _ as e -> e
+      | Ok thread_id -> (
+          match check_opt "forked-from thread id" forked_from_id with
+          | Error _ as e -> e
+          | Ok forked_from_id -> (
+              match check_opt "parent thread id" parent_thread_id with
+              | Error _ as e -> e
+              | Ok parent_thread_id ->
+                  Ok
+                    {
+                      sc_session_id = session_id;
+                      sc_thread_id = thread_id;
+                      sc_forked_from_id = forked_from_id;
+                      sc_parent_thread_id = parent_thread_id;
+                      sc_thread_source = thread_source;
+                      sc_thread_name = thread_name;
+                      sc_model = model;
+                      sc_model_provider_id = model_provider_id;
+                      sc_approvals_reviewer = approvals_reviewer;
+                      sc_permission_profile = permission_profile;
+                    })))

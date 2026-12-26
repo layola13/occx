@@ -11719,3 +11719,44 @@ backend/pid/cliVersion/appServerVersion skip-None,
 managedCodexVersion null-allowed) so the daemon start
 JSON case runs production semantics.  ococ overlap: none
 found.  New-write share: 100%.
+
+## Unit-test surface expansion round 3: exec output + lib pure (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 106; remaining was 341.  This round pins +48
+executably in codex_cli_unit_exec_output_probes (resident in
+selftest, negative neighbours + parameter differentials):
+event_processor_with_human_output_tests 22/22 (mcp progress
+sanitize/dedup/active-only, turn-diff change-only rendering
+with empty-update memory, final stdout/tty gates, reasoning
+summary-vs-raw, permission-profile summaries incl. writable-
+roots-only config summary, final-message latest-agent/plan
+fallback, turn completed recover/overwrite/preserve and
+failed/interrupted clearing), jsonl 3/4 (failed turn does not
+overwrite the last-message file, runtime warning non-fatal
+error item item_0, mcp result _meta preserved and never bare
+meta), exec lib_tests 23/33 (review targets, prompt decode
+BOM/UTF-16/UTF-32/invalid-UTF8 offsets, stdin context wrap,
+lagged warning, goal completion order, notification filters
+incl. cloud first-start-only, turn items, backfill gate,
+elicitation cancel meta, active profile id, session-configured
+live permissions/source/parent).  Cumulative pinned: 154 of
+447; remaining 293 stay assertion-transcribed only.
+Lion classes: pure/state semantics 48; blocked 10 in cluster
+(jsonl raw-events gap-filling collector not yet in partition,
+tracing/otel pair, resume-lookup + 7 thread-params
+ConfigBuilder/config-track cases), not fake-pinned; oracle
+0.164.0-alpha.9 exec parse-error shape re-confirmed, version
+drift registered, not a true difference.
+Deviation found and fixed (fail-open first):
+should_process_notification accepted any notification for the
+primary thread regardless of turn and unknown notifications;
+upstream drops both and admits cloud turn/started once.
+Fixed to the exact upstream method table (wire names) in
+codex_exec_run_logic.  Missing production surface added:
+sanitize_terminal_text, human/jsonl processor final-message
+state machines, summarize_permission_profile, and the small
+lib helpers above, so cases run production semantics.
+selftest 3,069 checks, 0 failures (dune -j 2, isolated build
+dir + TMPDIR under ~/workspace/.tmp-cache/cli-r3).
+ococ overlap: none found.  New-write share: 100%.
