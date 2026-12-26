@@ -158,6 +158,7 @@
   codex_appserver_fs_decode_production_wiring_semantics
   codex_appserver_account_login_decode_production_wiring_semantics
   codex_appserver_unit_mcp_tool_call_decode_semantics
+  codex_appserver_unit_thread_id_parse_normalize_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

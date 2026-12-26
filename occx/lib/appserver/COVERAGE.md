@@ -8827,3 +8827,44 @@ one unrelated sigterm check flaked once and passed on rerun);
   timing-sensitive update-loop worker socket/sigterm
   check failed under peak concurrent compile load and
   passed on re-run).
+
+## Unit-test transcription round 2 (ThreadId parse/normalize)
+
+- Transcribed semantic-1:1 from upstream
+  protocol/src/thread_id.rs (ThreadId::from_string =
+  Uuid::parse_str, Display lowercase hyphenated),
+  app-server/tests/suite/v2/thread_attachments.rs
+  (uppercase remove, uppercase add + braced remove,
+  invalid identity/cursor rejection) and thread_processor.rs
+  load_thread (parse first, normalized not-found) into
+  `codex_appserver_unit_thread_id_parse_normalize_semantics.ml`.
+  Lion four-class: pure semantic = parse forms/normalize/
+  error wording + attachment outcomes; mock IO = suite
+  tests (mock responses + fake rollouts) as in-process
+  session probes; blocked = websocket multi-client
+  broadcast transport + 14 native census arms (unchanged);
+  implementation detail = uuid parser internals + store SQL.
+- Frozen first: 9 new checks, 6 production failures
+  (attachment add/list/remove uppercase/braced/urn/simple,
+  goal/get uppercase, unknown-id normalized wording,
+  malformed-id invalid-thread-id) plus 1 known timing flake
+  (update-loop worker under load, green on re-run).
+- Fixes: strict uuid forms (braced accepted; misplaced
+  hyphens and urn:uuid:+simple rejected), Store.find/remove
+  parsed-equality lookup, thread_of/with_thread_missing
+  parse-then-lookup with normalized wording, attachment
+  add/list/remove normalize before lookup/cursor/notify,
+  goal set/clear parse first, mcp tool/call not-found
+  normalized, catalog normalize delegates.  One stale pin
+  corrected to a well-formed unknown uuid (upstream
+  load_thread rejects the malformed id as invalid thread
+  id; assertion semantics unchanged).
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1654 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/utest-appserver2).
+- Remaining: arms that print raw threadId in not-found
+  wordings outside the load_thread/attachment/goal/mcp
+  paths above; uuid error wording for braced/urn inner
+  positions unverified against the crate; websocket
+  multi-client broadcast stays blocked-live.

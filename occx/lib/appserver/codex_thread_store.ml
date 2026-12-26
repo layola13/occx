@@ -567,9 +567,20 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       environment_selection = None;
     }
 
-let find store id = Hashtbl.find_opt store.threads id
+(* ThreadId equality is on the parsed uuid (unit-test round
+   2): any accepted form (uppercase/braced/urn/simple) names
+   the stored lowercase hyphenated id; a malformed id simply
+   misses, parse-error wording stays with the caller. *)
+let normalized_id id =
+  Option.value
+    (Codex_appserver_unit_thread_id_parse_normalize_semantics
+     .normalized id)
+    ~default:id
+
+let find store id = Hashtbl.find_opt store.threads (normalized_id id)
 
 let remove store id =
+  let id = normalized_id id in
   let existed = Hashtbl.mem store.threads id in
   Hashtbl.remove store.threads id;
   store.order <- List.filter (fun x -> x <> id) store.order;

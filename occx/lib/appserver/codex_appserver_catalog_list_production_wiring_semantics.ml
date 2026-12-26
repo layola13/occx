@@ -354,23 +354,5 @@ let hooks_mode ~thread_id ~cwds =
    digits once hyphens are removed; the caller reports the
    parse error wording. *)
 let normalize_thread_id thread_id =
-  let body =
-    if
-      String.length thread_id >= 9
-      && String.sub thread_id 0 9 = "urn:uuid:"
-    then String.sub thread_id 9 (String.length thread_id - 9)
-    else thread_id
-  in
-  let hex =
-    String.concat "" (String.split_on_char '-' body)
-    |> String.lowercase_ascii
-  in
-  let is_hex c =
-    (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')
-  in
-  if String.length hex = 32 && String.for_all is_hex hex then
-    Some
-      (Printf.sprintf "%s-%s-%s-%s-%s" (String.sub hex 0 8)
-         (String.sub hex 8 4) (String.sub hex 12 4)
-         (String.sub hex 16 4) (String.sub hex 20 12))
-  else None
+  Codex_appserver_unit_thread_id_parse_normalize_semantics
+  .normalized thread_id

@@ -58,6 +58,8 @@ module Unit_params_wiring =
   Codex_appserver_unit_empty_params_memory_read_production_wiring_semantics
 module Config_write_wiring =
   Codex_appserver_config_write_production_wiring_semantics
+module Thread_id_wiring =
+  Codex_appserver_unit_thread_id_parse_normalize_semantics
 module Project_section_wiring =
   Codex_appserver_project_section_decode_production_wiring_semantics
 module Fs_decode_wiring =
@@ -510,9 +512,16 @@ let thread_of ctx params =
   match str_field params "threadId" with
   | None -> Error "missing field `threadId`"
   | Some id -> (
-      match Store.find ctx.store id with
-      | Some thread -> Ok thread
-      | None -> Error (Printf.sprintf "thread not found: %s" id))
+      (* load_thread (unit-test round 2): parse first, lookup
+         and not-found wording on the normalized id *)
+      match Thread_id_wiring.parse_thread_id id with
+      | Error message -> Error message
+      | Ok normalized -> (
+          match Store.find ctx.store normalized with
+          | Some thread -> Ok thread
+          | None ->
+              Error
+                (Printf.sprintf "thread not found: %s" normalized)))
 
 let with_thread ctx id params f =
   match thread_of ctx params with
@@ -527,9 +536,12 @@ let with_thread_missing ctx id params missing f =
   match str_field params "threadId" with
   | None -> invalid id "missing field `threadId`"
   | Some thread_id -> (
-      match Store.find ctx.store thread_id with
-      | Some thread -> f thread
-      | None -> invalid id (missing thread_id))
+      match Thread_id_wiring.parse_thread_id thread_id with
+      | Error message -> invalid id message
+      | Ok normalized -> (
+          match Store.find ctx.store normalized with
+          | Some thread -> f thread
+          | None -> invalid id (missing normalized)))
 
 (* Ephemeral gates (fix round 12, oracle fresh-home probes):
    goal/queue/section arms reject ephemeral threads with
@@ -550,42 +562,11 @@ let ephemeral_queue_error thread =
    thread/memoryMode/set): non-hex characters report the first
    offending character with its 1-based position *)
 let thread_id_parse_error thread_id =
-  let hex c =
-    (c >= '0' && c <= '9')
-    || (c >= 'a' && c <= 'f')
-    || (c >= 'A' && c <= 'F')
-  in
-  let body =
-    if
-      String.length thread_id >= 9
-      && String.sub thread_id 0 9 = "urn:uuid:"
-    then String.sub thread_id 9 (String.length thread_id - 9)
-    else thread_id
-  in
-  let rec scan i =
-    if i >= String.length body then None
-    else if hex body.[i] || body.[i] = '-' then scan (i + 1)
-    else
-      Some
-        (Printf.sprintf
-           "invalid thread id: invalid character: expected an \
-            optional prefix of `urn:uuid:` followed by \
-            [0-9a-fA-F-], found `%c` at %d"
-           body.[i] (i + 1))
-  in
-  match scan 0 with
-  | Some _ as error -> error
-  | None ->
-      let stripped =
-        String.concat "" (String.split_on_char '-' body)
-      in
-      if String.length stripped = 32 then None
-      else
-        Some
-          (Printf.sprintf
-             "invalid thread id: invalid length: expected length \
-              36 for hyphenated format, found %d"
-             (String.length body))
+  Thread_id_wiring.parse_error thread_id
+
+let normalized_thread_id thread_id =
+  Option.value (Thread_id_wiring.normalized thread_id)
+    ~default:thread_id
 
 (* Catalog list thread load (deepening72): ThreadId parse
    first, then the store lookup under the normalized
@@ -2131,6 +2112,7 @@ let thread_attachment_add ctx id params =
           match thread_id_parse_error thread_id with
           | Some message -> invalid_params id message
           | None -> (
+              let thread_id = normalized_thread_id thread_id in
               match Store.find ctx.store thread_id with
               | None ->
                   invalid_params id
@@ -2192,6 +2174,7 @@ let thread_attachment_list ctx id params =
   match thread_id_parse_error thread_id with
   | Some message -> invalid_params id message
   | None -> (
+      let thread_id = normalized_thread_id thread_id in
       let limit =
         Attachment_wiring.clamp_limit (int_field params "limit")
       in
@@ -2356,6 +2339,7 @@ let thread_attachment_remove ctx id params =
       match thread_id_parse_error thread_id with
       | Some message -> invalid_params id message
       | None -> (
+          let thread_id = normalized_thread_id thread_id in
           match Store.find ctx.store thread_id with
           | None ->
               invalid_params id
@@ -3803,11 +3787,18 @@ let dispatch ctx id wire raw_params =
       match Queue_goal_wiring.goal_set_of_params params with
       | Error message -> invalid id message
       | Ok input -> (
+          match
+            thread_id_parse_error
+              input.Queue_goal_wiring.goal_thread_id
+          with
+          | Some message -> invalid id message
+          | None -> (
           match Store.find ctx.store input.Queue_goal_wiring.goal_thread_id with
           | None ->
               invalid id
                 (Printf.sprintf "thread not found: %s"
-                   input.Queue_goal_wiring.goal_thread_id)
+                   (normalized_thread_id
+                      input.Queue_goal_wiring.goal_thread_id))
           | Some thread ->
               if thread.Store.ephemeral then
                 invalid id (ephemeral_goal_error thread)
@@ -3925,7 +3916,7 @@ let dispatch ctx id wire raw_params =
                                       ( "goal",
                                         Store.goal_json thread.Store.id
                                           goal );
-                                    ]))))))
+                                    ])))))))
   | "thread/goal/get" -> (
       (* strict decode (deepening88): threadId required String
          before load, as goal/clear already decoded; a
@@ -3949,10 +3940,14 @@ let dispatch ctx id wire raw_params =
       match Queue_goal_wiring.goal_clear_of_params params with
       | Error message -> invalid id message
       | Ok thread_id -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
           match Store.find ctx.store thread_id with
           | None ->
               invalid id
-                (Printf.sprintf "thread not found: %s" thread_id)
+                (Printf.sprintf "thread not found: %s"
+                   (normalized_thread_id thread_id))
           | Some thread ->
               if thread.Store.ephemeral then
                 invalid id (ephemeral_goal_error thread)
@@ -3965,7 +3960,7 @@ let dispatch ctx id wire raw_params =
                   ctx.notify "thread/goal/cleared"
                     (J.Object
                        [ ("threadId", J.String thread.Store.id) ])
-                else []))
+                else [])))
   | "thread/queue/add" | "thread/queue/list"
   | "thread/queue/update" | "thread/queue/delete"
   | "thread/queue/reorder" | "thread/queue/start" -> (
@@ -8239,7 +8234,8 @@ let dispatch ctx id wire raw_params =
           match Store.find ctx.store p.Unit_mcp_wiring.thread_id with
           | None ->
               invalid id
-                (Printf.sprintf "thread not found: %s" p.Unit_mcp_wiring.thread_id)
+                (Printf.sprintf "thread not found: %s"
+                   (normalized_thread_id p.Unit_mcp_wiring.thread_id))
           | Some _ -> (
           match
             Hashtbl.find_opt ctx.mcp_registry.Mcp_client.clients p.Unit_mcp_wiring.server

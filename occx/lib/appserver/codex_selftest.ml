@@ -30657,7 +30657,7 @@ for line in sys.stdin:
    let unknown_thread =
      feed session
        (Printf.sprintf
-          {|{"id":18,"method":"thread/approveGuardianDeniedAction","params":{"threadId":"missing-thread","event":%s}}|}
+          {|{"id":18,"method":"thread/approveGuardianDeniedAction","params":{"threadId":"01984de2-8f74-7c91-a3b2-5c5e937cf318","event":%s}}|}
           valid_event)
    in
    check "approveGuardianDeniedAction rejects unknown thread"
@@ -36317,6 +36317,159 @@ for line in sys.stdin:
       before lookup"
      (any_tc "invalid thread id" bad_thread
       && any_tc "thread not found" unknown_thread));
+
+  (* unit-test round 2 (appserver): ThreadId parse/normalize
+     semantic 1:1 (thread_attachments.rs uppercase/braced
+     ids, load_thread parse-then-lookup); assertions frozen
+     before the wiring fix *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_unit_thread_id_parse_normalize_semantics
+   in
+   let contains_tid needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_tid needle lines = List.exists (contains_tid needle) lines in
+   let tid = "01984de2-8f74-7c91-a3b2-5c5e937cf318" in
+   check "unit tid blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 4);
+   check "unit tid parse accepts hyphenated/simple/urn/braced/upper"
+     (M.parse_thread_id tid = Ok tid
+      && M.parse_thread_id (String.uppercase_ascii tid) = Ok tid
+      && M.parse_thread_id "01984de28f747c91a3b25c5e937cf318"
+         = Ok tid
+      && M.parse_thread_id ("urn:uuid:" ^ String.uppercase_ascii tid)
+         = Ok tid
+      && M.parse_thread_id ("{" ^ String.uppercase_ascii tid ^ "}")
+         = Ok tid);
+   check "unit tid parse rejects misplaced hyphen and urn-simple"
+     ((match
+        M.parse_thread_id "01984de2-8f74-7c91-a3b25-c5e937cf318"
+      with
+      | Error message -> contains_tid "invalid character" message
+      | Ok _ -> false)
+     && (match
+           M.parse_thread_id
+             "urn:uuid:01984de28f747c91a3b25c5e937cf318"
+         with
+         | Error message -> contains_tid "invalid length" message
+         | Ok _ -> false)
+     && (match M.parse_thread_id "not-a-thread-id" with
+         | Error message ->
+             contains_tid "invalid thread id:" message
+         | Ok _ -> false));
+   let home_tid =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-tid-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_tid 0o755 with Unix.Unix_error _ -> ());
+   let session_tid =
+     S.create_session { S.default_config with codex_home = home_tid }
+   in
+   ignore
+     (feed session_tid
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-tid","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_tid {|{"method":"initialized"}|});
+   let rpc_tid id method_ params =
+     feed session_tid
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let started_tid =
+     rpc_tid 2 "thread/start"
+       (Printf.sprintf {|{"cwd":"%s"}|} home_tid)
+   in
+   let live_tid =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started_tid
+     |> Option.value ~default:""
+   in
+   let upper_tid = String.uppercase_ascii live_tid in
+   let add_upper =
+     rpc_tid 3 "thread/attachment/add"
+       (Printf.sprintf
+          {|{"threadId":"%s","attachmentType":"note","identityKey":"k1","payload":{"v":1}}|}
+          upper_tid)
+   in
+   check
+     "unit tid attachment/add uppercase id creates, notify \
+      lowercase"
+     (live_tid <> ""
+      && any_tid {|"outcome":"created"|} add_upper
+      && any_tid
+           (Printf.sprintf {|"threadId":"%s"|} live_tid)
+           add_upper
+      && not (any_tid upper_tid add_upper));
+   let list_braced =
+     rpc_tid 4 "thread/attachment/list"
+       (Printf.sprintf {|{"threadId":"{%s}"}|} upper_tid)
+   in
+   check "unit tid attachment/list braced id finds the row"
+     (any_tid {|"identityKey":"k1"|} list_braced);
+   let remove_urn =
+     rpc_tid 5 "thread/attachment/remove"
+       (Printf.sprintf
+          {|{"threadId":"urn:uuid:%s","attachmentType":"note","identityKey":"k1"}|}
+          upper_tid)
+   in
+   let list_simple =
+     rpc_tid 6 "thread/attachment/list"
+       (Printf.sprintf {|{"threadId":"%s"}|}
+          (String.concat "" (String.split_on_char '-' live_tid)))
+   in
+   check
+     "unit tid attachment/remove urn id deletes, simple list \
+      empty"
+     (any_tid {|"operation":"deleted"|} remove_urn
+      && any_tid
+           (Printf.sprintf {|"threadId":"%s"|} live_tid)
+           remove_urn
+      && any_tid {|"data":[]|} list_simple);
+   let goal_upper =
+     rpc_tid 7 "thread/goal/get"
+       (Printf.sprintf {|{"threadId":"%s"}|} upper_tid)
+   in
+   check "unit tid goal/get uppercase id loads the thread"
+     (any_tid {|"goal":null|} goal_upper);
+   let unknown_upper =
+     rpc_tid 8 "thread/goal/get"
+       {|{"threadId":"01984DE2-8F74-7C91-A3B2-5C5E937CF318"}|}
+   in
+   check
+     "negative probe unit tid unknown id not-found prints \
+      normalized"
+     (any_tid
+        "thread not found: 01984de2-8f74-7c91-a3b2-5c5e937cf318"
+        unknown_upper);
+   let malformed_goal =
+     rpc_tid 9 "thread/goal/get" {|{"threadId":"not-a-thread-id"}|}
+   in
+   check
+     "negative probe unit tid malformed id is invalid thread \
+      id, not not-found"
+     (any_tid "invalid thread id:" malformed_goal
+      && not (any_tid "thread not found" malformed_goal)));
+
 
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
