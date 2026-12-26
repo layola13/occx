@@ -8868,3 +8868,61 @@ one unrelated sigterm check flaked once and passed on rerun);
   paths above; uuid error wording for braced/urn inner
   positions unverified against the crate; websocket
   multi-client broadcast stays blocked-live.
+
+## Unit-test transcription round 3 (turn lifecycle decode + approval wire)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 cases gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader).  All 14
+  stay blocked (13 windows / 1 macOS), none fake-converted;
+  re-scan each arm on a native windows/macOS host, convert
+  only then.
+- Transcribed semantic-1:1 from upstream
+  app-server-protocol v2/turn.rs (TurnStartParams /
+  TurnSteerParams / TurnInterruptParams / UserInput /
+  AdditionalContextEntry / CyberAccessProgram), v2/shared.rs
+  (AskForApproval, ApprovalsReviewer), v2/permissions.rs
+  (SandboxPolicy) and bespoke_event_handling.rs approval
+  response mapping into
+  `codex_appserver_unit_turn_lifecycle_decode_semantics.ml`,
+  reusing the round-81 settings validators.  Lion
+  four-class: pure semantic = serde decode of the three
+  turn arms + approval decision wire; mock IO = in-process
+  session probes; blocked = live model execution behind a
+  valid turn/start + 14 native census arms; implementation
+  detail = serde error positions.
+- Fail-open fixed in production: handle_turn_start read the
+  sticky overrides off raw params, so wrong-typed or
+  unknown-variant approvalPolicy / approvalsReviewer /
+  sandboxPolicy / permissions / cwd / environments was
+  silently dropped and the turn executed under the previous
+  approval/sandbox settings; wrong-typed threadId /
+  expectedTurnId / turnId / clientUserMessageId / model /
+  input items / additionalContext / metadata maps /
+  disabledPluginIds entries conflated with missing or
+  dropped; non-object params collapsed to {}.  All three
+  arms now decode strictly in codex_server.ml before thread
+  load, sticky override application or turn execution.
+  On the approval wire, amendment_command filter_map-dropped
+  non-string words, approving ["git",42] as ["git"]; it now
+  returns Invalid (upstream Vec<String> decode failure
+  fails the approval), decline/cancel stay distinct.
+  toolOutput.output/kind inner shapes and outputSchema
+  (any JSON) stay behind these decisions; ococ overlap
+  registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 7 new checks incl. production negative probes
+  (blocked registry, granular + serviceTier-null decode,
+  amendment non-string word Invalid, 11 malformed
+  turn/start overrides reject with no turn executing,
+  wrong-typed input/threadId type errors, steer/interrupt
+  wrong-typed ids, valid start still executes under the
+  original sticky untrusted/read-only//tmp); full appserver
+  selftest 1661 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/utest-appserver3).

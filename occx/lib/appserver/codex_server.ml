@@ -2331,7 +2331,7 @@ let additional_context_error params =
           | Error message -> Some message)
       | Some _ -> None)
 
-let handle_turn_start session id params =
+let handle_turn_start_decoded session id params =
   match P.turn_start_params_of_json params with
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
@@ -2460,7 +2460,7 @@ let handle_turn_start session id params =
           @ rest)
 
 
-let handle_turn_steer session id params =
+let handle_turn_steer_decoded session id params =
   match P.turn_steer_params_of_json params with
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
@@ -2517,7 +2517,7 @@ let handle_turn_steer session id params =
               ])
       | None -> thread_not_found id p.P.thread_id)
 
-let handle_turn_interrupt session id params =
+let handle_turn_interrupt_decoded session id params =
   match P.turn_interrupt_params_of_json params with
   | Error err ->
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
@@ -2571,6 +2571,44 @@ let handle_turn_interrupt session id params =
                     (R.invalid_request "no active turn to interrupt");
                 ])
       | None -> thread_not_found id p.P.thread_id)
+
+(* Unit-test round 3: strict TurnStart/Steer/InterruptParams
+   decode (serde derive upstream) before thread load, sticky
+   approval/sandbox overrides or turn execution; a malformed
+   approvalPolicy/sandboxPolicy/cwd/environments rejects
+   instead of executing under the previous settings. *)
+let turn_decode_gate decode params =
+  match decode params with
+  | Ok () -> None
+  | Error err ->
+      Some (R.invalid_request ("Invalid request: " ^ err))
+
+let handle_turn_start session id params =
+  match
+    turn_decode_gate
+      Codex_appserver_unit_turn_lifecycle_decode_semantics
+      .turn_start_of_raw params
+  with
+  | Some err -> [ respond_error id err ]
+  | None -> handle_turn_start_decoded session id params
+
+let handle_turn_steer session id params =
+  match
+    turn_decode_gate
+      Codex_appserver_unit_turn_lifecycle_decode_semantics
+      .turn_steer_of_raw params
+  with
+  | Some err -> [ respond_error id err ]
+  | None -> handle_turn_steer_decoded session id params
+
+let handle_turn_interrupt session id params =
+  match
+    turn_decode_gate
+      Codex_appserver_unit_turn_lifecycle_decode_semantics
+      .turn_interrupt_of_raw params
+  with
+  | Some err -> [ respond_error id err ]
+  | None -> handle_turn_interrupt_decoded session id params
 
 let handle_model_list session id params =
   let p = P.model_list_params_of_json params in

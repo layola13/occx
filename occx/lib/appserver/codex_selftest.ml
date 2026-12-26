@@ -36471,6 +36471,256 @@ for line in sys.stdin:
       && not (any_tid "thread not found" malformed_goal)));
 
 
+  (* unit-test round 3 (appserver): turn lifecycle decode +
+     approval-channel wire semantic 1:1; malformed sticky
+     approval/sandbox overrides reject instead of executing
+     under the previous settings *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_unit_turn_lifecycle_decode_semantics
+   in
+   let module AC =
+     Codex_appserver.Codex_appserver_client_approval_channel
+   in
+   let contains_tl needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_tl needle lines = List.exists (contains_tl needle) lines in
+   let err_tl = function Error message -> message | Ok () -> "" in
+   check "unit turn blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 5);
+   check "unit turn decode granular/serviceTier-null ok, cyber bogus rejects"
+     (M.turn_start_of_raw
+        (Some
+           (J.Object
+              [
+                ("threadId", J.String "t");
+                ( "input",
+                  J.Array
+                    [
+                      J.Object
+                        [
+                          ("type", J.String "text");
+                          ("text", J.String "hi");
+                        ];
+                    ] );
+                ( "approvalPolicy",
+                  J.Object
+                    [
+                      ( "granular",
+                        J.Object
+                          [
+                            ("sandbox_approval", J.Bool true);
+                            ("rules", J.Bool false);
+                            ("mcp_elicitations", J.Bool true);
+                          ] );
+                    ] );
+                ("serviceTier", J.Null);
+              ]))
+      = Ok ()
+      && contains_tl "unknown variant `bogus` for `cyberAccessProgram`"
+           (err_tl
+              (M.turn_start_of_raw
+                 (Some
+                    (J.Object
+                       [
+                         ("threadId", J.String "t");
+                         ("input", J.Array []);
+                         ("cyberAccessProgram", J.String "bogus");
+                       ])))));
+   check
+     "negative probe approval amendment non-string word is Invalid, \
+      never a shorter approval"
+     (AC.parse_command_decision
+        (J.Object
+           [
+             ( "decision",
+               J.Object
+                 [
+                   ( "acceptWithExecpolicyAmendment",
+                     J.Object
+                       [
+                         ( "execpolicyAmendment",
+                           J.Object
+                             [
+                               ( "command",
+                                 J.Array
+                                   [ J.String "git"; J.Number "42" ] );
+                             ] );
+                       ] );
+                 ] );
+           ])
+      = AC.Invalid
+      && AC.parse_command_decision
+           (J.Object
+              [
+                ( "decision",
+                  J.Object
+                    [
+                      ( "acceptWithExecpolicyAmendment",
+                        J.Object
+                          [
+                            ( "execpolicyAmendment",
+                              J.Object
+                                [
+                                  ( "command",
+                                    J.Array
+                                      [
+                                        J.String "git";
+                                        J.String "status";
+                                      ] );
+                                ] );
+                          ] );
+                    ] );
+              ])
+         = AC.Accept_with_amendment [ "git"; "status" ]
+      && AC.parse_command_decision
+           (J.Object [ ("decision", J.String "decline") ])
+         = AC.Decline
+      && AC.parse_command_decision
+           (J.Object [ ("decision", J.String "cancel") ])
+         = AC.Cancel);
+   let home_tl =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-tl-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_tl 0o755 with Unix.Unix_error _ -> ());
+   let captured_tl = ref [] in
+   let session_tl =
+     S.create_session { S.default_config with codex_home = home_tl }
+   in
+   session_tl.S.store.Store.core <-
+     Adapter.core_hook_of_runner
+       (fun ~thread_id:_ ~turn_id ~cwd ~sandbox_policy
+            ~approval_policy ~input:_ ~on_text_delta:_ ->
+         captured_tl :=
+           ( turn_id,
+             cwd,
+             AC.sandbox_mode_of_policy sandbox_policy,
+             AC.approval_policy_of_json approval_policy )
+           :: !captured_tl;
+         Ok
+           {
+             Adapter.text = "ok";
+             output_items = [];
+             usage = None;
+             response_id = None;
+           });
+   ignore
+     (feed session_tl
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-tl","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_tl {|{"method":"initialized"}|});
+   let rpc_tl id method_ params =
+     feed session_tl
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let started_tl =
+     rpc_tl 2 "thread/start"
+       {|{"sandbox":"read-only","approvalPolicy":"untrusted","cwd":"/tmp"}|}
+   in
+   let live_tl =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started_tl
+     |> Option.value ~default:""
+   in
+   let bad_starts =
+     List.mapi
+       (fun index extra ->
+         rpc_tl (10 + index) "turn/start"
+           (Printf.sprintf
+              {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],%s}|}
+              live_tl extra))
+       [
+         {|"approvalPolicy":"bogus"|};
+         {|"approvalPolicy":42|};
+         {|"sandboxPolicy":{"type":"bogus"}|};
+         {|"sandboxPolicy":"readOnly"|};
+         {|"cwd":42|};
+         {|"approvalsReviewer":"bogus"|};
+         {|"environments":"x"|};
+         {|"disabledPluginIds":[42]|};
+         {|"clientUserMessageId":42|};
+         {|"serviceTier":42|};
+         {|"additionalContext":{"k":{"value":42,"kind":"untrusted"}}|};
+       ]
+   in
+   check
+     "negative probe malformed turn/start overrides reject, no turn \
+      executes"
+     (live_tl <> ""
+      && List.for_all
+           (fun lines ->
+             any_tl "Invalid request" lines
+             && not (any_tl {|"method":"turn/started"|} lines))
+           bad_starts
+      && !captured_tl = []);
+   let bad_input =
+     rpc_tl 30 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":42}]}|}
+          live_tl)
+   in
+   let bad_thread =
+     rpc_tl 31 "turn/start"
+       {|{"threadId":42,"input":[{"type":"text","text":"hi"}]}|}
+   in
+   check
+     "negative probe turn/start wrong-typed input/threadId are type \
+      errors, not missing"
+     (any_tl "expected a string" bad_input
+      && any_tl "expected a string" bad_thread
+      && not (any_tl "missing field" bad_thread)
+      && !captured_tl = []);
+   let bad_steer =
+     rpc_tl 32 "turn/steer"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"expectedTurnId":42}|}
+          live_tl)
+   in
+   let bad_interrupt =
+     rpc_tl 33 "turn/interrupt"
+       (Printf.sprintf {|{"threadId":"%s","turnId":42}|} live_tl)
+   in
+   check
+     "negative probe turn/steer+interrupt wrong-typed ids reject at \
+      decode"
+     (any_tl "expected a string" bad_steer
+      && not (any_tl "no active turn" bad_steer)
+      && any_tl "expected a string" bad_interrupt
+      && not (any_tl "no active turn" bad_interrupt));
+   ignore
+     (rpc_tl 34 "turn/start"
+        (Printf.sprintf
+           {|{"threadId":"%s","input":[{"type":"text","text":"hi"}]}|}
+           live_tl));
+   check
+     "unit turn valid start still executes under original sticky \
+      approval/sandbox/cwd"
+     (match !captured_tl with
+      | [ (_, "/tmp", Some "read-only", Some `Untrusted) ] -> true
+      | _ -> false));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

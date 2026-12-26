@@ -60,12 +60,17 @@ let amendment_command fields =
   | Some amendment -> (
       match J.find "command" amendment with
       | Some (J.Array words) ->
-          let words =
-            List.filter_map
-              (function J.String w -> Some w | _ -> None)
-              words
+          (* Vec<String> decode upstream: a non-string word
+             fails the whole response (approval fails), it is
+             never dropped into a shorter approved amendment *)
+          let rec collect acc = function
+            | [] -> Some (List.rev acc)
+            | J.String w :: rest -> collect (w :: acc) rest
+            | _ :: _ -> None
           in
-          if words = [] then Invalid else Accept_with_amendment words
+          (match collect [] words with
+          | Some (_ :: _ as words) -> Accept_with_amendment words
+          | _ -> Invalid)
       | _ -> Invalid)
   | None -> Invalid
 
