@@ -9083,3 +9083,49 @@ text occurrence surface + census registry; 646
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Buffer-text occurrence round two, closed (tui line, 2026-12-26)
+
+Completeness deepening round eighty-two.  Second
+and final chunk of the buffer-text occurrence census
+opened round eighty-one (denominator 1,404
+occurrences in 258 files across 29 kind::head pairs,
+regex (?<![A-Za-z0-9_])(Text|Buffer|Frame|Borders|
+Direction|Margin|Position|Size)::([A-Za-z_]+) in .rs
+files under upstream codex-rs/tui at 52baeae, path-
+component order): occurrences 701..1,404 embodied
+(src/markdown_render_tests.rs:146 Text::default ..
+src/ui_tree_tests.rs:2422 Size::new; Buffer 317,
+Size 197, Position 92, Text 57, Direction 34, Frame
+6, Borders 1; Buffer::empty 313, Size::new 192,
+Position::Reading 56) across 76 files in
+codex_buffer_text_occurrence_markdown_render_to_
+ui_tree_surface (839 lines), each entry carrying
+source, line, kind, head and trimmed source line.
+Census registry pins updated: embodied 1,404,
+residual 0 of 1,404; sequence closed.  Kept separate
+from the cleared inline-test, attribute, key-code,
+AppEvent, render-style and widget-layout sequences;
+no cross-track sums.  No new census opened this
+round.
+
+Production deviation fixed in
+Codex_startup_reply_reasoning_model_usage_surface
+strip_ide_prefix against async_question_reply.rs
+lines 71 and 75: both the whole-text trim and the
+request trim after the last IDE context marker are
+Rust str::trim (Unicode White_Space), where the
+replica used OCaml String.trim (ASCII whitespace
+only) -- so NBSP/ideographic-space padding kept the
+IDE prefix from matching at all and survived around
+the extracted request and around plain text.  Both
+now use Codex_markdown_table_render.trim_whitespace.
+Negative probes pin the padded IDE-prefix journey,
+the padded plain text, the whitespace-only empty
+result and the missing-marker None gate.  Working
+spinner, approval overlay and bottom-pane semantics
+untouched.  selftest +1 check (buffer text
+occurrence markdown render ui tree surface; 647
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.

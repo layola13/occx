@@ -5177,6 +5177,9 @@ let () =
   check "buffer text occurrence analytics mouse markdown render surface"
     Codex_buffer_text_occurrence_analytics_mouse_to_markdown_render_surface
     .buffer_text_analytics_mouse_markdown_render_pin;
+  check "buffer text occurrence markdown render ui tree surface"
+    Codex_buffer_text_occurrence_markdown_render_to_ui_tree_surface
+    .buffer_text_markdown_render_ui_tree_pin;
   check "buffer text occurrence census registry pins"
     Codex_buffer_text_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

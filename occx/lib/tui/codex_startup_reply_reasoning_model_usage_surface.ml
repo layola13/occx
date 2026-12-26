@@ -215,11 +215,16 @@ let reply_question_title question =
 
 (* Parse: only complete envelopes, optionally after the
    standard IDE context prefix (split at the last request
-   marker); one or many replies, never empty. *)
+   marker); one or many replies, never empty.  Both
+   trims are Rust str::trim (Unicode White_Space,
+   async_question_reply.rs lines 71 and 75), not OCaml
+   String.trim (ASCII only). *)
 let strip_ide_prefix text =
   let prefix = "# Context from my IDE setup:\n" in
   let marker = "\n## My request for Codex:\n" in
-  let trimmed = String.trim text in
+  let trimmed =
+    Codex_markdown_table_render.trim_whitespace text
+  in
   if String.length trimmed >= String.length prefix
      && String.sub trimmed 0 (String.length prefix) = prefix
   then
@@ -233,7 +238,7 @@ let strip_ide_prefix text =
     in
     Option.map
       (fun i ->
-        String.trim
+        Codex_markdown_table_render.trim_whitespace
           (String.sub trimmed (i + String.length marker)
              (String.length trimmed - i - String.length marker)))
       (last_index 0 None)
