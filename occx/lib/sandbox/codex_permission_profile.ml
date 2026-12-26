@@ -767,6 +767,32 @@ let special_to_string = function
   | L.Inherited_metadata src -> ":inherited_metadata/" ^ src
   | L.Unknown_special s -> s
 
+(* FileSystemSpecialPath serde (permissions.rs): internally
+   tagged by "kind", snake_case; subpath/source/path fields
+   only where the variant carries them.  Unit-test round 15:
+   the previous body emitted the config token string
+   (":root") as the value, which upstream deserialize
+   rejects. *)
+let special_to_json = function
+  | L.Root -> J.JObject [ ("kind", J.JString "root") ]
+  | L.Minimal -> J.JObject [ ("kind", J.JString "minimal") ]
+  | L.Project_roots subpath ->
+      J.JObject
+        ([ ("kind", J.JString "project_roots") ]
+        @
+        match subpath with
+        | Some sub -> [ ("subpath", J.JString sub) ]
+        | None -> [])
+  | L.Tmpdir -> J.JObject [ ("kind", J.JString "tmpdir") ]
+  | L.Slash_tmp -> J.JObject [ ("kind", J.JString "slash_tmp") ]
+  | L.Inherited_metadata source ->
+      J.JObject
+        [ ("kind", J.JString "inherited_metadata");
+          ("source", J.JString source) ]
+  | L.Unknown_special path ->
+      J.JObject
+        [ ("kind", J.JString "unknown"); ("path", J.JString path) ]
+
 let entry_to_json (e : L.fs_entry) : J.json =
   let path =
     match e.L.path with
@@ -777,8 +803,7 @@ let entry_to_json (e : L.fs_entry) : J.json =
           [ ("type", J.JString "glob_pattern"); ("pattern", J.JString p) ]
     | L.Fs_special s ->
         J.JObject
-          [ ("type", J.JString "special");
-            ("value", J.JString (special_to_string s)) ]
+          [ ("type", J.JString "special"); ("value", special_to_json s) ]
   in
   J.JObject
     [ ("path", path); ("access", J.JString (access_to_string e.L.access)) ]
@@ -854,7 +879,42 @@ let entry_of_json json =
           | Some (J.JString "glob_pattern"), _, Some (J.JString p), _ ->
               Some (entry (L.Fs_glob p) access)
           | Some (J.JString "special"), _, _, Some (J.JString v) ->
+              (* occx-persisted legacy token spelling. *)
               Some (entry (L.Fs_special (special_of_string v)) access)
+          | Some (J.JString "special"), _, _, Some (J.JObject _ as value) -> (
+              match json_field value "kind" with
+              | Some (J.JString "root") ->
+                  Some (entry (L.Fs_special L.Root) access)
+              | Some (J.JString "minimal") ->
+                  Some (entry (L.Fs_special L.Minimal) access)
+              | Some (J.JString "project_roots") ->
+                  let subpath =
+                    match json_field value "subpath" with
+                    | Some (J.JString sub) -> Some sub
+                    | _ -> None
+                  in
+                  Some
+                    (entry (L.Fs_special (L.Project_roots subpath)) access)
+              | Some (J.JString "tmpdir") ->
+                  Some (entry (L.Fs_special L.Tmpdir) access)
+              | Some (J.JString "slash_tmp") ->
+                  Some (entry (L.Fs_special L.Slash_tmp) access)
+              | Some (J.JString "inherited_metadata") -> (
+                  match json_field value "source" with
+                  | Some (J.JString source) ->
+                      Some
+                        (entry
+                           (L.Fs_special (L.Inherited_metadata source))
+                           access)
+                  | _ -> None)
+              | Some (J.JString "unknown") -> (
+                  match json_field value "path" with
+                  | Some (J.JString path) ->
+                      Some
+                        (entry (L.Fs_special (L.Unknown_special path))
+                           access)
+                  | _ -> None)
+              | _ -> None)
           | _ -> None))
   | _ -> None
 

@@ -10450,3 +10450,74 @@ TMPDIR=~/workspace/.tmp-cache/ut14-sandbox dune build -j2
 --build-dir ~/workspace/.tmp-cache/ut14-sandbox-build selftest
 exe green; selftest 1107 checks all pass (1070 + 36 new + 1
 count), probes 783/783 blocked.  No push (integrator).
+
+Unit-test fifteenth round (2026-12-27, sandbox line): machine
+recount first -- windows-sandbox-rs 49 absent by name
+(round-14 registry; recount over the reference tree finds
+295 test fns, the 49 absent set unchanged).  New
+codex_sandbox_unit_test_windows_residual_semantics.ml (38)
+plus codex_sandbox_unit_test_spawn_prep_semantics.ml (8)
+pin 46 of those 49 by name, semantic 1:1, real-run: lion A
+pure-semantic (framed IPC round-trip, spawn-request profile
+serialization with no legacy keys, error payload exact JSON,
+runner logon-policy wording and refreshable/retry decisions
+incl. WindowsApps 1312 arm and already-running retry-once /
+stop-after-two / child-no-replay, helper bin dir and
+materialized name, desired offline proxy settings preserve
+vs reconcile incl. guardian empty-ports no-churn, blocked
+loopback ranges complement, local-policy modify-state
+accept/ineffective/partial-coverage, provisioning payload
+otel defaults/modes/otel settings, profile-access
+policy/cwd matrix, network-block gate on/off), B mockable
+IO (real temp dirs/files: registered request never
+materializes missing or present source, legacy materializes,
+runner copy into shared bin, helper source lookup resource
+dir / package resource dir / bin junction via symlink
+fixture / package-over-bin and sibling-over-resource
+preference, version suffix dev-build metadata, sandbox-users
+file removal present/missing, cap-SID deny-path selection
+under/outside/nested active roots, root capability SIDs
+active-only, legacy deny nested root, legacy capability
+roots runtime workspace root and effective-write-root
+filtering, legacy spawn offline env rewrite with denybin
+stubs under a temp home, common spawn env unchanged;
+in-memory DACL model for write-root refresh: stale
+delete-child replaced, each SID checked, inherited
+delete-child ignored; host probes only for home_dir,
+USERPROFILE, process PATH/PATHEXT, separator spelling).
+Production deviations fixed, fail-closed first, found by
+reading the upstream bodies against occx before the first
+full run: (1) blocked_loopback_tcp_ranges in
+codex_proxy_windows_residual returned the proxy ports
+themselves as the blocked ranges instead of their
+complement within 1..=65535 (fail-open: loopback reachable
+except the proxy), and blocked_loopback_tcp_remote_ports
+now takes ranges and spells them as upstream; (2)
+permission-profile special-path serde in
+codex_permission_profile emitted the config token string
+(":root") as the special value instead of the kind-tagged
+object upstream deserialize requires (decode still accepts
+the occx-persisted token spelling).  Remaining residual:
+sandboxing launch windows tilde 1 blocked platform,
+windows-sandbox-rs 3 absent by name blocked platform (two
+firewall-COM remote-address/rule-scope acceptance tests and
+the setup-log sharing-violation release test; pure subsets
+not fake-converted, skip counted), platform_verified =
+false, plan-only 0; shell-command bash.rs 23 /
+parse_command.rs 83 / powershell.rs 9 absent by name stay
+the tools line surface, registered not claimed.  Hook
+engine wiring (trust gate remains the only execution path;
+no hook execution added), -P profile and approved-hosts
+transport stay registered residuals.  Negative interception
+probes expanded 783 to 799 (windows-residual/spawn-prep/
+helper-materialization/firewall-ranges/cap-sid env
+spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python),
+all 799 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a
+pass.  ococ overlap registered only: ococ has no windows
+sandbox.  Build: TMPDIR=~/workspace/.tmp-cache/ut15-sandbox
+dune build -j2 --build-dir
+~/workspace/.tmp-cache/ut15-sandbox-build selftest exe
+green; selftest 1154 checks all pass (1107 + 46 new + 1
+count), probes 799/799 blocked.  No push (integrator).

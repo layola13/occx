@@ -601,11 +601,36 @@ let build_conditions ~account_sid ~ports =
 let ensure_success_or ~status ~allowed =
   status = 0 || List.mem status allowed
 
-let blocked_loopback_tcp_remote_ports ports =
-  List.filter (fun p -> p > 0 && p < 65536) ports
+(* setup_provisioning/firewall.rs: the blocked loopback TCP
+   ranges are the complement of the configured proxy ports
+   within 1..=65535 (bracketed by 0 and 65536 so gaps at the
+   edges are single inclusive ranges); the remote-ports
+   spelling joins ranges, collapsing singletons, and is
+   absent when there is nothing to block.  Unit-test round
+   15: the previous body returned the proxy ports themselves
+   as the blocked ranges (fail-open: everything except the
+   proxy would stay reachable). *)
+let blocked_loopback_tcp_ranges proxy_ports =
+  let ports =
+    List.sort compare (0 :: 65536 :: proxy_ports)
+  in
+  let rec gaps = function
+    | a :: (b :: _ as rest) ->
+        if a + 1 < b then (a + 1, b - 1) :: gaps rest else gaps rest
+    | _ -> []
+  in
+  gaps ports
 
-let blocked_loopback_tcp_ranges ports =
-  List.map (fun p -> (p, p)) (blocked_loopback_tcp_remote_ports ports)
+let blocked_loopback_tcp_remote_ports ranges =
+  match
+    List.map
+      (fun (start, stop) ->
+        if start = stop then string_of_int start
+        else Printf.sprintf "%d-%d" start stop)
+      ranges
+  with
+  | [] -> None
+  | ports -> Some (String.concat "," ports)
 
 let workspace_write_root_contains_path ~root path =
   path = root
