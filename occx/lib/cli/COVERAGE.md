@@ -12563,3 +12563,55 @@ sharpened, never loosened.  selftest 3,438 checks, 0
 failures (dune -j 2, isolated build dir + TMPDIR under
 ~/workspace/.tmp-cache/ut17-cli).  ococ overlap: none
 found.  New-write share: 100%.
+
+## Unit-test surface expansion round 18: websocket-auth adjacent series (2026-12-27)
+
+Cli denominator 447 re-verified closed (447/447, remaining 0,
+round 14) and adjacent utils/cli 28/28 closed (round 15),
+separate calibers, never mixed, no cross-track sum.  This
+round opens the next adjacent series the 447 never counted:
+websocket-auth unit tests (auth_tests.rs, flattened into the
+cli spec, previously only assertion-transcribed).
+Adjacent denominator 14, separate caliber.  Pinned before: 0
+executable.  This round pins +14 executably plus one
+policy-file seam case in codex_cli_unit_websocket_auth_probes
+(resident in selftest, negative neighbours pinned):
+unauthenticated non-loopback detection (127/8, ::1, LAN,
+malformed and v4-mapped addresses), capability-token source
+requirement/mutual-exclusion/malformed-hash with uppercase
+and whitespace-padded hex neighbours, hash policy authorizes
+matching bearer only (scheme case, missing/empty/wrong
+scheme fail closed), mode-specific flags require --ws-auth
+(each flag alone, cross-mode both directions, relative token
+path), signed-bearer default skew 30 with trimmed optional
+claims, JWT tampering/wrong-secret/segment-count/padding
+rejection, valid token with iss/aud and exp-at-skew boundary,
+multiple audiences with wrong-typed aud rejection, alg none/
+HS384/missing/lowercase rejection even when HMAC-valid,
+missing/string/float/duplicate exp rejection, nbf skew
+boundary, short-secret rejection at 31 vs 32 bytes, and
+policy_from_settings over real secret files (trimmed token
+file authorizes, signed secret file verifies, short/empty/
+missing/non-UTF8 files fail closed).  The probe signing
+helper is independent and anchored by the RFC 7515 A.1 HS256
+vector.  Cumulative adjacent pinned: 14 of 14; remaining 0.
+Lion classes: A pure semantics; B real filesystem fixtures
+at the policy seam; C/D none.  Skip count: 0.
+Deviation found and fixed (fail-open class): signed-bearer
+authorization had only a classified jwt_claims_of_token
+callback and a decode plan -- no real HS256 verification
+existed in this partition, so a wired caller could accept
+claims without signature/alg checking.  Production now
+carries decode_jwt_claims (base64url-no-pad canonical,
+alg exactly HS256, constant-time HMAC-SHA256, serde-shaped
+claims: exp required i64, duplicate known fields and
+wrong-typed nbf/iss/aud rejected), verify_signed_bearer_
+token with saturating i64 skew arithmetic,
+authorize_upgrade_real, and ws_policy_from_settings reading
+trimmed secret files once (invalid UTF-8 is a read error,
+matching read_to_string); is_loopback_ip tightened from a
+127. prefix to a parsed 127/8 + ::1 check so malformed
+addresses no longer count as loopback.  selftest 3,453
+checks, 0 failures (dune -j 2, isolated build dir + TMPDIR
+under ~/workspace/.tmp-cache/ut18-cli).  ococ overlap: none
+found.  New-write share: 100%.

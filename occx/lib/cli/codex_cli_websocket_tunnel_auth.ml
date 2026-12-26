@@ -232,8 +232,23 @@ let ws_policy_debug_name = function
   | Ws_capability_policy _ -> "CapabilityToken { .. }"
   | Ws_signed_policy _ -> "SignedBearerToken { .. }"
 
+(* IpAddr::is_loopback: IPv4 127.0.0.0/8, IPv6 ::1 only.
+   A malformed address is not loopback (fail-closed for the
+   unauthenticated-listener warning). *)
 let is_loopback_ip ip =
-  ip = "::1" || String.starts_with ~prefix:"127." ip
+  if ip = "::1" then true
+  else
+    match String.split_on_char '.' ip with
+    | [ a; b; c; d ] ->
+        let octet s =
+          s <> ""
+          && String.length s <= 3
+          && String.for_all (fun ch -> ch >= '0' && ch <= '9') s
+          && (String.length s = 1 || s.[0] <> '0')
+          && int_of_string s <= 255
+        in
+        octet a && octet b && octet c && octet d && a = "127"
+    | _ -> false
 
 let is_unauthenticated_non_loopback_listener ~bind_ip policy =
   (not (is_loopback_ip bind_ip)) && policy = Ws_no_auth
@@ -286,13 +301,19 @@ type jwt_claims = {
 
 (* validate_jwt_claims order: exp, nbf, iss, aud;
    saturating skew arithmetic upstream. *)
+let saturating_add_int a b =
+  if b > 0 && a > max_int - b then max_int
+  else if b < 0 && a < min_int - b then min_int
+  else a + b
+
 let validate_jwt_claims ~now claims ~issuer ~audience
     ~max_clock_skew_seconds =
-  if now > claims.jc_exp + max_clock_skew_seconds then
-    Error (unauthorized "expired websocket jwt")
+  if now > saturating_add_int claims.jc_exp max_clock_skew_seconds
+  then Error (unauthorized "expired websocket jwt")
   else if
     match claims.jc_nbf with
-    | Some nbf -> now < nbf - max_clock_skew_seconds
+    | Some nbf ->
+        now < saturating_add_int nbf (-max_clock_skew_seconds)
     | None -> false
   then Error (unauthorized "websocket jwt is not valid yet")
   else if
@@ -348,6 +369,317 @@ let authorize_upgrade ~authorization policy
                 ~issuer:sp.sp_issuer ~audience:sp.sp_audience
                 ~max_clock_skew_seconds:
                   sp.sp_max_clock_skew_seconds))
+
+(* ---- real HS256 JWT verification (decode_jwt_claims) ----
+   jsonwebtoken Validation::new(HS256): required_spec_claims
+   cleared, exp/nbf/aud decoder validation off, manual claims
+   check after.  Every decode failure is the same 401
+   "invalid websocket jwt" -- alg confusion, tampering,
+   malformed base64url/JSON and wrong-typed claims included. *)
+
+let ws_hmac_sha256 ~key message =
+  let block = 64 in
+  let key =
+    if String.length key > block then P.Sha256.digest key else key
+  in
+  let key = key ^ String.make (block - String.length key) '\x00' in
+  let xor_with byte =
+    String.map (fun c -> Char.chr (Char.code c lxor byte)) key
+  in
+  P.Sha256.digest
+    (xor_with 0x5c ^ P.Sha256.digest (xor_with 0x36 ^ message))
+
+(* URL_SAFE_NO_PAD: padding and foreign alphabets rejected. *)
+let base64url_decode_nopad s =
+  let value = function
+    | 'A' .. 'Z' as c -> Char.code c - Char.code 'A'
+    | 'a' .. 'z' as c -> Char.code c - Char.code 'a' + 26
+    | '0' .. '9' as c -> Char.code c - Char.code '0' + 52
+    | '-' -> 62
+    | '_' -> 63
+    | _ -> -1
+  in
+  let n = String.length s in
+  if n mod 4 = 1 then None
+  else
+    let buf = Buffer.create (n * 3 / 4 + 3) in
+    let rec go i acc bits =
+      if i = n then
+        (* leftover bits must be zero (canonical encoding) *)
+        if bits > 0 && acc land ((1 lsl bits) - 1) <> 0 then None
+        else Some (Buffer.contents buf)
+      else
+        let v = value s.[i] in
+        if v < 0 then None
+        else
+          let acc = (acc lsl 6) lor v and bits = bits + 6 in
+          if bits >= 8 then (
+            let bits = bits - 8 in
+            Buffer.add_char buf
+              (Char.chr ((acc lsr bits) land 0xff));
+            go (i + 1) (acc land ((1 lsl bits) - 1)) bits)
+          else go (i + 1) acc bits
+    in
+    go 0 0 0
+
+module Jwt_json = Codex_exec_events
+
+let jwt_json_object s =
+  match Jwt_json.json_value_of_string s with
+  | Ok (Jwt_json.Json_object fields) -> Some fields
+  | _ -> None
+
+(* serde derive: a known field appearing twice is an error. *)
+let jwt_field fields name =
+  match List.filter (fun (k, _) -> k = name) fields with
+  | [] -> `Absent
+  | [ (_, v) ] -> `Present v
+  | _ -> `Duplicate
+
+let jwt_i64 = function
+  | Jwt_json.Json_number spelling -> (
+      (* serde i64: integer spelling only, in range *)
+      match Int64.of_string_opt spelling with
+      | Some v
+        when Int64.to_string v = spelling
+             || (String.length spelling > 1
+                 && spelling.[0] = '-'
+                 && Int64.to_string v = spelling) ->
+          Some v
+      | _ -> None)
+  | _ -> None
+
+type jwt_claims_i64 = {
+  jx_exp : int64;
+  jx_nbf : int64 option;
+  jx_iss : string option;
+  jx_aud : string list option;
+}
+
+let decode_jwt_claims token shared_secret =
+  let invalid = Error (unauthorized "invalid websocket jwt") in
+  match String.split_on_char '.' token with
+  | [ header_seg; claims_seg; signature_seg ] -> (
+      match
+        ( base64url_decode_nopad header_seg,
+          base64url_decode_nopad claims_seg,
+          base64url_decode_nopad signature_seg )
+      with
+      | Some header_raw, Some claims_raw, Some signature -> (
+          let alg_ok =
+            match jwt_json_object header_raw with
+            | Some fields -> (
+                match jwt_field fields "alg" with
+                | `Present (Jwt_json.Json_string "HS256") -> true
+                | _ -> false)
+            | None -> false
+          in
+          let expected =
+            ws_hmac_sha256 ~key:shared_secret
+              (header_seg ^ "." ^ claims_seg)
+          in
+          if
+            (not alg_ok)
+            || not (constant_time_eq_32 expected signature)
+          then invalid
+          else
+            match jwt_json_object claims_raw with
+            | None -> invalid
+            | Some fields -> (
+                let opt_i64 name =
+                  match jwt_field fields name with
+                  | `Absent -> Ok None
+                  | `Present Jwt_json.Json_null -> Ok None
+                  | `Present v -> (
+                      match jwt_i64 v with
+                      | Some x -> Ok (Some x)
+                      | None -> Error ())
+                  | `Duplicate -> Error ()
+                in
+                let opt_string name =
+                  match jwt_field fields name with
+                  | `Absent -> Ok None
+                  | `Present Jwt_json.Json_null -> Ok None
+                  | `Present (Jwt_json.Json_string s) -> Ok (Some s)
+                  | _ -> Error ()
+                in
+                let aud =
+                  match jwt_field fields "aud" with
+                  | `Absent -> Ok None
+                  | `Present Jwt_json.Json_null -> Ok None
+                  | `Present (Jwt_json.Json_string s) ->
+                      Ok (Some [ s ])
+                  | `Present (Jwt_json.Json_array items) ->
+                      let rec strs acc = function
+                        | [] -> Ok (Some (List.rev acc))
+                        | Jwt_json.Json_string s :: rest ->
+                            strs (s :: acc) rest
+                        | _ -> Error ()
+                      in
+                      strs [] items
+                  | _ -> Error ()
+                in
+                match
+                  ( (match jwt_field fields "exp" with
+                     | `Present v -> jwt_i64 v
+                     | _ -> None),
+                    opt_i64 "nbf",
+                    opt_string "iss",
+                    aud )
+                with
+                | Some exp, Ok nbf, Ok iss, Ok aud ->
+                    Ok
+                      {
+                        jx_exp = exp;
+                        jx_nbf = nbf;
+                        jx_iss = iss;
+                        jx_aud = aud;
+                      }
+                | _ -> invalid))
+      | _ -> invalid)
+  | _ -> invalid
+
+let saturating_add_i64 a b =
+  if b > 0L && a > Int64.sub Int64.max_int b then Int64.max_int
+  else if b < 0L && a < Int64.sub Int64.min_int b then
+    Int64.min_int
+  else Int64.add a b
+
+let validate_jwt_claims_i64 ~now claims ~issuer ~audience
+    ~max_clock_skew_seconds =
+  let now = Int64.of_int now
+  and skew = Int64.of_int max_clock_skew_seconds in
+  if now > saturating_add_i64 claims.jx_exp skew then
+    Error (unauthorized "expired websocket jwt")
+  else if
+    match claims.jx_nbf with
+    | Some nbf -> now < saturating_add_i64 nbf (Int64.neg skew)
+    | None -> false
+  then Error (unauthorized "websocket jwt is not valid yet")
+  else if
+    match issuer with
+    | Some expected -> claims.jx_iss <> Some expected
+    | None -> false
+  then Error (unauthorized "websocket jwt issuer mismatch")
+  else if
+    match audience with
+    | Some expected -> (
+        match claims.jx_aud with
+        | Some auds -> not (List.mem expected auds)
+        | None -> true)
+    | None -> false
+  then Error (unauthorized "websocket jwt audience mismatch")
+  else Ok ()
+
+let verify_signed_bearer_token ~now token shared_secret ~issuer
+    ~audience ~max_clock_skew_seconds =
+  match decode_jwt_claims token shared_secret with
+  | Error e -> Error e
+  | Ok claims ->
+      validate_jwt_claims_i64 ~now claims ~issuer ~audience
+        ~max_clock_skew_seconds
+
+(* authorize_upgrade with the real decoder wired in (the
+   callback form above stays for classified-input callers). *)
+let authorize_upgrade_real ~authorization policy ~now =
+  match policy with
+  | Ws_no_auth -> Ok ()
+  | Ws_capability_policy token_sha256 -> (
+      match bearer_token_from_headers authorization with
+      | Error e -> Error e
+      | Ok token ->
+          if
+            constant_time_eq_32 token_sha256
+              (P.Sha256.digest token)
+          then Ok ()
+          else
+            Error
+              (unauthorized "invalid websocket bearer token"))
+  | Ws_signed_policy sp -> (
+      match bearer_token_from_headers authorization with
+      | Error e -> Error e
+      | Ok token ->
+          verify_signed_bearer_token ~now token sp.sp_secret
+            ~issuer:sp.sp_issuer ~audience:sp.sp_audience
+            ~max_clock_skew_seconds:
+              sp.sp_max_clock_skew_seconds)
+
+(* policy_from_settings: credentials loaded once from disk,
+   trimmed, non-empty; signed secret at least 32 bytes. *)
+let ws_read_secret_file path =
+  match
+    (try
+       let ic = open_in_bin path in
+       let raw =
+         Fun.protect
+           ~finally:(fun () -> close_in_noerr ic)
+           (fun () -> really_input_string ic (in_channel_length ic))
+       in
+       Ok raw
+     with Sys_error msg -> Error msg)
+  with
+  | Error msg -> Error (ws_secret_read_error ~path msg)
+  | Ok raw ->
+      (* read_to_string: invalid UTF-8 is a read error *)
+      let n = String.length raw in
+      let rec valid i =
+        if i >= n then true
+        else
+          let c = Char.code raw.[i] in
+          let cont j =
+            j < n && Char.code raw.[j] land 0xc0 = 0x80
+          in
+          if c < 0x80 then valid (i + 1)
+          else if c >= 0xc2 && c <= 0xdf then
+            cont (i + 1) && valid (i + 2)
+          else if c >= 0xe0 && c <= 0xef then
+            cont (i + 1) && cont (i + 2) && valid (i + 3)
+          else if c >= 0xf0 && c <= 0xf4 then
+            cont (i + 1) && cont (i + 2) && cont (i + 3)
+            && valid (i + 4)
+          else false
+      in
+      if valid 0 then ws_read_trimmed_secret ~path ~raw
+      else
+        Error
+          (ws_secret_read_error ~path
+             "stream did not contain valid UTF-8")
+
+let ws_policy_from_settings config =
+  match config with
+  | None -> Ok Ws_no_auth
+  | Some (Ws_capability (Token_sha256 digest)) ->
+      Ok (Ws_capability_policy digest)
+  | Some (Ws_capability (Token_file path)) -> (
+      match ws_read_secret_file path with
+      | Error e -> Error e
+      | Ok token -> Ok (Ws_capability_policy (P.Sha256.digest token)))
+  | Some
+      (Ws_signed_bearer
+         {
+           sb_shared_secret_file;
+           sb_issuer;
+           sb_audience;
+           sb_max_clock_skew_seconds;
+         }) -> (
+      match ws_read_secret_file sb_shared_secret_file with
+      | Error e -> Error e
+      | Ok secret -> (
+          match
+            ws_validate_signed_bearer_secret
+              ~path:sb_shared_secret_file secret
+          with
+          | Error e -> Error e
+          | Ok () ->
+              Ok
+                (Ws_signed_policy
+                   {
+                     sp_secret = secret;
+                     sp_issuer = sb_issuer;
+                     sp_audience = sb_audience;
+                     sp_max_clock_skew_seconds =
+                       sb_max_clock_skew_seconds;
+                   })))
 
 (* ================= tcp-tunnel ================= *)
 
