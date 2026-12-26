@@ -11937,3 +11937,54 @@ validation now carries the InvalidInput kind.
 selftest 3,236 checks, 0 failures (dune -j 2, isolated
 build dir + TMPDIR under ~/workspace/.tmp-cache/ut6-cli).
 ococ overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 7: doctor render + doctor.rs residual (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 328; remaining was 119.  This round pins
++20 executably in codex_cli_unit_doctor_render_probes
+(resident in selftest, negative neighbours + parameter
+differentials pinned): doctor/output.rs render 10/10
+remaining (details-by-default exact, environment-rows
+snapshot exact incl. desktop update note available/ready
+arms, summary exact, threads row in Environment, memories
+DB state-health summary, ascii exact, redacted details,
+terminal warning issue expected/remedy rows, notes
+promotion without status change, feature-flag --all
+expansion), doctor.rs 10/10 remaining
+(websocket_probe_human_output snapshot exact with private
+close/stream values absent, run_sync/run_async progress
+begin/finish lifecycle, config_overrides_from_interactive
+preserving global options incl. arg0 exe paths,
+provider_specific_auth allow + missing-env-key fail,
+http_probe treats 405 as reachable over a real localhost
+socket, mcp HEAD-timeout GET fallback over a real socket
+with both request lines exact, read_probe_file rejects
+unreadable file (nobody-child fixture, root-proof),
+terminal windows-console details present/absent).
+Cumulative pinned: 348 of 447; remaining 99 stay
+assertion-transcribed only.  Lion classes: pure
+render/decision semantics, mock-IO at progress/env seams,
+real socket + filesystem fixtures.  Blocked in cluster:
+none of the 20 fake-pinned; the HTTPS arm of the HTTP
+probe stays with the provider track TLS client (plain
+HTTP transport is real, HTTPS classifies request-build
+until wired, not silently reachable), and the run_async
+heartbeat arm needs a pending future (async runtime
+detail; begin/finish/duration pinned).
+Deviations found and fixed (fail-open/loss first):
+config_overrides_from_interactive dropped the arg0
+codex_self_exe/codex_linux_sandbox_exe paths entirely and
+baked ephemeral=true into the overrides (upstream leaves
+it unset, load_config sets it on top) -- both fields now
+flow through and ephemeral is None; websocket_probe_warning
+and run_async_check were missing production surface and
+are added; the HTTP probe transport was classified-input
+only -- http_probe_url_with_timeout /
+http_get_probe_url_with_timeout /
+mcp_http_probe_url_with_timeout now run a real socket
+probe (any status reachable, timeout/connect/builder
+wording exact, HEAD-then-GET fallback order).
+selftest 3,256 checks, 0 failures (dune -j 2, isolated
+build dir + TMPDIR under ~/workspace/.tmp-cache/ut7-cli).
+ococ overlap: none found.  New-write share: 100%.

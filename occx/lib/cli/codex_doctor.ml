@@ -2868,6 +2868,16 @@ let websocket_reachability_check probe =
       mk Warning "Responses WebSocket timed out; HTTPS fallback may still work"
         [ "handshake timed out" ] true
 
+(* websocket_probe_warning: caller details first, the classified
+   error detail appended last, remediation always attached. *)
+let websocket_probe_warning summary details error_detail =
+  with_remediation
+    (with_details
+       (check ~id:"network.websocket_reachability" ~category:"websocket"
+          ~status:Warning ~summary)
+       (details @ [ error_detail ]))
+    websocket_remediation
+
 type route_probe_outcome =
   | Route_ok of int
   | Route_not_found
@@ -3225,11 +3235,16 @@ type doctor_config_overrides = {
   override_model_provider : string option;
   override_show_raw_agent_reasoning : bool option;
   override_additional_writable_roots : string list;
-  override_ephemeral : bool;
+  override_codex_self_exe : string option;
+  override_codex_linux_sandbox_exe : string option;
+  (* load_config sets ephemeral on top of these overrides;
+     config_overrides_from_interactive itself leaves it unset. *)
+  override_ephemeral : bool option;
 }
 
 let config_overrides_from_interactive ~dangerously_bypass ~approval_policy
-    ~sandbox_mode ~model ~cwd ~oss ~oss_provider ~add_dir =
+    ~sandbox_mode ~model ~cwd ~oss ~oss_provider ~add_dir ~codex_self_exe
+    ~codex_linux_sandbox_exe =
   {
     override_model = model;
     override_approval_policy =
@@ -3240,7 +3255,9 @@ let config_overrides_from_interactive ~dangerously_bypass ~approval_policy
     override_model_provider = (if oss then oss_provider else None);
     override_show_raw_agent_reasoning = (if oss then Some true else None);
     override_additional_writable_roots = add_dir;
-    override_ephemeral = true;
+    override_codex_self_exe = codex_self_exe;
+    override_codex_linux_sandbox_exe = codex_linux_sandbox_exe;
+    override_ephemeral = None;
   }
 
 (* ---- installation (doctor.rs installation_check) ---- *)
@@ -6469,6 +6486,11 @@ let run_sync_check progress label f =
   progress.progress_finish label check.status;
   { check with duration_ms = max 0 duration_ms }
 
+(* run_async_check: begin/finish lifecycle and duration stamping
+   match run_sync_check; the heartbeat arm fires while a future is
+   still pending past the slow-check threshold, which the
+   synchronous classified outcome cannot be pending for. *)
+let run_async_check progress label f = run_sync_check progress label f
 
 (* ---- disk.rs available_space (statvfs) ---- *)
 

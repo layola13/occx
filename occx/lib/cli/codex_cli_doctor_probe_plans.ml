@@ -595,6 +595,191 @@ let mcp_http_probe_combine head_result get_result =
       | Error get_err ->
           Error (Printf.sprintf "HEAD %s; GET %s" head_err get_err))
 
+(* Real plain-HTTP probe transport (doctor.rs
+   http_probe_url_with_timeout / http_get_probe_url_with_timeout):
+   any HTTP status counts as reachable ("HTTP <code>"); timeout,
+   connect and request-build failures keep the upstream wording.
+   HTTPS goes through the provider track's TLS client and is not
+   faked here: it classifies as request-build until wired. *)
+let http_probe_parse_url url =
+  let strip prefix =
+    let n = String.length prefix in
+    if String.length url >= n && String.sub url 0 n = prefix then
+      Some (String.sub url n (String.length url - n))
+    else None
+  in
+  match strip "http://" with
+  | None -> None
+  | Some rest -> (
+      let authority, path =
+        match String.index_opt rest '/' with
+        | Some i ->
+            ( String.sub rest 0 i,
+              String.sub rest i (String.length rest - i) )
+        | None -> (rest, "/")
+      in
+      if authority = "" then None
+      else
+        match String.rindex_opt authority ':' with
+        | Some i -> (
+            let host = String.sub authority 0 i in
+            let port_s =
+              String.sub authority (i + 1)
+                (String.length authority - i - 1)
+            in
+            match int_of_string_opt port_s with
+            | Some port when host <> "" && port > 0 && port <= 65535 ->
+                Some (host, port, path)
+            | _ -> None)
+        | None -> Some (authority, 80, path))
+
+let http_probe_send method_ url timeout_s =
+  match http_probe_parse_url url with
+  | None -> Error (http_probe_error_message Probe_builder)
+  | Some (host, port, path) -> (
+      let deadline = Unix.gettimeofday () +. timeout_s in
+      let remaining () = deadline -. Unix.gettimeofday () in
+      let resolve () =
+        match Unix.gethostbyname host with
+        | entry when Array.length entry.Unix.h_addr_list > 0 ->
+            Some entry.Unix.h_addr_list.(0)
+        | _ -> None
+        | exception Not_found -> None
+      in
+      match resolve () with
+      | None -> Error (http_probe_error_message Probe_connect)
+      | Some addr ->
+          let fd = Unix.socket Unix.PF_INET Unix.SOCK_STREAM 0 in
+          let finish result =
+            (try Unix.close fd with Unix.Unix_error _ -> ());
+            result
+          in
+          Unix.set_nonblock fd;
+          let connect_result =
+            try
+              Unix.connect fd (Unix.ADDR_INET (addr, port));
+              Ok ()
+            with
+            | Unix.Unix_error
+                ((Unix.EINPROGRESS | Unix.EAGAIN | Unix.EWOULDBLOCK), _, _)
+              -> (
+                let wait = remaining () in
+                if wait <= 0.0 then
+                  Error (http_probe_error_message Probe_timeout)
+                else
+                  match Unix.select [] [ fd ] [] wait with
+                  | _, [], _ ->
+                      Error (http_probe_error_message Probe_timeout)
+                  | _ -> (
+                      match Unix.getsockopt_error fd with
+                      | None -> Ok ()
+                      | Some _ ->
+                          Error (http_probe_error_message Probe_connect))
+                  | exception Unix.Unix_error _ ->
+                      Error (http_probe_error_message Probe_connect))
+            | Unix.Unix_error _ ->
+                Error (http_probe_error_message Probe_connect)
+          in
+          match connect_result with
+          | Error _ as err -> finish err
+          | Ok () -> (
+              Unix.clear_nonblock fd;
+              let request =
+                Printf.sprintf
+                  "%s %s HTTP/1.1\r\nHost: %s:%d\r\nConnection: close\r\n\r\n"
+                  method_ path host port
+              in
+              let sent =
+                try
+                  let bytes = Bytes.of_string request in
+                  let rec go off =
+                    if off >= Bytes.length bytes then Ok ()
+                    else
+                      let wait = remaining () in
+                      if wait <= 0.0 then
+                        Error (http_probe_error_message Probe_timeout)
+                      else
+                        match Unix.select [] [ fd ] [] wait with
+                        | _, [], _ ->
+                            Error (http_probe_error_message Probe_timeout)
+                        | _ ->
+                            go
+                              (off
+                              + Unix.send fd bytes off
+                                  (Bytes.length bytes - off) [])
+                  in
+                  go 0
+                with Unix.Unix_error _ ->
+                  Error (http_probe_error_message Probe_connect)
+              in
+              match sent with
+              | Error _ as err -> finish err
+              | Ok () ->
+                  let buf = Buffer.create 256 in
+                  let chunk = Bytes.create 1024 in
+                  let rec read_loop () =
+                    let contents = Buffer.contents buf in
+                    if String.contains contents '\n' then Ok contents
+                    else
+                      let wait = remaining () in
+                      if wait <= 0.0 then
+                        Error (http_probe_error_message Probe_timeout)
+                      else
+                        match Unix.select [ fd ] [] [] wait with
+                        | [], _, _ ->
+                            Error (http_probe_error_message Probe_timeout)
+                        | _ -> (
+                            match Unix.recv fd chunk 0 1024 [] with
+                            | 0 ->
+                                if Buffer.length buf = 0 then
+                                  Error
+                                    (http_probe_error_message Probe_connect)
+                                else Ok (Buffer.contents buf)
+                            | n ->
+                                Buffer.add_subbytes buf chunk 0 n;
+                                read_loop ())
+                  in
+                  let result =
+                    try read_loop ()
+                    with Unix.Unix_error _ ->
+                      Error (http_probe_error_message Probe_connect)
+                  in
+                  finish
+                    (match result with
+                    | Error _ as err -> err
+                    | Ok status_line -> (
+                        match
+                          String.split_on_char ' ' (String.trim status_line)
+                        with
+                        | _proto :: code :: _ -> (
+                            match int_of_string_opt code with
+                            | Some status -> Ok (http_probe_status_line status)
+                            | None ->
+                                Error
+                                  (http_probe_error_message
+                                     (Probe_other status_line)))
+                        | _ ->
+                            Error
+                              (http_probe_error_message
+                                 (Probe_other status_line))))))
+
+let http_probe_url_with_timeout url timeout_s =
+  http_probe_send "HEAD" url timeout_s
+
+let http_get_probe_url_with_timeout url timeout_s =
+  http_probe_send "GET" url timeout_s
+
+let mcp_http_probe_url_with_timeout url timeout_s =
+  match http_probe_url_with_timeout url timeout_s with
+  | Ok _ as ok -> ok
+  | Error _ as head_result ->
+      mcp_http_probe_combine head_result
+        (http_get_probe_url_with_timeout url timeout_s)
+
+let mcp_http_probe_url url =
+  mcp_http_probe_url_with_timeout url
+    (float_of_int mcp_http_probe_timeout_secs)
+
 (* ---- DNS family details ---- *)
 
 type ip_family = Ipv4 | Ipv6
