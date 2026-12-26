@@ -1218,7 +1218,7 @@ let checks_tests_variants =
                     ("replacement_history",
                      J.some (J.Array [ field (record 8) "payload" ]));
                     ("resume_metadata",
-                     J.some (parse {|{"next_item_ordinal":24}|})) ])) ]
+                     J.some (parse {|{"next_item_ordinal":24,"multi_agent_version":null,"last_started_turn_id":null,"previous_turn_settings":null}|})) ])) ]
       in
       let decode wire =
         match R.rollout_item_of_json wire with Ok item -> item | Error _ -> assert false
@@ -1335,7 +1335,7 @@ let checks_tests_variants =
         match
           R.rollout_item_of_json
             (parse
-               {|{"type":"compacted","payload":{"message":"summary","replacement_history":[],"window_number":1,"resume_metadata":{"multi_agent_version":"v2"}}}|})
+               {|{"type":"compacted","payload":{"message":"summary","replacement_history":[],"window_number":1,"resume_metadata":{"multi_agent_version":"v2","last_started_turn_id":null,"previous_turn_settings":null}}}|})
         with
         | Ok item -> item
         | Error _ -> assert false
@@ -1349,7 +1349,7 @@ let checks_tests_variants =
             input_schema = parse {|{"type":"object","properties":{}}|};
             output_schema = None; defer_loading = false }
       in
-      let thread_id = "thread-dynamic" in
+      let thread_id = "00000000-0000-7000-8000-0000000000d1" in
       let session_meta =
         R.Item_session_meta
           { Proto.meta =
@@ -1372,7 +1372,10 @@ let checks_tests_variants =
                          ("resume_metadata",
                           J.some
                             (J.obj
-                               [ ("dynamic_tools",
+                               [ ("multi_agent_version", J.some J.Null);
+                                 ("last_started_turn_id", J.some J.Null);
+                                 ("previous_turn_settings", J.some J.Null);
+                                 ("dynamic_tools",
                                   J.some
                                     (J.obj
                                        [ ("thread_id",
@@ -1388,7 +1391,7 @@ let checks_tests_variants =
         | Error _ -> assert false
       in
       let items =
-        ref [ session_meta; checkpoint "thread-foreign" [ replacement ] ]
+        ref [ session_meta; checkpoint "00000000-0000-7000-8000-0000000000f1" [ replacement ] ]
       in
       let initial_ok =
         H.latest_dynamic_tools_full !items = Some [ tool "check_release" ]
@@ -1412,9 +1415,9 @@ let checks_tests_variants =
                       @ [ checkpoint thread_id [ tool "check_release" ]; item;
                           session_meta;
                           R.Item_dynamic_tools_updated
-                            { thread_id = "thread-foreign";
+                            { thread_id = "00000000-0000-7000-8000-0000000000f1";
                               tools = [ tool "check_release" ] };
-                          checkpoint "thread-foreign" [ tool "check_release" ] ];
+                          checkpoint "00000000-0000-7000-8000-0000000000f1" [ tool "check_release" ] ];
                     let replayed = replay !items in
                     H.initial_history_get_dynamic_tools
                       (R.Initial_forked replayed)

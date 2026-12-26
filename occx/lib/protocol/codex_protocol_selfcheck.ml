@@ -4060,6 +4060,30 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("compaction resume negative probe: " ^ name) ok)
+    Codex_protocol.Codex_compaction_resume_negative_probes.checks;
+  check "compaction resume negative probe count"
+    (Codex_protocol.Codex_compaction_resume_negative_probes.check_count = 26);
+  check "binary entry compaction resume gate intercepts forged grant"
+    (match
+       Entry.compaction_resume_gate_entry
+         (J.Object
+            [
+              ( "spawn_environment_grant",
+                J.Object
+                  [
+                    ("thread_id", J.String "evil");
+                    ("environment_ids", J.Array [ J.String "env-1" ]);
+                  ] );
+              ("multi_agent_version", J.Null);
+              ("last_started_turn_id", J.Null);
+              ("previous_turn_settings", J.Null);
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

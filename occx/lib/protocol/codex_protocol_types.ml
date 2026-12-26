@@ -6031,6 +6031,119 @@ let dynamic_tool_spec_of_json_result j =
   | Some _ -> Error "dynamic_tool_spec.type: expected string"
   | None -> Error "dynamic_tool_spec: missing type"
 
+(* Round 85 strict validators for compaction resume
+   metadata (history/src/compaction_resume_metadata.rs):
+   the typed decoder in Codex_history was total, so a
+   forged spawn-environment grant / dynamic-tool catalog
+   was honoured with fabricated thread identity, malformed
+   elements dropped, and required Option fields fabricated
+   as None.  These validators run on the compacted rollout
+   main path (Codex_rollout) and inside the history strict
+   decoder; total fill only happens after they pass.
+   multi_agent_version / last_started_turn_id /
+   previous_turn_settings carry no serde(default) upstream
+   (required, nullable); the rest default absent-or-null.
+   rejected_audio_file_ids is a BTreeSet (absent defaults,
+   null errors, duplicates dedupe in the fill). *)
+let thread_id_field_r ctx j key =
+  let* v = req_string_field_r ctx j key in
+  match Ids.normalize_uuid v with
+  | Ok _ -> Ok v
+  | Error e -> Error (Printf.sprintf "%s.%s: %s" ctx key e)
+
+let spawn_environment_grant_validate_r j =
+  let ctx = "spawn_environment_grant" in
+  let* () = no_duplicate_fields_r ctx j [ "thread_id"; "environment_ids" ] in
+  let* _ = thread_id_field_r ctx j "thread_id" in
+  let* _ = req_string_list_field_r ctx j "environment_ids" in
+  Ok ()
+
+let dynamic_tools_snapshot_validate_r j =
+  let ctx = "dynamic_tools" in
+  let* () = no_duplicate_fields_r ctx j [ "thread_id"; "tools" ] in
+  let* _ = thread_id_field_r ctx j "thread_id" in
+  req_list_field_r ctx j "tools" (fun tool ->
+      match dynamic_tool_spec_of_json_result tool with
+      | Ok _ -> Ok ()
+      | Error e -> Error e)
+
+let previous_turn_settings_validate_r j =
+  let ctx = "previous_turn_settings" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "model"; "cyber_access_program"; "comp_hash"; "realtime_active" ]
+  in
+  let* _ = req_string_field_r ctx j "model" in
+  let* () =
+    match J.find "cyber_access_program" j with
+    | None | Some J.Null -> Ok ()
+    | Some (J.String v) -> (
+        match cyber_access_program_of_string v with
+        | Ok _ -> Ok ()
+        | Error e -> Error (ctx ^ ".cyber_access_program: " ^ e))
+    | Some _ -> Error (ctx ^ ".cyber_access_program: expected string")
+  in
+  (* comp_hash / realtime_active are required Options
+     upstream (no serde(default)) *)
+  let* _ = req_opt_string_field_r ctx j "comp_hash" in
+  match J.find "realtime_active" j with
+  | None -> Error (ctx ^ ": missing field `realtime_active`")
+  | Some (J.Null | J.Bool _) -> Ok ()
+  | Some _ -> Error (ctx ^ ".realtime_active: expected bool")
+
+let compaction_resume_metadata_validate_r j =
+  let ctx = "resume_metadata" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "next_item_ordinal"; "rejected_audio_file_ids";
+        "spawn_environment_grant"; "dynamic_tools";
+        "observation_clock_floor_ms"; "multi_agent_version";
+        "last_started_turn_id"; "turn_attribution";
+        "previous_turn_settings" ]
+  in
+  let* _ = default_opt_u64_field_r ctx j "next_item_ordinal" in
+  let* () =
+    match J.find "rejected_audio_file_ids" j with
+    | None -> Ok ()
+    | Some _ ->
+        let* _ = req_string_list_field_r ctx j "rejected_audio_file_ids" in
+        Ok ()
+  in
+  let opt_validate key validate =
+    match J.find key j with
+    | None | Some J.Null -> Ok ()
+    | Some v -> validate v
+  in
+  let* () =
+    opt_validate "spawn_environment_grant" spawn_environment_grant_validate_r
+  in
+  let* () = opt_validate "dynamic_tools" dynamic_tools_snapshot_validate_r in
+  let* _ = default_opt_int64_field_r ctx j "observation_clock_floor_ms" in
+  let* () =
+    match J.find "multi_agent_version" j with
+    | None -> Error (ctx ^ ": missing field `multi_agent_version`")
+    | Some J.Null -> Ok ()
+    | Some (J.String v) -> (
+        match multi_agent_version_of_string v with
+        | Some _ -> Ok ()
+        | None ->
+            Error
+              (Printf.sprintf "%s.multi_agent_version: unknown variant `%s`"
+                 ctx v))
+    | Some _ -> Error (ctx ^ ".multi_agent_version: expected string")
+  in
+  let* _ = req_opt_string_field_r ctx j "last_started_turn_id" in
+  let* () =
+    opt_validate "turn_attribution" (fun v ->
+        match turn_attribution_of_json_result v with
+        | Ok _ -> Ok ()
+        | Error e -> Error e)
+  in
+  match J.find "previous_turn_settings" j with
+  | None -> Error (ctx ^ ": missing field `previous_turn_settings`")
+  | Some J.Null -> Ok ()
+  | Some v -> previous_turn_settings_validate_r v
+
 let inter_agent_communication_of_json_result j =
   let ctx = "inter_agent_communication" in
   let* () =

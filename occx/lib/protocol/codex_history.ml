@@ -1612,6 +1612,16 @@ let compaction_resume_metadata_full_of_json j =
                prev_realtime_active = J.opt_bool p "realtime_active" }
        | _ -> None) }
 
+(* Strict serde form (round 85): validate first (see
+   Codex_protocol_types.compaction_resume_metadata_validate_r),
+   then the total fill above preserves every validated
+   field; a forged grant / catalog / previous-settings
+   payload is an Error, never fabricated or dropped. *)
+let compaction_resume_metadata_full_of_json_result j =
+  match Proto.compaction_resume_metadata_validate_r j with
+  | Ok () -> Ok (compaction_resume_metadata_full_of_json j)
+  | Error e -> Error e
+
 let compaction_resume_metadata_full_to_json m =
   J.obj
     [ ("next_item_ordinal", J.opt J.int64 m.crm_next_item_ordinal);

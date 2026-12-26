@@ -476,7 +476,14 @@ let compacted_item_of_json j =
         | Ok record -> Ok (Some record)
         | Error e -> Error e)
   in
-  let* resume_metadata = default_opt_object_field_r ctx j "resume_metadata" in
+  let* resume_metadata =
+    match J.find "resume_metadata" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match Proto.compaction_resume_metadata_validate_r v with
+        | Ok () -> Ok (Some v)
+        | Error e -> Error e)
+  in
   Ok
     {
       message;

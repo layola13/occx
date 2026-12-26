@@ -11659,3 +11659,69 @@ cache; the /tmp tmpfs was full); full protocol selfcheck:
 gate; first pre-fix run 3,585 ok / 23 FAIL, exactly the
 deviations above, runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 85 (compaction resume-metadata negative probes;
+primary occurrence census complete, remaining 0): 26
+adversarial probes in
+codex_compaction_resume_negative_probes.ml over the
+history/src/compaction_resume_metadata.rs surface
+(CompactionResumeMetadata, SpawnEnvironmentGrant,
+DynamicToolsSnapshot, PreviousTurnSettings, nested
+TurnAttribution and DynamicToolSpec; typed decoder in
+Codex_history), each triggered valid and adversarial
+through the compacted rollout item main decode path,
+plus the compaction_resume_gate sub-path re-exported
+from the binary protocol entry; wiring registry 8
+points, every registered point has a caller. First run:
+3,613 ok / 23 FAIL (22 probes plus gate), all real
+fail-open deviations verified against upstream
+compaction_resume_metadata.rs / turn_input.rs /
+protocol.rs: round 62 closed the compacted envelope but
+only checked resume_metadata was an object and the typed
+decoder was total, fabricating empty thread identity for
+a forged spawn-environment grant or dynamic-tool
+catalog, dropping malformed catalog elements and
+rejected-audio ids, degrading a forged
+multi_agent_version / cyber_access_program to None,
+reading duplicate known fields first-wins although serde
+derive rejects them, fabricating required Option fields
+(multi_agent_version, last_started_turn_id,
+previous_turn_settings, comp_hash, realtime_active) as
+None when absent, accepting any string for the grant /
+snapshot ThreadId (upstream UUID), and clearing a
+negative next_item_ordinal (u64 upstream). All now
+strict serde-form semantics: validators in
+Codex_protocol_types wired into the compacted main path
+and the history strict decoder (typed-payload path
+switched to it), duplicate-known checks, required
+Options present-but-nullable, closed enums, UUID thread
+ids, strict grant environment_ids / snapshot tools /
+turn attribution, u64 next_item_ordinal, i64
+observation clock. Controls pin upstream defaults and
+degradations: no deny_unknown_fields (unknown and
+duplicate-unknown fields ignored), serde defaults fill
+(next_item_ordinal, rejected_audio_file_ids,
+spawn_environment_grant, dynamic_tools,
+observation_clock_floor_ms, turn_attribution,
+cyber_access_program absent-or-null is None),
+rejected_audio_file_ids BTreeSet dedupe/sort (null is
+an error, not a default). Three pre-existing fixtures
+that relied on the lenient forms were corrected to
+upstream-valid wires (resume_metadata required fields
+added, dynamic-tools checkpoint owners to UUIDs).
+Registered divergence, not probed as upstream-accept:
+u64 next_item_ordinal above i64::MAX rejected (int64
+representation). Fail-open cluster closed: forged spawn
+grant, dynamic-tool catalog and previous-turn settings
+provenance on the compacted resume path. ococ overlap
+registered only; nothing reused.
+
+Selftest round 85: TMPDIR=~/workspace/.tmp-cache/protocol85
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol85/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,636 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,608 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,613 ok / 23 FAIL, exactly the
+deviations above, runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

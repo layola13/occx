@@ -2204,3 +2204,7 @@ let guardian_elicitation_patch_gate_entry =
 
 (* Internal TurnItem wire constraint gate (round 84 wiring). *)
 let turn_item_gate_entry = Codex_turn_item_negative_probes.turn_item_gate
+
+(* Compaction resume-metadata constraint gate (round 85 wiring). *)
+let compaction_resume_gate_entry =
+  Codex_compaction_resume_negative_probes.compaction_resume_gate

@@ -1411,7 +1411,7 @@ let compacted_item_typed_of_json j =
   in
   let* cit_resume_metadata =
     opt_field fields "resume_metadata" (fun v ->
-        Ok (H.compaction_resume_metadata_full_of_json v))
+        H.compaction_resume_metadata_full_of_json_result v)
   in
   Ok
     {
