@@ -197,6 +197,26 @@ let hydrate_personal_access_token ~get ~endpoint ~access_token =
             (Printf.sprintf
                "failed to decode personal access token metadata: %s" err)
       | Ok j -> (
+          (* PersonalAccessTokenMetadata serde derive: a
+             duplicated known field fails the whole decode;
+             unknown fields are ignored. *)
+          let duplicated_known =
+            match j with
+            | J.Obj fields ->
+                List.exists
+                  (fun name ->
+                    List.length
+                      (List.filter (fun (k, _) -> k = name) fields)
+                    > 1)
+                  [
+                    "email";
+                    "chatgpt_user_id";
+                    "chatgpt_account_id";
+                    "chatgpt_plan_type";
+                    "chatgpt_account_is_fedramp";
+                  ]
+            | _ -> false
+          in
           match
             ( J.get_string "chatgpt_user_id" j,
               J.get_string "chatgpt_account_id" j,
@@ -204,9 +224,10 @@ let hydrate_personal_access_token ~get ~endpoint ~access_token =
               J.get_bool "chatgpt_account_is_fedramp" j )
           with
           | Some user_id, Some account_id, Some plan, Some fedramp
-            when (match J.get "email" j with
-                  | None | Some J.Null | Some (J.Str _) -> true
-                  | Some _ -> false) ->
+            when (not duplicated_known)
+                 && (match J.get "email" j with
+                     | None | Some J.Null | Some (J.Str _) -> true
+                     | Some _ -> false) ->
               Ok
                 {
                   pat_access_token = access_token;

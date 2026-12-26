@@ -9527,3 +9527,47 @@ the interrupt acknowledgement decoder is not yet wired into a
 stream loop with interruption state (registered, not silently
 claimed). Overlap registered only: the two header-conversion
 copies above; nothing replaced. ococ overlap unchanged.
+
+## Completeness deepening round 79: login token wire strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_login_token_wire_strictness_execution_semantics
+591) executes the login token-response serde/wire strictness
+surface earlier rounds left fail-open — server.rs
+ExchangedTokens (three required Strings) and obtain_api_key
+ExchangeResp, auth/manager.rs RefreshResponse (three
+Option<String>), workspace_switching.rs
+WorkspaceTokenResponse, device_code_auth.rs UserCodeResp
+(usercode alias, deserialize_interval string-u64 default 0)
+and CodeSuccessResp, personal_access_token.rs
+PersonalAccessTokenMetadata whoami shape, and oauth/error.rs
+TokenErrorDetail::parse over a serde_json::Value (duplicate
+keys last-wins, Unicode White_Space trim). 159 registry
+entries. Production deviations fixed: duplicated known
+fields kept the last value in the exchanged, api-key,
+workspace, device-success and PAT decoders; RefreshResponse
+masked a present wrong-typed field to None so a bad shape
+still merged into stored tokens; the device interval
+trimmed ASCII only and rejected u64 values above OCaml
+max_int (now Unicode trim, saturating above max_int since
+the poll sleep is capped by the remaining wait, above-u64
+still errors); TokenErrorDetail body/nonempty trim was
+ASCII only. DEMO web_search/default tool supply and the
+permissions bridge untouched. Missing remains 0: no registry
+entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider79 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r79
+(provider selftest target) passes; codex_provider_selftest
+721 ok lines, all self-checks passed (1 new: login token
+wire strictness exchanged/single/refresh/user-code/device/
+pat/error-detail). Remaining shallow surface: 0 registered
+functions run through the generic engine; struct/enum field
+types remain Codex_json.t at the JSON boundary; decode
+failure wording stays the local missing-field wording
+instead of the upstream serde error text, and a device
+interval above max_int saturates instead of carrying the
+full u64 (registered, not silently claimed). Overlap
+registered only: the strict StoredToken / gateway
+TokenResponse decode from the oauth-session round; nothing
+replaced. ococ overlap unchanged.

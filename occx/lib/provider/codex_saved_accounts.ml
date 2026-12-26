@@ -530,6 +530,23 @@ let validate_workspace_switch ~workspace_id ~allowed_workspaces ~is_managed_chat
         else Ok ()
 
 (* exchange_workspace_token: POST {base}/accounts/switch-workspace-token *)
+(* workspace_switching.rs WorkspaceTokenResponse: one
+   required String; a duplicated known field fails the
+   decode, unknown fields are ignored. *)
+let parse_workspace_token_response body =
+  match J.of_string body with
+  | Error e -> Error e
+  | Ok (J.Obj fields) ->
+      if
+        List.length (List.filter (fun (k, _) -> k = "access_token") fields)
+        > 1
+      then Error "missing access_token in workspace token response"
+      else (
+        match List.assoc_opt "access_token" fields with
+        | Some (J.Str token) -> Ok token
+        | _ -> Error "missing access_token in workspace token response")
+  | Ok _ -> Error "missing access_token in workspace token response"
+
 let exchange_workspace_token ~send ~chatgpt_base_url ~access_token ~workspace_id
     ~user_id =
   let base = U.trim_end_matches '/' chatgpt_base_url in
@@ -557,12 +574,9 @@ let exchange_workspace_token ~send ~chatgpt_base_url ~access_token ~workspace_id
           (Printf.sprintf "Workspace switch was rejected (HTTP %s)"
              (U.http_status_display resp.status))
       else
-        match J.of_string resp.body with
+        match parse_workspace_token_response resp.body with
         | Error e -> io_err "other" e
-        | Ok j -> (
-            match J.get_string "access_token" j with
-            | None -> io_err "other" "missing access_token in workspace token response"
-            | Some token -> (
+        | Ok token -> (
                 match A.parse_chatgpt_jwt_claims token with
                 | Error e -> io_err "other" e
                 | Ok claims ->
@@ -572,7 +586,7 @@ let exchange_workspace_token ~send ~chatgpt_base_url ~access_token ~workspace_id
                     then
                       io_err "other"
                         "Workspace exchange returned a different user or workspace"
-                    else Ok token))
+                    else Ok token)
 
 (* WorkspaceLogin::save validation *)
 let workspace_login_validate ~original ~updated ~workspace_id =

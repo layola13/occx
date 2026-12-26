@@ -18911,6 +18911,20 @@ let () =
         = Some "r1"
      && X.production_agrees () && X.registry_count = 150);
 
+  check "r79 login token wire strictness execution"
+    (let module X =
+       P.Codex_provider_login_token_wire_strictness_execution_semantics
+     in
+     let module L = P.Codex_login_flow in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     L.parse_refresh_response "{\"access_token\":true}" = Error L.Invalid_response
+     && L.parse_exchanged_tokens
+          "{\"id_token\":\"i\",\"id_token\":\"j\",\"access_token\":\"a\",\"refresh_token\":\"r\"}"
+        = Error L.Invalid_response
+     && X.production_agrees () && X.registry_count = 159);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

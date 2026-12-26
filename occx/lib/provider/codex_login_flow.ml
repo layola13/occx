@@ -59,8 +59,10 @@ type token_error_detail = {
   detail_display_message : string;
 }
 
+(* nonempty_text: value.trim() is Rust Unicode White_Space
+   trim, and the untrimmed value is kept. *)
 let nonempty_text = function
-  | Some (J.Str v) when String.trim v <> "" -> Some v
+  | Some (J.Str v) when U.trim v <> "" -> Some v
   | _ -> None
 
 (* TokenErrorDetail::parse: display_code = error (string) or
@@ -69,7 +71,7 @@ let nonempty_text = function
    display = message or display_code or trimmed body or
    "unknown error". Redaction runs before any display limit. *)
 let parse_token_error_detail ~secrets body =
-  let trimmed = String.trim body in
+  let trimmed = U.trim body in
   let parsed = match J.of_string trimmed with Ok j -> Some j | Error _ -> None in
   let get key = Option.bind parsed (fun j -> J.get key j) in
   let nested key =
@@ -308,24 +310,68 @@ let render_login_error_page ~message ~error_code ~error_description =
 
 (* ---------- token exchange / obtain api key / refresh ---------- *)
 
+(* serde derive struct decode shared by the login token wire
+   shapes below: the body must be an object, a duplicated known
+   field fails the whole decode (unknown fields, duplicated or
+   not, are ignored), a required String must be present and a
+   string, and an Option<String> is absent/null -> None but a
+   present wrong-typed value fails instead of masking to None. *)
+let serde_token_fields known body =
+  match J.of_string body with
+  | Ok (J.Obj fields) ->
+      if
+        List.exists
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          known
+      then None
+      else Some fields
+  | _ -> None
+
+let serde_required_string fields name =
+  match List.assoc_opt name fields with Some (J.Str v) -> Some v | _ -> None
+
+(* Outer None = decode failure; inner None = absent/null. *)
+let serde_optional_string fields name =
+  match List.assoc_opt name fields with
+  | None | Some J.Null -> Some None
+  | Some (J.Str v) -> Some (Some v)
+  | Some _ -> None
+
 type exchanged_tokens = {
   id_token : string;
   access_token : string;
   refresh_token : string;
 }
 
+(* server.rs ExchangedTokens: three required Strings. *)
 let parse_exchanged_tokens body =
-  match J.of_string body with
-  | Ok j -> (
+  match
+    serde_token_fields [ "id_token"; "access_token"; "refresh_token" ] body
+  with
+  | Some fields -> (
       match
-        ( J.get_string "id_token" j,
-          J.get_string "access_token" j,
-          J.get_string "refresh_token" j )
+        ( serde_required_string fields "id_token",
+          serde_required_string fields "access_token",
+          serde_required_string fields "refresh_token" )
       with
       | Some id_token, Some access_token, Some refresh_token ->
           Ok { id_token; access_token; refresh_token }
       | _ -> Error Invalid_response)
-  | Error _ -> Error Invalid_response
+  | None -> Error Invalid_response
+
+(* server.rs obtain_api_key ExchangeResp: one required String. *)
+let parse_api_key_exchange_response body =
+  match J.of_string body with
+  | Error e -> Error e
+  | Ok _ -> (
+      match serde_token_fields [ "access_token" ] body with
+      | Some fields -> (
+          match serde_required_string fields "access_token" with
+          | Some key -> Ok key
+          | None ->
+              Error "api key exchange response missing access_token")
+      | None -> Error "api key exchange response missing access_token")
 
 let exchange_code_for_tokens ~issuer ~client_id ~redirect_uri ~pkce ~code =
   let endpoint = A.token_endpoint_of_issuer issuer in
@@ -394,12 +440,7 @@ let obtain_api_key ~issuer ~client_id ~id_token =
   | Error msg -> Error msg
   | Ok resp ->
       if resp.T.status >= 200 && resp.T.status < 300 then
-        match J.of_string resp.T.body with
-        | Ok j -> (
-            match J.get_string "access_token" j with
-            | Some key -> Ok key
-            | None -> Error "api key exchange response missing access_token")
-        | Error e -> Error e
+        parse_api_key_exchange_response resp.T.body
       else
         Error
           (Printf.sprintf "api key exchange failed with status %s"
@@ -416,6 +457,24 @@ type refresh_response = {
   refresh_token : string option;
 }
 
+(* manager.rs RefreshResponse: three Option<String> fields;
+   absent/null merge as None, a present wrong-typed or
+   duplicated known field fails the whole response. *)
+let parse_refresh_response body =
+  match
+    serde_token_fields [ "id_token"; "access_token"; "refresh_token" ] body
+  with
+  | Some fields -> (
+      match
+        ( serde_optional_string fields "id_token",
+          serde_optional_string fields "access_token",
+          serde_optional_string fields "refresh_token" )
+      with
+      | Some id_token, Some access_token, Some refresh_token ->
+          Ok { id_token; access_token; refresh_token }
+      | _ -> Error Invalid_response)
+  | None -> Error Invalid_response
+
 let refresh_tokens_with ~send ~provenance ~client_id ~refresh_token =
   let endpoint = A.refresh_token_endpoint provenance in
   let body = A.refresh_request_json ~client_id ~refresh_token in
@@ -431,15 +490,7 @@ let refresh_tokens_with ~send ~provenance ~client_id ~refresh_token =
   | Error msg -> Error (Transport_error msg)
   | Ok resp ->
       if resp.T.status >= 200 && resp.T.status < 300 then
-        match J.of_string resp.T.body with
-        | Ok j ->
-            Ok
-              {
-                id_token = J.get_string "id_token" j;
-                access_token = J.get_string "access_token" j;
-                refresh_token = J.get_string "refresh_token" j;
-              }
-        | Error _ -> Error Invalid_response
+        parse_refresh_response resp.T.body
       else Error (Rejected { status = resp.T.status; body = resp.T.body })
 
 let refresh_tokens ~provenance ~client_id ~refresh_token =
@@ -1193,13 +1244,17 @@ let block_until_done server =
 
 (* ---------- device_code_auth.rs execution ---------- *)
 
-(* deserialize_interval: a JSON string, trimmed, parsed as
-   u64 (leading '+' accepted by Rust, no underscores/spaces);
-   a missing interval defaults to 0, any other shape errors. *)
+(* deserialize_interval: a JSON string, Unicode-trimmed,
+   parsed as u64 (leading '+' accepted by Rust, no
+   underscores/inner spaces); a missing interval defaults to
+   0, any other shape errors.  A u64 above OCaml max_int
+   saturates: upstream carries it into Duration::from_secs
+   and the poll sleep is capped by the remaining wait, so
+   saturation preserves the observable timing. *)
 let parse_device_interval = function
   | None -> Ok 0
   | Some (J.Str raw) -> (
-      let trimmed = String.trim raw in
+      let trimmed = U.trim raw in
       let digits =
         if String.length trimmed > 0 && trimmed.[0] = '+' then
           String.sub trimmed 1 (String.length trimmed - 1)
@@ -1211,9 +1266,28 @@ let parse_device_interval = function
              (String.for_all (fun c -> c >= '0' && c <= '9') digits)
       then Error "invalid interval"
       else
-        match Int64.of_string_opt digits with
-        | Some v when v <= 4611686018427387903L -> Ok (Int64.to_int v)
-        | _ -> Error "interval out of range")
+        let significant =
+          let rec strip i =
+            if i < String.length digits && digits.[i] = '0' then
+              strip (i + 1)
+            else String.sub digits i (String.length digits - i)
+          in
+          strip 0
+        in
+        if
+          String.length significant > 20
+          || (String.length significant = 20
+              && significant > "18446744073709551615")
+        then Error "interval out of range"
+        else if
+          String.length significant > 19
+          || (String.length significant = 19
+              && significant > "4611686018427387903")
+        then Ok max_int
+        else
+          Ok
+            (if significant = "" then 0
+             else Int64.to_int (Int64.of_string significant)))
   | Some _ -> Error "invalid type for interval"
 
 (* UserCodeResp serde shape: device_auth_id + user_code
@@ -1273,6 +1347,29 @@ type device_code_success = {
   code_verifier : string;
 }
 
+(* device_code_auth.rs CodeSuccessResp: three required
+   Strings; a duplicated known field fails the decode. *)
+let parse_device_code_success body =
+  match J.of_string body with
+  | Error e -> Error e
+  | Ok _ -> (
+      match
+        serde_token_fields
+          [ "authorization_code"; "code_challenge"; "code_verifier" ]
+          body
+      with
+      | Some fields -> (
+          match
+            ( serde_required_string fields "authorization_code",
+              serde_required_string fields "code_challenge",
+              serde_required_string fields "code_verifier" )
+          with
+          | Some authorization_code, Some code_challenge, Some code_verifier
+            ->
+              Ok { authorization_code; code_challenge; code_verifier }
+          | _ -> Error "device auth response missing code fields")
+      | None -> Error "device auth response missing code fields")
+
 let poll_for_token ~issuer ~device_auth_id ~user_code ~interval =
   let url = A.device_token_url issuer in
   let max_wait = float_of_int A.device_auth_max_wait_seconds in
@@ -1285,18 +1382,7 @@ let poll_for_token ~issuer ~device_auth_id ~user_code ~interval =
     | Error msg -> Error msg
     | Ok resp ->
         if resp.T.status >= 200 && resp.T.status < 300 then
-          match J.of_string resp.T.body with
-          | Ok j -> (
-              match
-                ( J.get_string "authorization_code" j,
-                  J.get_string "code_challenge" j,
-                  J.get_string "code_verifier" j )
-              with
-              | Some authorization_code, Some code_challenge, Some code_verifier
-                ->
-                  Ok { authorization_code; code_challenge; code_verifier }
-              | _ -> Error "device auth response missing code fields")
-          | Error e -> Error e
+          parse_device_code_success resp.T.body
         else if resp.T.status = 403 || resp.T.status = 404 then
           let elapsed = Unix.gettimeofday () -. start in
           if elapsed >= max_wait then Error A.device_auth_timeout_message
