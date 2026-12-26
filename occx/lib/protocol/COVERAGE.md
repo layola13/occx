@@ -10710,3 +10710,76 @@ gate; first pre-fix run 3,248 ok / 24 FAIL, exactly the
 deviations above plus the binary-entry gate; runs
 CPU-starved by concurrent tracks). Remaining primary
 body occurrences 0 (unchanged).
+
+Round 73 (message-item negative probes; primary
+occurrence already 0, unchanged): 26 new adversarial
+probes in the new sibling file
+codex_message_item_negative_probes.ml over the TurnItem
+message-arm wire (items.rs UserMessageItem /
+FunctionCallOutputItem / HookPromptItem /
+HookPromptFragment / AgentMessageItem /
+AgentMessageContent, items/display.rs
+AgentMessageDisplay / AnswerAnnotation / BlockReason /
+PromptWellbeingResult / StoredModeration,
+AsyncUserInputQuestion deny_unknown_fields,
+MessageFileEnvironment, memory_citation.rs
+MemoryCitation), each triggered valid and adversarial
+through the main path (Items.turn_item_of_json) plus
+the message_item_gate sub-path re-exported from the
+binary protocol entry; wiring registry 8 points, every
+registered point has a caller. Round 57 closed the
+Plan / Reasoning / ImageView / ImageGeneration /
+review-mode / FileChange / McpToolCall /
+ContextCompaction arms and round 72 the Extension arm;
+these four message arms were still total decoders.
+First run: 3,275 ok / 25 FAIL (24 probes + binary-entry
+gate; the count pin and 2 probes passed), all real
+deviations verified against upstream items.rs and
+items/display.rs: the four item decoders never returned
+Error -- missing / wrong-typed id, name, content,
+output and fragments were fabricated empty, wrong-typed
+Option fields (client_id, namespace, phase, delivery,
+cwd) cleared to None, near-miss kind / phase / delivery
+enums degraded, malformed content elements, questions,
+citations and file environments were dropped or zeroed,
+duplicate known fields (including the type tag)
+first-spelling-won, the annotation subject defaulted
+to answer and trustedContacts to check, protectionType
+was fabricated empty, a wrong-typed trustedAccess
+cleared, malformed wellbeing results were kept with
+fabricated identity and dropped scores / labels, and a
+missing / wrong-typed moderated flag read as
+unmoderated (fail-open). All now strict serde-form
+semantics in codex_items.ml and codex_event_payloads.ml
+(memory citation; valid fixtures unchanged). Controls
+pin upstream defaults and degradations: no
+deny_unknown_fields on the item structs (unknown and
+duplicate-unknown fields ignored) except
+AsyncUserInputQuestion which denies them, Option fields
+absent-or-null are None, is_steer is serde(default) bool
+skipped when false, the serde(skip) content_format /
+rendering / fragment metadata fields are ignored on
+input and never emitted, an unreadable display
+instruction fails closed (moderated forced true,
+display dropped) rather than erroring the item, an
+invalid wellbeing list is dropped whole without
+clearing the flag, scores are a BTreeMap (duplicate
+keys last-wins, sorted), and wire roundtrip holds for
+all four arms. Registered divergence, not probed as
+upstream-accept: MessagePhase skill / mention struct
+variants are valid upstream but the occx phase type
+carries only the three unit variants (round 56), so
+only string near-miss / wrong-type phases are asserted.
+ococ overlap registered only; nothing reused.
+
+Selftest round 73: TMPDIR=~/workspace/.tmp-cache/protocol73
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol73/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,300 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,272 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,275 ok / 25 FAIL, exactly the
+deviations above plus the binary-entry gate; one run
+died on a service restart, runs CPU-starved by
+concurrent tracks). Remaining primary body occurrences
+0 (unchanged).

@@ -3810,6 +3810,24 @@ let () =
   check "extension item negative probe count"
     (Codex_protocol.Codex_extension_item_negative_probes.check_count
      = 26);
+  List.iter
+    (fun (name, ok) ->
+      check ("message item negative probe: " ^ name) ok)
+    Codex_protocol.Codex_message_item_negative_probes.checks;
+  check "message item negative probe count"
+    (Codex_protocol.Codex_message_item_negative_probes.check_count
+     = 26);
+  check "binary entry message item gate intercepts missing id"
+    (match
+       Entry.message_item_gate_entry
+         (J.Object
+            [
+              ("type", J.String "AgentMessage");
+              ("content", J.Array []);
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry extension item gate intercepts missing durationMs"
     (match
        Entry.extension_item_gate_entry

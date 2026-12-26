@@ -28,6 +28,41 @@ let str_or = P.str_or
 let opt_str_field = P.opt_str_field
 let opt_i64_field = P.opt_i64_field
 
+(* Round 73 strict helpers for the TurnItem message arms:
+   serde-form errors instead of total-decoder defaults. *)
+let ( let* ) = Result.bind
+
+let no_duplicate_item_fields_early_r ctx j keys =
+  P.no_duplicate_fields_early_r ctx j keys
+
+let req_bool_item_r ctx j key =
+  match J.find key j with
+  | Some (J.Bool b) -> Ok b
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+
+let default_bool_item_r ctx j key =
+  match J.find key j with
+  | None -> Ok false
+  | Some (J.Bool b) -> Ok b
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let default_opt_enum_item_early_r ctx j key of_string =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.String v) -> (
+      match of_string v with
+      | Some x -> Ok (Some x)
+      | None ->
+          Error (Printf.sprintf "%s.%s: unknown variant `%s`" ctx key v))
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected string" ctx key)
+
+let opt_typed_item_r j key decode =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some v -> (
+      match decode v with Ok x -> Ok (Some x) | Error e -> Error e)
+
 (* ---------- items/display.rs ------------------------------------------ *)
 
 (* AgentMessageDisplayVersion: only 1 *)
@@ -82,18 +117,23 @@ let answer_annotation_to_json = function
           ("subject", J.some (J.String (helpline_subject_to_string subject)));
         ]
 
+(* Strict serde form (round 73): internally tagged by kind;
+   subject is a required closed enum, never defaulted to
+   answer. *)
 let answer_annotation_of_json j =
-  match J.opt_string j "kind" with
-  | Some "wellbeingHelpline" ->
-      Ok
-        (Annotation_wellbeing_helpline
-           {
-             subject =
-               (if J.opt_string j "subject" = Some "prompt" then Helpline_prompt
-                else Helpline_answer);
-           })
-  | Some other -> Error (Printf.sprintf "unknown answer annotation: %s" other)
-  | None -> Error "answer_annotation: missing kind"
+  let ctx = "AnswerAnnotation" in
+  let* () = no_duplicate_item_fields_early_r ctx j [ "kind"; "subject" ] in
+  let* kind = P.req_string_r ctx j "kind" in
+  match kind with
+  | "wellbeingHelpline" ->
+      let* subject =
+        P.req_enum_r ctx j "subject" (function
+          | "answer" -> Some Helpline_answer
+          | "prompt" -> Some Helpline_prompt
+          | _ -> None)
+      in
+      Ok (Annotation_wellbeing_helpline { subject })
+  | other -> Error (Printf.sprintf "unknown answer annotation: %s" other)
 
 let block_reason_to_json = function
   | Block_protection { protection_type } ->
@@ -109,13 +149,24 @@ let block_reason_to_json = function
           ("trustedAccess", J.opt J.bool trusted_access);
         ]
 
+(* Strict serde form (round 73): protectionType is a
+   required String; trustedAccess is a defaulted Option<bool>
+   whose present wrong type errors instead of clearing. *)
 let block_reason_of_json j =
-  match J.opt_string j "kind" with
-  | Some "protection" ->
-      Ok (Block_protection { protection_type = str_or j "protectionType" })
-  | Some "cyber" -> Ok (Block_cyber { trusted_access = J.opt_bool j "trustedAccess" })
-  | Some other -> Error (Printf.sprintf "unknown block reason: %s" other)
-  | None -> Error "block_reason: missing kind"
+  let ctx = "BlockReason" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "kind"; "protectionType"; "trustedAccess" ]
+  in
+  let* kind = P.req_string_r ctx j "kind" in
+  match kind with
+  | "protection" ->
+      let* protection_type = P.req_string_r ctx j "protectionType" in
+      Ok (Block_protection { protection_type })
+  | "cyber" ->
+      let* trusted_access = P.default_opt_bool_r ctx j "trustedAccess" in
+      Ok (Block_cyber { trusted_access })
+  | other -> Error (Printf.sprintf "unknown block reason: %s" other)
 
 let agent_message_display_to_json = function
   | Display_show { version; annotation; trusted_contacts } ->
@@ -143,55 +194,55 @@ let agent_message_display_to_json = function
           ("reason", J.some (block_reason_to_json reason));
         ]
 
+(* Strict serde form (round 73): internally tagged by mode;
+   version is the u8 try_from contract (only 1), show's
+   trustedContacts is a required closed enum (never
+   defaulted to check), annotation is a defaulted Option
+   whose malformed value errors here so StoredModeration
+   fails closed above. Unknown fields are ignored (no
+   deny_unknown_fields). *)
 let agent_message_display_of_json j =
-  let version =
-    match J.find "version" j with
-    | Some v -> (
-        match J.as_int v with
-        | Some i -> agent_message_display_version_of_int i
-        | None -> Error "unsupported answer display version")
-    | None -> Error "agent_message_display: missing version"
+  let ctx = "AgentMessageDisplay" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "mode"; "version"; "annotation"; "trustedContacts"; "replacement";
+        "reason" ]
   in
-  match (version, J.opt_string j "mode") with
-  | Error e, _ -> Error e
-  | Ok version, Some "show" ->
-      let annotation =
-        match J.find "annotation" j with
-        | None | Some J.Null -> Ok None
-        | Some a -> (
-            match answer_annotation_of_json a with
-            | Ok x -> Ok (Some x)
-            | Error e -> Error e)
+  let* version =
+    let* v = P.req_field_r ctx j "version" in
+    match J.as_int v with
+    | Some i when i >= 0 && i <= 255 ->
+        agent_message_display_version_of_int i
+    | _ -> Error "unsupported answer display version"
+  in
+  let* mode = P.req_string_r ctx j "mode" in
+  match mode with
+  | "show" ->
+      let* annotation = opt_typed_item_r j "annotation" answer_annotation_of_json in
+      let* trusted_contacts =
+        P.req_enum_r ctx j "trustedContacts" (function
+          | "check" -> Some Trusted_check
+          | "skip" -> Some Trusted_skip
+          | _ -> None)
       in
-      (match annotation with
-       | Error e -> Error e
-       | Ok annotation ->
-           Ok
-             (Display_show
-                {
-                  version;
-                  annotation;
-                  trusted_contacts =
-                    (if J.opt_string j "trustedContacts" = Some "skip"
-                     then Trusted_skip
-                     else Trusted_check);
-                }))
-  | Ok version, Some "hide" -> (
-      match J.find "replacement" j with
-      | Some r when J.opt_string r "kind" = Some "wellbeingPromptHelpline" ->
+      Ok (Display_show { version; annotation; trusted_contacts })
+  | "hide" -> (
+      let* replacement = P.req_field_r ctx j "replacement" in
+      let* () =
+        no_duplicate_item_fields_early_r "AnswerReplacement" replacement
+          [ "kind" ]
+      in
+      match J.opt_string replacement "kind" with
+      | Some "wellbeingPromptHelpline" ->
           Ok
             (Display_hide
                { version; replacement = Replacement_wellbeing_prompt_helpline })
       | _ -> Error "agent_message_display hide: unknown replacement")
-  | Ok version, Some "block" -> (
-      match J.find "reason" j with
-      | Some r -> (
-          match block_reason_of_json r with
-          | Ok reason -> Ok (Display_block { version; reason })
-          | Error e -> Error e)
-      | None -> Error "agent_message_display block: missing reason")
-  | Ok _, Some other -> Error (Printf.sprintf "unknown display mode: %s" other)
-  | Ok _, None -> Error "agent_message_display: missing mode"
+  | "block" ->
+      let* reason_json = P.req_field_r ctx j "reason" in
+      let* reason = block_reason_of_json reason_json in
+      Ok (Display_block { version; reason })
+  | other -> Error (Printf.sprintf "unknown display mode: %s" other)
 
 type prompt_wellbeing_result = {
   pwr_input_item_id : string;
@@ -212,21 +263,41 @@ let prompt_wellbeing_result_to_json r =
         J.some (J.Array (List.map (fun s -> J.String s) r.pwr_labels)) );
     ]
 
+(* Strict serde form (round 73): inputItemId / scores /
+   labels are required; scores is a BTreeMap<String, Number>
+   (a non-number value errors, duplicate keys are map
+   last-wins, keys sorted), labels a strict string list.
+   StoredModeration drops the whole list on any error. *)
 let prompt_wellbeing_result_of_json j =
-  Ok
-    {
-      pwr_input_item_id = str_or j "inputItemId";
-      pwr_scores =
-        (match J.find "scores" j with
-         | Some (J.Object fields) ->
-             List.filter_map
-               (fun (k, v) ->
-                 match v with J.Number n -> Some (k, n) | _ -> None)
-               fields
-             |> List.sort (fun (a, _) (b, _) -> String.compare a b)
-         | _ -> []);
-      pwr_labels = J.string_list j "labels";
-    }
+  let ctx = "PromptWellbeingResult" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "inputItemId"; "scores"; "labels" ]
+  in
+  let* pwr_input_item_id = P.req_string_r ctx j "inputItemId" in
+  let* pwr_scores =
+    let* scores = P.req_field_r ctx j "scores" in
+    match scores with
+    | J.Object fields ->
+        let* entries =
+          P.map_result
+            (fun (k, v) ->
+              match v with
+              | J.Number n -> Ok (k, n)
+              | _ -> Error (ctx ^ ".scores: expected number map"))
+            fields
+        in
+        Ok
+          (entries
+          |> List.fold_left
+               (fun acc (k, v) ->
+                 (k, v) :: List.filter (fun (k2, _) -> k2 <> k) acc)
+               []
+          |> List.sort (fun (a, _) (b, _) -> String.compare a b))
+    | _ -> Error (ctx ^ ".scores: expected object")
+  in
+  let* pwr_labels = P.req_string_list_r ctx j "labels" in
+  Ok { pwr_input_item_id; pwr_scores; pwr_labels }
 
 (* AgentMessageModeration: decode via StoredModeration, fail-closed --
    an unreadable display instruction leaves the answer restricted
@@ -249,8 +320,17 @@ let agent_message_moderation_to_json m =
       ("display", J.opt agent_message_display_to_json m.amm_display);
     ]
 
+(* Strict StoredModeration form (round 73): moderated is a
+   required bool -- a missing / wrong-typed flag is a decode
+   error, never read as unmoderated; display /
+   promptWellbeingResults stay fail-closed Values above. *)
 let agent_message_moderation_of_json j =
-  let moderated = J.bool_or j "moderated" false in
+  let ctx = "AgentMessageModeration" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "moderated"; "display"; "promptWellbeingResults" ]
+  in
+  let* moderated = req_bool_item_r ctx j "moderated" in
   let display_value = J.find "display" j in
   let has_display =
     match display_value with Some J.Null | None -> false | Some _ -> true
@@ -301,17 +381,23 @@ let targeted_answer_moderation_to_json t =
       ("display", J.opt agent_message_display_to_json t.tam_display);
     ]
 
+(* Strict form (round 73): item_id is required next to the
+   flattened StoredModeration decision, never fabricated. *)
 let targeted_answer_moderation_of_json j =
-  match agent_message_moderation_of_json j with
-  | Error e -> Error e
-  | Ok m ->
-      Ok
-        {
-          tam_prompt_wellbeing_results = m.amm_prompt_wellbeing_results;
-          tam_item_id = str_or j "item_id";
-          tam_moderated = m.amm_moderated;
-          tam_display = m.amm_display;
-        }
+  let ctx = "TargetedAnswerModeration" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "item_id"; "moderated"; "display"; "promptWellbeingResults" ]
+  in
+  let* tam_item_id = P.req_string_r ctx j "item_id" in
+  let* m = agent_message_moderation_of_json j in
+  Ok
+    {
+      tam_prompt_wellbeing_results = m.amm_prompt_wellbeing_results;
+      tam_item_id;
+      tam_moderated = m.amm_moderated;
+      tam_display = m.amm_display;
+    }
 
 (* ---------- items.rs scalar enums ------------------------------------- *)
 
@@ -357,15 +443,32 @@ let async_user_input_question_to_json q =
            | Some xs -> J.Array (List.map (fun s -> J.String s) xs)) );
     ]
 
+(* Strict serde form (round 73): deny_unknown_fields
+   upstream, title required, options a strict Option string
+   list (absent-or-null None, never element-dropping). *)
 let async_user_input_question_of_json j =
-  Ok
-    {
-      auiq_title = str_or j "title";
-      auiq_options =
-        (match J.opt_array j "options" with
-         | None -> None
-         | Some xs -> Some (List.filter_map J.as_string xs));
-    }
+  let ctx = "AsyncUserInputQuestion" in
+  let* () =
+    match j with
+    | J.Object fields ->
+        if
+          List.exists
+            (fun (k, _) -> k <> "title" && k <> "options")
+            fields
+        then Error (ctx ^ ": unknown field")
+        else Ok ()
+    | _ -> Error (ctx ^ ": expected object")
+  in
+  let* () = no_duplicate_item_fields_early_r ctx j [ "title"; "options" ] in
+  let* auiq_title = P.req_string_r ctx j "title" in
+  let* auiq_options =
+    match J.find "options" j with
+    | None | Some J.Null -> Ok None
+    | Some _ ->
+        let* xs = P.req_string_list_r ctx j "options" in
+        Ok (Some xs)
+  in
+  Ok { auiq_title; auiq_options }
 
 type message_file_environment = {
   mfe_environment_id : string;
@@ -383,13 +486,19 @@ let message_file_environment_to_json e =
         J.some (J.Array (List.map (fun s -> J.String s) e.mfe_workspace_roots)) );
     ]
 
+(* Strict serde form (round 73): environmentId /
+   workspaceRoots required, cwd a defaulted Option whose
+   present wrong type errors instead of clearing. *)
 let message_file_environment_of_json j =
-  Ok
-    {
-      mfe_environment_id = str_or j "environmentId";
-      mfe_cwd = J.opt_string j "cwd";
-      mfe_workspace_roots = J.string_list j "workspaceRoots";
-    }
+  let ctx = "MessageFileEnvironment" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "environmentId"; "cwd"; "workspaceRoots" ]
+  in
+  let* mfe_environment_id = P.req_string_r ctx j "environmentId" in
+  let* mfe_cwd = P.default_opt_string_r ctx j "cwd" in
+  let* mfe_workspace_roots = P.req_string_list_r ctx j "workspaceRoots" in
+  Ok { mfe_environment_id; mfe_cwd; mfe_workspace_roots }
 
 type agent_message_format = Format_intelligent_ui | Format_unknown
 
@@ -839,23 +948,24 @@ let user_message_item_fields i =
       J.some (J.Array (List.map Models.user_input_to_json i.umi_content)) );
   ]
 
+(* Strict serde form (round 73): id / content required,
+   client_id a defaulted Option, duplicate known fields
+   (including the type tag) error, unknown fields ignored. *)
 let user_message_item_of_json j =
-  let rec go acc = function
-    | [] -> Ok (List.rev acc)
-    | x :: rest -> (
-        match Models.user_input_of_json x with
-        | Ok v -> go (v :: acc) rest
-        | Error e -> Error e)
+  let ctx = "UserMessageItem" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "type"; "id"; "client_id"; "content" ]
   in
-  match go [] (J.array_or j "content") with
-  | Error e -> Error e
-  | Ok umi_content ->
-      Ok
-        {
-          umi_id = str_or j "id";
-          umi_client_id = J.opt_string j "client_id";
-          umi_content;
-        }
+  let* umi_id = P.req_string_r ctx j "id" in
+  let* umi_client_id = P.default_opt_string_r ctx j "client_id" in
+  let* content = P.req_field_r ctx j "content" in
+  let* umi_content =
+    match content with
+    | J.Array xs -> P.map_result Models.user_input_of_json xs
+    | _ -> Error (ctx ^ ".content: expected array")
+  in
+  Ok { umi_id; umi_client_id; umi_content }
 
 let function_call_output_item_fields i =
   [
@@ -873,23 +983,35 @@ let function_call_output_item_fields i =
            { Models.body = i.fcoi_output; success = None }) );
   ]
 
+(* Strict serde form (round 73): id / name / output
+   required (a missing output is not an empty success),
+   namespace / kind defaulted Options with a closed kind
+   enum, is_steer a serde(default) bool. *)
 let function_call_output_item_of_json j =
-  match
-    Models.fco_payload_of_json
-      (Option.value (J.find "output" j) ~default:(J.String ""))
-  with
-  | Error e -> Error e
-  | Ok payload ->
-      Ok
-        {
-          fcoi_id = str_or j "id";
-          fcoi_name = str_or j "name";
-          fcoi_namespace = J.opt_string j "namespace";
-          fcoi_kind =
-            Option.bind (J.opt_string j "kind") function_call_output_kind_of_string;
-          fcoi_is_steer = J.bool_or j "is_steer" false;
-          fcoi_output = payload.Models.body;
-        }
+  let ctx = "FunctionCallOutputItem" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "type"; "id"; "name"; "namespace"; "kind"; "is_steer"; "output" ]
+  in
+  let* fcoi_id = P.req_string_r ctx j "id" in
+  let* fcoi_name = P.req_string_r ctx j "name" in
+  let* fcoi_namespace = P.default_opt_string_r ctx j "namespace" in
+  let* fcoi_kind =
+    default_opt_enum_item_early_r ctx j "kind"
+      function_call_output_kind_of_string
+  in
+  let* fcoi_is_steer = default_bool_item_r ctx j "is_steer" in
+  let* output = P.req_field_r ctx j "output" in
+  let* payload = Models.fco_payload_of_json output in
+  Ok
+    {
+      fcoi_id;
+      fcoi_name;
+      fcoi_namespace;
+      fcoi_kind;
+      fcoi_is_steer;
+      fcoi_output = payload.Models.body;
+    }
 
 let hook_prompt_fragment_to_json f =
   J.obj
@@ -898,11 +1020,17 @@ let hook_prompt_fragment_to_json f =
       ("hookRunId", J.some (J.String f.hpf_hook_run_id));
     ]
 
+(* Strict serde form (round 73): text / hookRunId required;
+   metadata is serde(skip), ignored on input. *)
 let hook_prompt_fragment_of_json j =
+  let ctx = "HookPromptFragment" in
+  let* () = no_duplicate_item_fields_early_r ctx j [ "text"; "hookRunId" ] in
+  let* hpf_text = P.req_string_r ctx j "text" in
+  let* hpf_hook_run_id = P.req_string_r ctx j "hookRunId" in
   Ok
     {
-      hpf_text = str_or j "text";
-      hpf_hook_run_id = str_or j "hookRunId";
+      hpf_text;
+      hpf_hook_run_id;
       hpf_metadata = { Models.provenance = Models.Provenance_unknown };
     }
 
@@ -913,12 +1041,21 @@ let hook_prompt_item_fields i =
       J.some (J.Array (List.map hook_prompt_fragment_to_json i.hpi_fragments)) );
   ]
 
+(* Strict serde form (round 73): id / fragments required,
+   malformed fragments error instead of dropping. *)
 let hook_prompt_item_of_json j =
-  Ok
-    {
-      hpi_id = str_or j "id";
-      hpi_fragments = P.list_map hook_prompt_fragment_of_json j "fragments";
-    }
+  let ctx = "HookPromptItem" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j [ "type"; "id"; "fragments" ]
+  in
+  let* hpi_id = P.req_string_r ctx j "id" in
+  let* fragments = P.req_field_r ctx j "fragments" in
+  let* hpi_fragments =
+    match fragments with
+    | J.Array xs -> P.map_result hook_prompt_fragment_of_json xs
+    | _ -> Error (ctx ^ ".fragments: expected array")
+  in
+  Ok { hpi_id; hpi_fragments }
 
 let agent_message_item_fields i =
   [
@@ -952,39 +1089,78 @@ let agent_message_item_fields i =
       J.opt message_file_environment_to_json i.ami_file_environment );
   ]
 
+(* Strict serde form (round 73): id / content required,
+   content elements are the internally tagged Text variant
+   with required text, phase / delivery are defaulted
+   Options with closed enums, and the nested moderation /
+   memory_citation / questions / file_environment payloads
+   parse strictly or error -- never dropped or cleared.
+   content_format / rendering are serde(skip), ignored. *)
 let agent_message_item_of_json j =
-  let content =
-    List.filter_map
-      (fun c ->
-        match J.opt_string c "type" with
-        | Some "Text" -> Some (Agent_content_text { text = str_or c "text" })
-        | _ -> None)
-      (J.array_or j "content")
+  let ctx = "AgentMessageItem" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "type"; "moderation"; "id"; "content"; "phase"; "memory_citation";
+        "delivery"; "questions"; "file_environment" ]
+  in
+  let* ami_moderation =
+    opt_typed_item_r j "moderation" agent_message_moderation_of_json
+  in
+  let* ami_id = P.req_string_r ctx j "id" in
+  let* content = P.req_field_r ctx j "content" in
+  let* ami_content =
+    match content with
+    | J.Array xs ->
+        P.map_result
+          (fun c ->
+            let cctx = "AgentMessageContent" in
+            let* () =
+              no_duplicate_item_fields_early_r cctx c [ "type"; "text" ]
+            in
+            let* tag = P.req_string_r cctx c "type" in
+            match tag with
+            | "Text" ->
+                let* text = P.req_string_r cctx c "text" in
+                Ok (Agent_content_text { text })
+            | other ->
+                Error
+                  (Printf.sprintf "%s: unknown variant `%s`" cctx other))
+          xs
+    | _ -> Error (ctx ^ ".content: expected array")
+  in
+  let* ami_phase =
+    default_opt_enum_item_early_r ctx j "phase"
+      Models.message_phase_of_string
+  in
+  let* ami_memory_citation =
+    opt_typed_item_r j "memory_citation" P.memory_citation_of_json
+  in
+  let* ami_delivery =
+    default_opt_enum_item_early_r ctx j "delivery" (function
+      | "async" -> Some Delivery_async
+      | _ -> None)
+  in
+  let* ami_questions =
+    match J.find "questions" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Array xs) ->
+        let* qs = P.map_result async_user_input_question_of_json xs in
+        Ok (Some qs)
+    | Some _ -> Error (ctx ^ ".questions: expected array")
+  in
+  let* ami_file_environment =
+    opt_typed_item_r j "file_environment" message_file_environment_of_json
   in
   Ok
     {
-      ami_moderation = P.opt_map agent_message_moderation_of_json j "moderation";
-      ami_id = str_or j "id";
-      ami_content = content;
-      ami_phase =
-        Option.bind (J.opt_string j "phase") Models.message_phase_of_string;
-      ami_memory_citation = P.opt_map P.memory_citation_of_json j "memory_citation";
-      ami_delivery =
-        (if J.opt_string j "delivery" = Some "async" then Some Delivery_async
-         else None);
-      ami_questions =
-        (match J.opt_array j "questions" with
-         | None -> None
-         | Some xs ->
-             Some
-               (List.filter_map
-                  (fun x ->
-                    match async_user_input_question_of_json x with
-                    | Ok v -> Some v
-                    | Error _ -> None)
-                  xs));
-      ami_file_environment =
-        P.opt_map message_file_environment_of_json j "file_environment";
+      ami_moderation;
+      ami_id;
+      ami_content;
+      ami_phase;
+      ami_memory_citation;
+      ami_delivery;
+      ami_questions;
+      ami_file_environment;
       ami_content_format = None;
       ami_rendering = None;
     }

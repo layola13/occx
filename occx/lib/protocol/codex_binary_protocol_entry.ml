@@ -2154,3 +2154,7 @@ let request_user_input_gate_entry =
 (* Extension-item constraint gate (round 72 wiring). *)
 let extension_item_gate_entry =
   Codex_extension_item_negative_probes.extension_item_gate
+
+(* Message-item constraint gate (round 73 wiring). *)
+let message_item_gate_entry =
+  Codex_message_item_negative_probes.message_item_gate

@@ -590,21 +590,38 @@ let memory_citation_to_json c =
       str_list_field "rolloutIds" c.mc_rollout_ids;
     ]
 
+(* Strict serde form (round 73): entries / rolloutIds are
+   required, entry path / note required Strings and
+   lineStart / lineEnd u32, duplicate known fields error;
+   unknown fields ignored (no deny_unknown_fields). *)
 let memory_citation_of_json j =
-  Ok
-    {
-      mc_entries =
-        List.map
+  let ctx = "MemoryCitation" in
+  let* () = no_duplicate_fields_early_r ctx j [ "entries"; "rolloutIds" ] in
+  let* entries = req_field_r ctx j "entries" in
+  let* mc_entries =
+    match entries with
+    | J.Array xs ->
+        map_result
           (fun e ->
-            {
-              mce_path = str_or e "path";
-              mce_line_start = J.int64_or e "lineStart" 0L;
-              mce_line_end = J.int64_or e "lineEnd" 0L;
-              mce_note = str_or e "note";
-            })
-          (J.array_or j "entries");
-      mc_rollout_ids = J.string_list j "rolloutIds";
-    }
+            let ectx = "MemoryCitationEntry" in
+            let* () =
+              no_duplicate_fields_early_r ectx e
+                [ "path"; "lineStart"; "lineEnd"; "note" ]
+            in
+            let* mce_path = req_string_r ectx e "path" in
+            let* mce_line_start =
+              req_bounded_int64_r ectx e "lineStart" "u32" 4294967295L
+            in
+            let* mce_line_end =
+              req_bounded_int64_r ectx e "lineEnd" "u32" 4294967295L
+            in
+            let* mce_note = req_string_r ectx e "note" in
+            Ok { mce_path; mce_line_start; mce_line_end; mce_note })
+          xs
+    | _ -> Error (ctx ^ ".entries: expected array")
+  in
+  let* mc_rollout_ids = req_string_list_r ctx j "rolloutIds" in
+  Ok { mc_entries; mc_rollout_ids }
 
 (* ---------- Realtime (protocol.rs + realtime.rs) --------------------- *)
 
