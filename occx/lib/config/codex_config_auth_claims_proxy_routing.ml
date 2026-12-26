@@ -299,6 +299,41 @@ let known_plan_raw_value = function
   | Plan_sci -> "sci"
   | Plan_sci_plus -> "sci_plus"
 
+(* PlanType untagged serde (protocol/src/auth.rs): exact KnownPlan
+   spellings/aliases only, case-SENSITIVE; anything else is
+   Unknown with the raw spelling preserved.  The claims path
+   deserializes PlanType, so it uses this, not the lowercasing
+   from_raw_value above ("PRO" is Unknown, never Known Pro). *)
+let plan_type_of_serde_raw raw =
+  match raw with
+  | "free" -> Plan_known Plan_free
+  | "go" -> Plan_known Plan_go
+  | "plus" -> Plan_known Plan_plus
+  | "pro" -> Plan_known Plan_pro
+  | "prolite" -> Plan_known Plan_prolite
+  | "promax" -> Plan_known Plan_promax
+  | "team" -> Plan_known Plan_team
+  | "self_serve_business_prolite" ->
+      Plan_known Plan_self_serve_business_prolite
+  | "self_serve_business_usage_based" ->
+      Plan_known Plan_self_serve_business_usage_based
+  | "business" -> Plan_known Plan_business
+  | "ent26" -> Plan_known Plan_ent26
+  | "hc_consumption" -> Plan_known Plan_hc_consumption
+  | "law" -> Plan_known Plan_law
+  | "finserv" -> Plan_known Plan_finserv
+  | "enterprise_cbp_automation" ->
+      Plan_known Plan_enterprise_cbp_automation
+  | "enterprise_cbp_usage_based" ->
+      Plan_known Plan_enterprise_cbp_usage_based
+  | "enterprise" | "hc" -> Plan_known Plan_enterprise
+  | "education" | "edu" -> Plan_known Plan_edu
+  | "edu_plus" -> Plan_known Plan_edu_plus
+  | "edu_pro" -> Plan_known Plan_edu_pro
+  | "sci" -> Plan_known Plan_sci
+  | "sci_plus" -> Plan_known Plan_sci_plus
+  | _ -> Plan_unknown raw
+
 (* ---------- JWT claims (login/src/token_data.rs) ---------- *)
 
 type id_token_info = {
@@ -362,6 +397,38 @@ let json_opt_bool_default value name =
                "invalid type: %s, expected a boolean for field `%s`"
                (C.json_unexpected value) name ))
 
+(* serde derive struct shape: the value must be an object (a
+   non-object namespace/top-level is a data error, never silently
+   defaulted claims) and duplicate known fields error instead of
+   first-wins.  Unknown fields stay ignored. *)
+let struct_entries struct_name known value =
+  match value with
+  | C.Json_object entries ->
+      let rec go seen = function
+        | [] -> Ok entries
+        | (key, _) :: rest ->
+            if List.mem key known && List.mem key seen then
+              Error
+                (Id_json
+                   (Sj_data, Printf.sprintf "duplicate field `%s`" key))
+            else go (key :: seen) rest
+      in
+      go [] entries
+  | value ->
+      Error
+        (Id_json
+           ( Sj_data,
+             Printf.sprintf "invalid type: %s, expected struct %s"
+               (C.json_unexpected value) struct_name ))
+
+let namespace_entries struct_name known value =
+  match value with
+  | None | Some C.Json_null -> Ok None
+  | Some value -> (
+      match struct_entries struct_name known value with
+      | Ok entries -> Ok (Some (C.Json_object entries))
+      | Error _ as e -> e)
+
 (* decode_jwt_payload envelope: split('.') takes the first three
    parts; header/payload/signature must each be present and
    non-empty.  NOTE upstream quirk: a fourth part is NOT checked
@@ -401,20 +468,28 @@ let parse_chatgpt_jwt_claims jwt
   | Error e -> Error e
   | Ok claims -> (
       let ( >>= ) = Result.bind in
+      struct_entries "IdClaims"
+        [ "email"; profile_claims_namespace; auth_claims_namespace ]
+        claims
+      >>= fun _ ->
       json_opt_string claims "email" >>= fun top_email ->
-      let profile_email =
-        match json_field claims profile_claims_namespace with
-        | None | Some C.Json_null -> Ok None
-        | Some profile -> json_opt_string profile "email"
-      in
-      profile_email >>= fun profile_email ->
+      namespace_entries "ProfileClaims" [ "email" ]
+        (json_field claims profile_claims_namespace)
+      >>= fun profile ->
+      (match profile with
+       | None -> Ok None
+       | Some profile -> json_opt_string profile "email")
+      >>= fun profile_email ->
       let email =
         match top_email with Some _ -> top_email | None -> profile_email
       in
-      match json_field claims auth_claims_namespace with
-      | None | Some C.Json_null ->
-          Ok
-            { id_token_info_default with email; raw_jwt = jwt }
+      namespace_entries "AuthClaims"
+        [ "chatgpt_plan_type"; "chatgpt_user_id"; "user_id";
+          "chatgpt_account_id"; "chatgpt_account_is_fedramp" ]
+        (json_field claims auth_claims_namespace)
+      >>= function
+      | None ->
+          Ok { id_token_info_default with email; raw_jwt = jwt }
       | Some auth ->
           json_opt_string auth "chatgpt_plan_type" >>= fun plan_raw ->
           json_opt_string auth "chatgpt_user_id" >>= fun user_id ->
@@ -425,7 +500,7 @@ let parse_chatgpt_jwt_claims jwt
           Ok
             { email;
               chatgpt_plan_type =
-                Option.map plan_type_of_raw_value plan_raw;
+                Option.map plan_type_of_serde_raw plan_raw;
               chatgpt_user_id =
                 (match user_id with
                  | Some _ -> user_id
@@ -445,6 +520,9 @@ let parse_jwt_expiration jwt
   match jwt_claims_json jwt with
   | Error e -> Error e
   | Ok claims -> (
+      match struct_entries "StandardJwtClaims" [ "exp" ] claims with
+      | Error e -> Error e
+      | Ok _ -> (
       match json_field claims "exp" with
       | None | Some C.Json_null -> Ok None
       | Some (C.Json_number raw) -> (
@@ -464,7 +542,7 @@ let parse_jwt_expiration jwt
             (Id_json
                ( Sj_data,
                  Printf.sprintf "invalid type: %s, expected i64"
-                   (C.json_unexpected value) )))
+                   (C.json_unexpected value) ))))
 
 (* parse_chatgpt_account_user_id: membership parsing is separate
    so a malformed optional membership disables local verification
@@ -481,10 +559,16 @@ let parse_chatgpt_account_user_id jwt ~account_id
     match jwt_claims_json jwt with
     | Error e -> Error e
     | Ok claims -> (
-        match json_field claims auth_claims_namespace with
-        | None | Some C.Json_null -> Ok None
-        | Some auth -> (
-            let ( >>= ) = Result.bind in
+        let ( >>= ) = Result.bind in
+        struct_entries "AccountUserClaims" [ auth_claims_namespace ]
+          claims
+        >>= fun _ ->
+        namespace_entries "AccountUserAuthClaims"
+          [ "chatgpt_account_user_id"; "chatgpt_account_id" ]
+          (json_field claims auth_claims_namespace)
+        >>= function
+        | None -> Ok None
+        | Some auth ->
             json_opt_string auth "chatgpt_account_id" >>= fun claim_acct ->
             if claim_acct <> Some account_id then Ok None
             else
@@ -493,7 +577,7 @@ let parse_chatgpt_account_user_id jwt ~account_id
               Ok
                 (match user_id with
                  | Some id when id <> "" && LT.trim_ascii_ws id = id -> Some id
-                 | _ -> None)))
+                 | _ -> None))
 
 (* serialize_id_token: the raw JWT string; deserialize_id_token:
    parse, mapping the error through serde::de::Error::custom --

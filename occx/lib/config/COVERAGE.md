@@ -12692,3 +12692,74 @@ sessions, memory, subagents and service orchestration in
 external-agent-migration stay with their owning tracks and
 are not claimed here; root consumers do not yet call the
 migration bodies from this line.
+
+## Unit-test transcription round 18: login token-data claims slice (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  This
+round opens the login token-data slice whose bodies live in
+this partition (codex_config_auth_claims_proxy_routing, round
+9 semantic): token_data_tests (14 fns), account_user_id_tests
+(6 fns, pinned at the parse_chatgpt_account_user_id boundary
+the CodexAuth wrapper delegates to), protocol auth
+plan_type_deserializes_raw_aliases (1 fn), plus code-derived
+arms for the untested bodies in the same slice, transcribed
+in codex_config_token_data_unit_surface_test.ml against new
+production codex_config_token_data_claims.ml: 42/42
+registered, 42 checks executed, 0 failures.  Lion four-class:
+pure semantic (claim extraction, plan display/raw/workspace
+table, expiration bounds, membership scoping, TokenData
+serde round-trip, managed_session_id); mock IO none; blocked
+sub-arms only (real auth.json storage / CodexAuth
+construction in the account-user wrapper tests -- the parse
+verdicts they assert are pinned); implementation detail
+(JSON key order on encode, error layout beyond typed
+variant/category).  Negative probes resident, fail-open
+first: an uppercase or unknown plan never becomes a
+known/workspace plan through serde claims, a non-object auth
+namespace or top-level claims value errors instead of
+silently defaulting fedramp/workspace off, duplicate known
+claim fields error instead of first-wins, membership never
+synthesizes from user_id/chatgpt_user_id and never crosses
+workspaces, legacy TokenData never infers OAuth provenance
+from unverified token claims.
+
+Failure cluster frozen before fixing: the checks did not
+compile -- no plan display/workspace accessors, no TokenData
+record, no managed_session_id in this partition.  Reading
+the upstream bodies against the existing claim parser then
+showed three semantic deviations in production, one root per
+cluster, fixed without weakening any assertion: (1) claims
+parsed chatgpt_plan_type through the lowercasing
+from_raw_value, so "PRO"/"Enterprise"/"HC" became known (and
+workspace) plans; upstream AuthClaims deserializes PlanType
+untagged over KnownPlan, case-sensitive, so those are
+Unknown with raw spelling -- the claims path now uses
+plan_type_of_serde_raw, from_raw_value keeps its lowercasing
+for its own callers.  (2) Non-object top-level claims and
+non-object profile/auth namespaces silently defaulted every
+claim (fedramp false, no plan) instead of the serde struct
+data error, so with_bearer_token treated ill-typed claims as
+opaque instead of bailing; struct shape is now validated on
+the claims, expiration and membership paths.  (3) Duplicate
+known claim fields first-won; serde derive errors, and now
+so does this parser.  New production carries the KnownPlan
+display/workspace tables, IdTokenInfo plan accessors, the
+TokenData record (oauth_provenance/login_owner_id default +
+skip-when-None, account_id encodes null, unknown fields
+ignored, duplicate known fields error) and
+managed_session_id (empty user id is None even with a login
+owner).
+
+ococ overlap registration (registration only, no linking):
+ococ has no codex token-data record or plan classification;
+provider track carries its own auth copy and is not linked.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir ut18-config-build): config line
+full runtest rc0, token-data 42/42.  Remaining in this
+series: 0 unregistered; blocked sub-arms above.  Long tail,
+honestly: the rest of login/ (auth manager, OAuth session,
+storage, device code) stays with its owning track and is
+not claimed here; root consumers do not yet call the
+TokenData bodies from this line.
