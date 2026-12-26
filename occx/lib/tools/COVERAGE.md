@@ -1,5 +1,16 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Equivalent-deduction recensus (2026-12-26, user
+decision): old occurrence series sealed unchanged
+(64,250 total; 40,974 remaining after round 74); new
+caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
+inner occurrences inside bodied verbatim spans
+(15,390) and assert-family assertion steps (about
+5,620), giving a true residual of about 19,800
+(range 19,781-19,979 incl. closure approx
+uncertainty).  Future tools rounds report both
+calibers; no cross-track sums.
+
 Completeness deepening round 74 (2026-12-26, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

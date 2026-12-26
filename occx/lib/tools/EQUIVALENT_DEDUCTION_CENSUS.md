@@ -1,0 +1,130 @@
+# T5 tools body equivalent-deduction recensus (2026-12-26)
+
+User decision 2026-12-26: before deciding how to attack the tools
+long tail, recount with equivalent deduction.  The old occurrence
+series is sealed unchanged (round 30 opening, primary-lens total
+64,250; remaining 40,974 after round 74); this document opens a
+new caliber series beside it.  Numbers here are tools-track only
+and must not be summed with other tracks' calibers.
+
+## Headline
+
+- Old caliber remaining (round 74): **40,974 / 64,250**.
+- Equivalent deduction: **about 21,178** of that remaining is
+  already embodied (inner occurrences inside bodied verbatim
+  spans 15,390; assert-family test assertion steps about 5,608;
+  assert_matches steps 12; closure approx-caliber difference
+  168).
+- **True residual: about 19,800 occurrences**
+  (range 19,781-19,979; see uncertainty below), i.e. roughly
+  half the old-caliber remaining.  At the recent pace of about
+  500 family occurrences bodied per round this is on the order
+  of 40 rounds if families stay let-binding sized; whole-lens
+  families (if / .await / ? / closure) would absorb inner
+  occurrences as their spans are bodied and can shorten that.
+
+## Caliber definition
+
+- Denominator: the round 30 primary-lens census, reproduced
+  exactly by a fresh masked census over the same 18 owning
+  crates, 636 .rs files, 235,882 lines (upstream 52baeae;
+  string/comment/char-literal masked for detection).  Every
+  lens reproduced its registered total exactly (let 21,822
+  with mut 2,851 / if-let 1,036 / while-let 56 / let-else 643;
+  macro 13,403 over 70 paths; if 4,867; match 1,502; for-loop
+  1,233; while 117; loop 101; return 2,197; break 135;
+  continue 304; [?] 5,795; [.await] 6,995; async block 719;
+  unsafe block 48) except closure, registered as approx 5,012
+  in round 30 and enumerated 4,844 by the recensus pipe-pair
+  heuristic; the 168 difference is carried as uncertainty, not
+  silently absorbed.  Enumerated total 64,082.
+- Bodied heads: 23,276 occurrences bodied by family in rounds
+  30-74 (let 18,001; macro 2,222; return 2,197; break 135;
+  continue 304; async block 417), already deducted in the old
+  series.  Registry extraction found 23,277 body records (one
+  duplicate registration) with merged verbatim span coverage of
+  73,235 source lines.
+- Deduction tier 1, inner occurrences: an occurrence whose
+  source line lies inside a bodied registry span
+  (source, line, end_line) is already present verbatim in occx
+  as part of that record's text.  38,666 occurrences lie inside
+  body spans; minus 23,276 heads leaves **15,390 inner
+  occurrences** deducted.  Earlier-era registries (private use
+  imports and named surface, 11,601 single-line records)
+  contain no primary-lens occurrence and deduct nothing.
+  Caveat: span containment is line-granular; an occurrence on a
+  span's first or last line but outside the verbatim text
+  proper would be over-deducted.  Return/break/continue
+  reconcile exactly (in-span equals heads, inner zero), which
+  bounds this effect as small.
+- Deduction tier 2, assert family: macro remaining contains
+  the assert family 5,997 (assert_eq 3,755; assert 2,179;
+  assert_ne 46; insta snapshot 7; pretty_assertions 5;
+  debug_assert 5), of which 344 already lie inside bodied
+  spans (tier 1) and 5,653 lie outside.  Rounds 13-17 bodied
+  9,620 assertion steps in 26 test_semantics files (2,756
+  scenarios; steps carry kind and verbatim argument text, no
+  line numbers).  Per-file per-kind reconciliation against the
+  upstream assert census shows at least 5,937 of 5,997 covered
+  by steps and about 5,967 counting round 12 assertion tables;
+  the true assert residual is about 30-60 (test-support helper
+  asserts, a few true production asserts, scattered per-file
+  gaps), registered here, not fake-deducted.  Tier 2 therefore
+  deducts 5,653 outside-span asserts minus the 30-60 residual,
+  plus assert_matches 12 (step-covered exactly; classified
+  outside the assert family in round 30).
+- Exclusions: secondary expression lenses (method calls, call
+  expressions, semicolons, match arms, expect/unwrap/clone/
+  to_string) and the unpartitioned expression-statement layer
+  remain outside both calibers, as registered in round 30.
+  Production semantics rewritten in OCaml do not deduct
+  occurrences; only verbatim registry spans and assertion
+  steps do.
+
+## True residual distribution (19,751 + assert residual 30-60)
+
+By lens: if 3,462; let 3,160 (plain 1,924; if-let 824; mut
+358; while-let 54); [.await] 2,990; macro 2,836 (vec 1,019;
+json 794 + serde_json::json 217; format 688; small families
+about 118); [?] 2,448; closure 2,440 (plus up to 168 approx
+uncertainty); for-loop 1,191; match 808; async block 186;
+while 107; loop 78; unsafe block 45.  Return, break and
+continue are zero in both calibers.
+
+By file kind: production-file 10,816; test-file 8,935 (plus
+the assert residual).  By crate, outside-span occurrences
+concentrate in rmcp-client 7,039, core/src/tools 4,974 and
+codex-mcp 3,734 of 25,416 outside-span total.
+
+Inner deduction by lens (tier 1): [.await] 4,005; [?] 3,347;
+macro 2,680; closure 2,404; if 1,405; match 694; let 661;
+async block 116; for-loop 42; loop 23; while 10; unsafe
+block 3.
+
+## Registered findings (census only, no production change)
+
+- Assert coverage is about 99%, not 100%: deducting the full
+  5,997 would over-deduct by about 30-60.  Largest uncovered
+  clusters were apply-patch parser asserts (23) and
+  shell-command powershell parser asserts (7), both bodied as
+  round 12 assertion tables rather than steps.
+- assert_matches (12) sits outside the round 30 assert family
+  but is step-covered; future macro family accounting should
+  not recount it as uncovered.
+- One duplicate body registration exists (23,277 records for
+  23,276 bodied heads), consistent with the round 71 note of
+  occurrences bodied twice across early let rounds.
+- No production deviation was found by this census; it
+  registers counts only.  Correctness rescan criteria
+  (negative probes, wiring reachability, journey checks) are
+  unchanged and still owed after completeness.
+
+## How the residual will be verified
+
+Each future tools round reports both calibers: old-series
+remaining (sealed definition, unchanged arithmetic) and
+true-residual estimate recomputed by the same span/step
+deduction, until the correctness rescan replaces occurrence
+accounting with differential verdicts.  The assert residual
+30-60 and the closure 168 uncertainty stay visible until
+individually resolved, never allocated away.
