@@ -38,6 +38,8 @@ module Turn_input_value_wiring =
   Codex_appserver_unit_turn_input_value_semantics
 module Remote_image_wiring =
   Codex_appserver_unit_remote_image_gate_semantics
+module List_cursor_wiring =
+  Codex_appserver_unit_list_cursor_value_semantics
 
 type config = {
   codex_home : string;
@@ -2909,46 +2911,32 @@ let handle_model_list session id params =
         (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ]);
     ]
   else
-    let effective_limit =
-      min total (max 1 (Option.value p.P.limit ~default:total))
-    in
-    let start =
-      match p.P.cursor with
-      | None -> Ok 0
-      | Some cursor -> (
-          match int_of_string_opt cursor with
-          | Some n when n >= 0 -> Ok n
-          | _ ->
-              Error
-                (Printf.sprintf "invalid cursor: %s" cursor))
-    in
-    match start with
+    (* cursor.parse::<usize>() (unit round 15): hex/underscore/
+       "-0" cursors reject instead of paging, and an in-usize
+       cursor past the OCaml int range keeps the exceeds-total
+       wording instead of "invalid cursor". *)
+    match
+      List_cursor_wiring.paginate ~noun:"models" ~total
+        ~cursor:p.P.cursor ~limit:p.P.limit
+    with
     | Error message ->
         [ respond_error id (R.invalid_request message) ]
-    | Ok start ->
-        if start > total then
-          [
-            respond_error id
-              (R.invalid_request
-                 (Printf.sprintf
-                    "cursor %d exceeds total models %d" start total));
-          ]
-        else
-          let end_ = min total (start + effective_limit) in
-          let items =
-            models
-            |> List.filteri (fun i _ -> i >= start && i < end_)
-          in
-          [
-            respond id
-              (J.Object
-                 [
-                   ("data", J.Array items);
-                   ( "nextCursor",
-                     if end_ < total then J.String (string_of_int end_)
-                     else J.Null );
-                 ]);
-          ]
+    | Ok (start, end_, next_cursor) ->
+        let items =
+          models
+          |> List.filteri (fun i _ -> i >= start && i < end_)
+        in
+        [
+          respond id
+            (J.Object
+               [
+                 ("data", J.Array items);
+                 ( "nextCursor",
+                   match next_cursor with
+                   | Some cursor -> J.String cursor
+                   | None -> J.Null );
+               ]);
+        ]
 
 let handle_config_read session id params =
   let p = P.config_read_params_of_json params in

@@ -9563,3 +9563,56 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut14-appserver;
   the update-loop socket check flaked in the frozen run
   under parallel load, green on re-run).
+
+## Unit-test transcription round 15 (list cursor value arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host.  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  request_processors/catalog_processor.rs (list_models,
+  experimental_feature_list_response,
+  permission_profile_list_response: cursor.parse::<usize>(),
+  "invalid cursor: {cursor}", "cursor {start} exceeds total
+  {noun} {total}", limit unwrap_or(total).max(1).min(total)),
+  thread_queue_processor.rs (list: usize cursor with
+  "invalid queue pagination cursor: {ParseIntError}", limit
+  default 25 clamped [1, 100]), apps_processor.rs
+  paginate_apps and mcp_processor.rs status_page (same
+  algebra, already strict) into
+  `codex_appserver_unit_list_cursor_value_semantics.ml`.
+  Lion four-class: pure semantic = usize cursor parse
+  (optional '+', digits only, u64 overflow), ParseIntError
+  wording, pagination decision; mock IO = in-process
+  dispatch probes (malformed cursors reject on model/list,
+  experimentalFeature/list, thread/queue/list; permission
+  profile/mcp-status arms pinned already-strict); blocked =
+  live catalog contents behind a passing page and the 14
+  native census arms; implementation detail = usize is the
+  64-bit host width.
+- Frozen first: 6 new checks, 3 passed pre-fix (blocked
+  registry, pure arms, already-strict arms), 3 production
+  failures clustered fail-open: model/list,
+  experimentalFeature/list and thread/queue/list parsed the
+  cursor with OCaml int_of_string, so hex/octal/binary
+  ("0x1"), '_' separators ("1_0") and "-0" silently paged
+  instead of rejecting; queue wording was always "invalid
+  digit" (empty/overflow arms wrong), and an in-usize
+  cursor past the OCaml int range answered "invalid
+  cursor" instead of the exceeds-total wording.  Fixed
+  fail-closed by wiring all three arms to the transcribed
+  parse/paginate/queue_offset decision; valid, '+'-signed
+  and leading-zero cursors still page, over-total and
+  u64-boundary cursors keep the exceeds wording, an
+  in-range huge queue offset answers an empty page.
+  Remaining: live catalog contents stay behind these
+  decisions; ococ overlap registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1753 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut15-appserver;
+  the update-loop socket check flaked in the frozen run
+  under parallel load, green on re-run).

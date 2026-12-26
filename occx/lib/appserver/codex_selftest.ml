@@ -39407,6 +39407,160 @@ for line in sys.stdin:
      (any_ce "\"exitCode\":124" timeout_ce
       && any_ce "before-ce" timeout_ce));
 
+  (* unit round 15: list pagination cursor usize-parse value
+     arms (catalog_processor list_models /
+     experimental_feature_list_response,
+     thread_queue_processor list).  A malformed cursor
+     rejects instead of paging: OCaml int_of_string accepts
+     0x/0o/0b, '_' separators and "-0", Rust usize FromStr
+     does not. *)
+  let module LC =
+    Codex_appserver.Codex_appserver_unit_list_cursor_value_semantics
+  in
+  check "unit list-cursor blocked registry unchanged 14 = 13 windows + 1 macos"
+    (LC.blocked_count = 14 && LC.blocked_windows_count = 13
+     && LC.blocked_macos_count = 1
+     && LC.blocked_converted_this_round = 0
+     && List.length LC.transcribed_modules = 5
+     && List.length LC.offset_cursor_arms = 6
+     && LC.invalid_request_error_code = -32600);
+  check "unit list-cursor usize parse pure arms"
+    (LC.parse_usize_cursor "0" = Ok "0"
+     && LC.parse_usize_cursor "+1" = Ok "1"
+     && LC.parse_usize_cursor "007" = Ok "7"
+     && LC.parse_usize_cursor "18446744073709551615"
+        = Ok "18446744073709551615"
+     && LC.parse_usize_cursor "" = Error LC.Empty
+     && LC.parse_usize_cursor "+" = Error LC.Invalid_digit
+     && LC.parse_usize_cursor "-0" = Error LC.Invalid_digit
+     && LC.parse_usize_cursor "-1" = Error LC.Invalid_digit
+     && LC.parse_usize_cursor "0x1" = Error LC.Invalid_digit
+     && LC.parse_usize_cursor "0o10" = Error LC.Invalid_digit
+     && LC.parse_usize_cursor "0b10" = Error LC.Invalid_digit
+     && LC.parse_usize_cursor "1_0" = Error LC.Invalid_digit
+     && LC.parse_usize_cursor " 1" = Error LC.Invalid_digit
+     && LC.parse_usize_cursor "1 " = Error LC.Invalid_digit
+     && LC.parse_usize_cursor "18446744073709551616"
+        = Error LC.Overflow
+     && LC.parse_error_display LC.Empty
+        = "cannot parse integer from empty string"
+     && LC.queue_offset None = Ok 0
+     && LC.queue_offset (Some "9999999999999999999")
+        = Ok max_int
+     && LC.queue_limit None = 25 && LC.queue_limit (Some 0) = 1
+     && LC.queue_limit (Some 500) = 100
+     && LC.paginate ~noun:"models" ~total:3
+          ~cursor:(Some "9999999999999999999") ~limit:None
+        = Error
+            "cursor 9999999999999999999 exceeds total models 3");
+  let session_lc = S.create_session test_config in
+  ignore
+    (feed session_lc
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-lc","version":"0.1"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["thread/started"]}}}|});
+  ignore (feed session_lc {|{"method":"initialized"}|});
+  let any_lc needle lines =
+    List.exists
+      (fun line ->
+        let lh = String.length line
+        and ln = String.length needle in
+        let rec go i =
+          i + ln <= lh
+          && (String.sub line i ln = needle || go (i + 1))
+        in
+        ln = 0 || go 0)
+      lines
+  in
+  let feed_lc method_ params =
+    feed session_lc
+      (Printf.sprintf {|{"id":7,"method":"%s","params":%s}|}
+         method_ params)
+  in
+  let bad_cursors_lc =
+    [ "0x1"; "0o10"; "0b10"; "1_0"; "-0"; "-1"; ""; "+";
+      " 1"; "18446744073709551616" ]
+  in
+  check
+    "negative probe model/list malformed cursor rejects instead of paging"
+    (List.for_all
+       (fun cursor ->
+         any_lc
+           (Printf.sprintf "invalid cursor: %s" cursor)
+           (feed_lc "model/list"
+              (Printf.sprintf {|{"cursor":%S}|} cursor)))
+       bad_cursors_lc
+     && any_lc
+          "cursor 9999999999999999999 exceeds total models"
+          (feed_lc "model/list"
+             {|{"cursor":"9999999999999999999"}|})
+     && not
+          (any_lc "error"
+             (feed_lc "model/list" {|{"cursor":"+1","limit":1}|}))
+     && not
+          (any_lc "error"
+             (feed_lc "model/list" {|{"cursor":"01","limit":1}|})));
+  check
+    "negative probe experimentalFeature/list malformed cursor rejects instead of paging"
+    (List.for_all
+       (fun cursor ->
+         any_lc
+           (Printf.sprintf "invalid cursor: %s" cursor)
+           (feed_lc "experimentalFeature/list"
+              (Printf.sprintf {|{"cursor":%S}|} cursor)))
+       bad_cursors_lc
+     && any_lc
+          "cursor 9999999999999999999 exceeds total feature flags"
+          (feed_lc "experimentalFeature/list"
+             {|{"cursor":"9999999999999999999"}|})
+     && not
+          (any_lc "error"
+             (feed_lc "experimentalFeature/list"
+                {|{"cursor":"+1","limit":1}|})));
+  let thread_lc =
+    match feed_lc "thread/start" {|{"cwd":"/tmp"}|} with
+    | [ line ] ->
+        let result = Option.get (J.find "result" (parse_exn line)) in
+        let thread = Option.get (J.find "thread" result) in
+        Option.value (J.string_field "id" thread) ~default:""
+    | _ -> ""
+  in
+  let queue_lc cursor =
+    feed_lc "thread/queue/list"
+      (Printf.sprintf {|{"threadId":%S,"cursor":%S}|} thread_lc
+         cursor)
+  in
+  check
+    "negative probe thread/queue/list cursor ParseIntError wording arms"
+    (thread_lc <> ""
+     && any_lc
+          "invalid queue pagination cursor: cannot parse integer \
+           from empty string"
+          (queue_lc "")
+     && any_lc
+          "invalid queue pagination cursor: invalid digit found \
+           in string"
+          (queue_lc "0x1")
+     && any_lc
+          "invalid queue pagination cursor: invalid digit found \
+           in string"
+          (queue_lc "-0")
+     && any_lc
+          "invalid queue pagination cursor: number too large to \
+           fit in target type"
+          (queue_lc "18446744073709551616")
+     && not (any_lc "error" (queue_lc "+0"))
+     && not
+          (any_lc "error" (queue_lc "9999999999999999999")));
+  check
+    "list-cursor already-strict arms stay strict (permissionProfile/mcp status)"
+    (any_lc "invalid cursor: 0x1"
+       (feed_lc "permissionProfile/list" {|{"cursor":"0x1"}|})
+     && any_lc "invalid cursor: -0"
+          (feed_lc "permissionProfile/list" {|{"cursor":"-0"}|})
+     && any_lc "invalid cursor: 0x1"
+          (feed_lc "mcpServerStatus/list" {|{"cursor":"0x1"}|})
+     && any_lc "invalid cursor: 1_0"
+          (feed_lc "mcpServerStatus/list" {|{"cursor":"1_0"}|}));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

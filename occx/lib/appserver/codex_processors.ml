@@ -84,6 +84,8 @@ module Fork_boundary_wiring =
   Codex_appserver_unit_thread_fork_boundary_semantics
 module Command_policy_wiring =
   Codex_appserver_unit_command_exec_policy_semantics
+module List_cursor_wiring =
+  Codex_appserver_unit_list_cursor_value_semantics
 
 
 type command_session = {
@@ -4443,28 +4445,21 @@ let dispatch ctx id wire raw_params =
                       with
                       | Error message -> invalid id message
                       | Ok input -> (
+                          (* cursor.parse::<usize>() with the
+                             ParseIntError display (unit round
+                             15): empty/overflow keep their own
+                             wording, hex/underscore/"-0"
+                             reject instead of paging *)
                           let offset =
-                            match
+                            List_cursor_wiring.queue_offset
                               input.Queue_goal_wiring.list_cursor
-                            with
-                            | None -> Ok 0
-                            | Some cursor -> (
-                                match int_of_string_opt cursor with
-                                | Some n when n >= 0 -> Ok n
-                                | _ ->
-                                    Error
-                                      "invalid queue pagination \
-                                       cursor: invalid digit found \
-                                       in string")
                           in
                           match offset with
                           | Error message -> invalid id message
                           | Ok offset ->
                               let limit =
-                                Option.value
+                                List_cursor_wiring.queue_limit
                                   input.Queue_goal_wiring.list_limit
-                                  ~default:25
-                                |> max 1 |> min 100
                               in
                               let items =
                                 List.filteri
@@ -8041,38 +8036,24 @@ let dispatch ctx id wire raw_params =
               Catalog.features
           in
           let total = List.length data in
-          let effective_limit =
-            min total
-              (max 1
-                 (Option.value limit_opt ~default:total))
-          in
-          let start =
-            match cursor_opt with
-            | None -> Ok 0
-            | Some cursor -> (
-                match int_of_string_opt cursor with
-                | Some n when n >= 0 -> Ok n
-                | _ ->
-                    Error
-                      (Printf.sprintf "invalid cursor: %s" cursor))
-          in
-          match start with
+          (* cursor.parse::<usize>() (unit round 15): hex/
+             underscore/"-0" cursors reject instead of paging,
+             in-usize over-range cursors keep exceeds wording *)
+          match
+            List_cursor_wiring.paginate ~noun:"feature flags"
+              ~total ~cursor:cursor_opt ~limit:limit_opt
+          with
           | Error message -> invalid id message
-          | Ok start when start > total ->
-              invalid id
-                (Printf.sprintf
-                   "cursor %d exceeds total feature flags %d" start
-                   total)
-          | Ok start ->
+          | Ok (start, end_, next_cursor_text) ->
               let page =
                 data
                 |> List.filteri (fun i _ ->
-                       i >= start && i < start + effective_limit)
+                       i >= start && i < end_)
               in
               let next_cursor =
-                if start + effective_limit < total then
-                  J.String (string_of_int (start + effective_limit))
-                else J.Null
+                match next_cursor_text with
+                | Some cursor -> J.String cursor
+                | None -> J.Null
               in
               if compact_opt = Some true then
                 let states =
