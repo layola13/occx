@@ -86,6 +86,8 @@ module Command_policy_wiring =
   Codex_appserver_unit_command_exec_policy_semantics
 module List_cursor_wiring =
   Codex_appserver_unit_list_cursor_value_semantics
+module Thread_list_cursor_wiring =
+  Codex_appserver_unit_thread_list_cursor_value_semantics
 
 
 type command_session = {
@@ -5673,35 +5675,28 @@ let dispatch ctx id wire raw_params =
         | Some (J.Array (_ :: _)) -> true
         | _ -> false
       in
-      let bad_cursor =
-        match str_field params "cursor" with
-        | None -> None
-        | Some cursor ->
-            let digit c = c >= '0' && c <= '9' in
-            let rfc3339 =
-              String.length cursor >= 20
-              && digit cursor.[0] && digit cursor.[1]
-              && digit cursor.[2] && digit cursor.[3]
-              && cursor.[4] = '-' && digit cursor.[5]
-              && digit cursor.[6] && cursor.[7] = '-'
-              && digit cursor.[8] && digit cursor.[9]
-              && cursor.[10] = 'T'
-            in
-            let numeric =
-              cursor <> ""
-              && String.for_all digit cursor
-            in
-            let anchored =
-              match String.index_opt cursor '|' with
-              | Some bar ->
-                  bar > 0
-                  && String.for_all digit
-                       (String.sub cursor 0 bar)
-                  && bar + 1 < String.length cursor
-              | None -> false
-            in
-            if rfc3339 || numeric || anchored then None
-            else Some cursor
+      (* unit round 16: strict cursor decode (rollout
+         parse_cursor / list_section_threads).  A malformed
+         cursor rejects "invalid cursor: {cursor}" instead of
+         silently paging from the top; section-position
+         sorting without a concrete section filter rejects
+         before its cursor is parsed. *)
+      let list_sort_key =
+        Option.value (str_field params "sortKey")
+          ~default:"created_at"
+      in
+      let cursor_anchor =
+        match
+          Thread_list_cursor_wiring.section_sort_gate
+            ~sort_key:list_sort_key
+            ~section_id:section_selector
+        with
+        | Error _ as error -> error
+        | Ok () ->
+            Thread_list_cursor_wiring.parse_list_cursor
+              ~sort_key:list_sort_key
+              ~section_id:section_selector
+              (str_field params "cursor")
       in
       if
         (* attachedToThreadId conflicts with the relation
@@ -5719,9 +5714,11 @@ let dispatch ctx id wire raw_params =
         invalid id
           "originator filtering is not supported by the local \
            app-server"
-      else if bad_cursor <> None then
+      else if Result.is_error cursor_anchor then
         invalid id
-          (Printf.sprintf "invalid cursor: %s" (Option.get bad_cursor))
+          (match cursor_anchor with
+           | Error message -> message
+           | Ok _ -> "invalid cursor")
       else
       let archived = bool_field params "archived" = Some true in
       let string_list key =
@@ -5845,9 +5842,7 @@ let dispatch ctx id wire raw_params =
                | Some (Some project) ->
                    thread.Store.project_id = Some project)
       in
-      let sort_key =
-        Option.value (str_field params "sortKey") ~default:"created_at"
-      in
+      let sort_key = list_sort_key in
       let ascending =
         match str_field params "sortDirection" with
         | Some "asc" -> true
@@ -5873,54 +5868,20 @@ let dispatch ctx id wire raw_params =
             if ascending then cmp else -cmp)
           threads
       in
-      (* cursor anchor "{sort_key_millis}|{thread_id}"
-         (thread-store list_threads encode_cursor), exclusive
-         in sort order; a bare-millis legacy cursor skips its
-         whole timestamp; an RFC3339 backwardsCursor seeds a
-         forward delta page strictly after its instant
-         (thread_list_backwards_cursor_can_seed_forward_delta_
-         sync).  Page size defaults to 25 and clamps to
-         [1, 100] (THREAD_LIST_DEFAULT/MAX_LIMIT;
+      (* cursor anchor: RFC3339/legacy timestamp with an
+         optional thread-id tie-breaker (rollout parse_cursor),
+         or "{position_millis}|{thread_id}" on the
+         section-position arm; exclusive in sort order.  Page
+         size defaults to 25 and clamps to [1, 100]
+         (THREAD_LIST_DEFAULT/MAX_LIMIT;
          thread_list_enforces_max_limit). *)
       let anchor =
-        match str_field params "cursor" with
-        | None -> None
-        | Some cursor -> (
-            match String.index_opt cursor '|' with
-            | Some bar ->
-                let millis =
-                  int_of_string_opt (String.sub cursor 0 bar)
-                in
-                let anchor_id =
-                  String.sub cursor (bar + 1)
-                    (String.length cursor - bar - 1)
-                in
-                Option.map
-                  (fun ms -> (ms, Some anchor_id))
-                  millis
-            | None -> (
-                match int_of_string_opt cursor with
-                | Some ms -> Some (ms, None)
-                | None -> (
-                    match Store.epoch_of_rfc3339 cursor with
-                    | Some epoch ->
-                        let frac_ms =
-                          if
-                            String.length cursor > 20
-                            && cursor.[19] = '.'
-                          then
-                            let digits =
-                              String.sub cursor 20
-                                (min 3
-                                   (String.length cursor - 20))
-                            in
-                            Option.value
-                              (int_of_string_opt digits)
-                              ~default:0
-                          else 0
-                        in
-                        Some ((epoch * 1000) + frac_ms, None)
-                    | None -> None)))
+        match cursor_anchor with
+        | Ok (Some anchor) ->
+            Some
+              ( anchor.Thread_list_cursor_wiring.anchor_ms,
+                anchor.Thread_list_cursor_wiring.anchor_id )
+        | _ -> None
       in
       let threads =
         match anchor with
@@ -5963,8 +5924,14 @@ let dispatch ctx id wire raw_params =
           let last = List.nth page_threads (limit - 1) in
           ( page_threads,
             Some
-              (Printf.sprintf "%d|%s" (key_of last * 1000)
-                 last.Store.id) )
+              (if sort_key = "section_position" then
+                 Thread_list_cursor_wiring.encode_section_cursor
+                   ~anchor_ms:(key_of last * 1000)
+                   ~anchor_id:last.Store.id
+               else
+                 Thread_list_cursor_wiring.encode_cursor
+                   ~anchor_ms:(key_of last * 1000)
+                   ~anchor_id:(Some last.Store.id)) )
         else (threads, None)
       in
       (* backwardsCursor anchors the first row: RFC3339 millis

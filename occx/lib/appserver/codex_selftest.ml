@@ -39561,6 +39561,238 @@ for line in sys.stdin:
      && any_lc "invalid cursor: 1_0"
           (feed_lc "mcpServerStatus/list" {|{"cursor":"1_0"}|}));
 
+  (* unit round 16: thread/list cursor value arms (rollout
+     parse_cursor + thread-store list_threads /
+     list_section_threads).  A malformed cursor rejects
+     "invalid cursor: {cursor}" instead of silently paging
+     from the top; the minted nextCursor is the upstream
+     "{rfc3339}|{id}" shape, section-position keeps
+     "{millis}|{id}" and requires a section filter. *)
+  let module TC =
+    Codex_appserver
+    .Codex_appserver_unit_thread_list_cursor_value_semantics
+  in
+  check
+    "unit thread-list-cursor blocked registry unchanged 14 = 13 windows + 1 macos"
+    (TC.blocked_count = 14 && TC.blocked_windows_count = 13
+     && TC.blocked_macos_count = 1
+     && TC.blocked_converted_this_round = 0
+     && List.length TC.transcribed_modules = 4
+     && TC.invalid_request_error_code = -32600
+     && TC.section_filter_required_error
+        = "section-position sorting requires a section filter");
+  check "unit thread-list-cursor parse pure arms"
+    (TC.parse_cursor "2026-01-27T12:34:56Z"
+     = Ok { TC.anchor_ms = 1769517296000; anchor_id = None }
+     && TC.parse_cursor "2026-01-27T12-34-56"
+        = Ok { TC.anchor_ms = 1769517296000; anchor_id = None }
+     && TC.parse_cursor "2026-01-27T21:34:56+09:00"
+        = Ok { TC.anchor_ms = 1769517296000; anchor_id = None }
+     && TC.parse_cursor "2026-01-27T12:34:56.789Z"
+        = Ok { TC.anchor_ms = 1769517296789; anchor_id = None }
+     && TC.parse_cursor
+          "2026-01-27T12:34:56Z|00000000-0000-0000-0000-000000000123"
+        = Ok
+            { TC.anchor_ms = 1769517296000;
+              anchor_id =
+                Some "00000000-0000-0000-0000-000000000123" }
+     && TC.encode_cursor ~anchor_ms:1769517296000
+          ~anchor_id:
+            (Some "00000000-0000-0000-0000-000000000123")
+        = "2026-01-27T12:34:56Z|00000000-0000-0000-0000-000000000123"
+     && TC.parse_cursor "not-a-cursor"
+        = Error "invalid cursor: not-a-cursor"
+     && TC.parse_cursor "" = Error "invalid cursor: "
+     && TC.parse_cursor "1769517296000"
+        = Error "invalid cursor: 1769517296000"
+     && TC.parse_cursor
+          "1769517296000|00000000-0000-0000-0000-000000000123"
+        = Error
+            "invalid cursor: \
+             1769517296000|00000000-0000-0000-0000-000000000123"
+     && TC.parse_cursor "2026-13-27T12:34:56Z"
+        = Error "invalid cursor: 2026-13-27T12:34:56Z"
+     && TC.parse_cursor "2025-02-29T12:34:56Z"
+        = Error "invalid cursor: 2025-02-29T12:34:56Z"
+     && TC.parse_cursor "2026-01-27T24:34:56Z"
+        = Error "invalid cursor: 2026-01-27T24:34:56Z"
+     && TC.parse_cursor "2026-01-27T12:34:60Z"
+        = Error "invalid cursor: 2026-01-27T12:34:60Z"
+     && TC.parse_cursor "2026-01-27T12:34:56"
+        = Error "invalid cursor: 2026-01-27T12:34:56"
+     && TC.parse_cursor "2026-01-27T12:34:56Zjunk"
+        = Error "invalid cursor: 2026-01-27T12:34:56Zjunk"
+     && TC.parse_cursor "2026-01-27T12:34:56Z|not-a-uuid"
+        = Error "invalid cursor: 2026-01-27T12:34:56Z|not-a-uuid"
+     && TC.parse_section_cursor
+          "1769517296000|00000000-0000-0000-0000-000000000123"
+        = Ok
+            { TC.anchor_ms = 1769517296000;
+              anchor_id =
+                Some "00000000-0000-0000-0000-000000000123" }
+     && TC.parse_section_cursor "1769517296000"
+        = Error "invalid cursor: 1769517296000"
+     && TC.parse_section_cursor "0x1|not-a-uuid"
+        = Error "invalid cursor: 0x1|not-a-uuid"
+     && TC.parse_section_cursor
+          "999999999999999999|00000000-0000-0000-0000-000000000123"
+        = Error
+            "invalid cursor: \
+             999999999999999999|00000000-0000-0000-0000-000000000123");
+  let session_tc = S.create_session test_config in
+  ignore
+    (feed session_tc
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-tc","version":"0.1"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["thread/started"]}}}|});
+  ignore (feed session_tc {|{"method":"initialized"}|});
+  let any_tc needle lines =
+    List.exists
+      (fun line ->
+        let lh = String.length line
+        and ln = String.length needle in
+        let rec go i =
+          i + ln <= lh
+          && (String.sub line i ln = needle || go (i + 1))
+        in
+        ln = 0 || go 0)
+      lines
+  in
+  let feed_tc method_ params =
+    feed session_tc
+      (Printf.sprintf {|{"id":7,"method":"%s","params":%s}|}
+         method_ params)
+  in
+  let bad_cursors_tc =
+    [ "not-a-cursor"; ""; "1769517296000"; "0x1"; "1_0";
+      "2026-13-27T12:34:56Z"; "2025-02-29T12:34:56Z";
+      "2026-01-27T12:34:56"; "2026-01-27T12:34:56Zjunk";
+      "2026-01-27T12:34:56Z|not-a-uuid";
+      "1769517296000|00000000-0000-0000-0000-000000000123";
+      "99999999999999999999999|00000000-0000-0000-0000-000000000123"
+    ]
+  in
+  check
+    "negative probe thread/list malformed cursor rejects instead of paging"
+    (List.for_all
+       (fun cursor ->
+         let lines =
+           feed_tc "thread/list"
+             (Printf.sprintf {|{"cursor":%S}|} cursor)
+         in
+         any_tc
+           (Printf.sprintf "invalid cursor: %s" cursor)
+           lines
+         && any_tc {|"code":-32600|} lines
+         && not (any_tc {|"data":|} lines))
+       bad_cursors_tc);
+  check "thread/list valid cursor shapes page"
+    (List.for_all
+       (fun cursor ->
+         let lines =
+           feed_tc "thread/list"
+             (Printf.sprintf {|{"cursor":%S}|} cursor)
+         in
+         any_tc {|"data":|} lines
+         && not (any_tc "invalid cursor" lines))
+       [ "2026-01-27T12:34:56Z"; "2026-01-27T12-34-56";
+         "2026-01-27T21:34:56+09:00";
+         "2026-01-27T12:34:56.789Z";
+         "2026-01-27T12:34:56Z|00000000-0000-0000-0000-000000000123"
+       ]);
+  check
+    "negative probe thread/list section-position requires section filter"
+    (any_tc "section-position sorting requires a section filter"
+       (feed_tc "thread/list" {|{"sortKey":"section_position"}|})
+     && any_tc "section-position sorting requires a section filter"
+          (feed_tc "thread/list"
+             {|{"sortKey":"section_position","sectionId":null}|})
+     && any_tc "invalid cursor: garbage"
+          (feed_tc "thread/list"
+             {|{"sortKey":"section_position","sectionId":"sec-tc","cursor":"garbage"}|})
+     && any_tc "invalid cursor: 2026-01-27T12:34:56Z"
+          (feed_tc "thread/list"
+             {|{"sortKey":"section_position","sectionId":"sec-tc","cursor":"2026-01-27T12:34:56Z"}|})
+     && not
+          (any_tc "error"
+             (feed_tc "thread/list"
+                {|{"sortKey":"section_position","sectionId":"sec-tc","cursor":"1769517296000|00000000-0000-0000-0000-000000000123"}|})));
+  let mk_tc objective =
+    let started = feed_tc "thread/start" {|{}|} in
+    let tid =
+      List.fold_left
+        (fun found line ->
+          match J.parse line with
+          | Ok json -> (
+              match J.find "result" json with
+              | Some result -> (
+                  match J.find "thread" result with
+                  | Some thread ->
+                      Option.value (J.string_field "id" thread)
+                        ~default:found
+                  | None -> found)
+              | None -> found)
+          | Error _ -> found)
+        "" started
+    in
+    ignore
+      (feed_tc "thread/goal/set"
+         (Printf.sprintf {|{"threadId":%S,"objective":%S}|} tid
+            objective));
+    tid
+  in
+  let tid_tc_a = mk_tc "listcursor16-alpha" in
+  let tid_tc_b = mk_tc "listcursor16-beta" in
+  let page1_tc =
+    feed_tc "thread/list"
+      {|{"limit":1,"searchTerm":"listcursor16-"}|}
+  in
+  let cursor_tc =
+    List.fold_left
+      (fun found line ->
+        match J.parse line with
+        | Ok json -> (
+            match J.find "result" json with
+            | Some result ->
+                Option.value (J.string_field "nextCursor" result)
+                  ~default:found
+            | None -> found)
+        | Error _ -> found)
+      "" page1_tc
+  in
+  let page2_tc =
+    feed_tc "thread/list"
+      (Printf.sprintf
+         {|{"limit":1,"searchTerm":"listcursor16-","cursor":%S}|}
+         cursor_tc)
+  in
+  check "thread/list minted nextCursor is rfc3339|id and round-trips"
+    (tid_tc_a <> "" && tid_tc_b <> "" && tid_tc_a <> tid_tc_b
+     && cursor_tc <> ""
+     && String.length cursor_tc > 20
+     && cursor_tc.[4] = '-' && cursor_tc.[10] = 'T'
+     && (match TC.parse_cursor cursor_tc with
+         | Ok anchor -> anchor.TC.anchor_id <> None
+         | Error _ -> false)
+     && any_tc {|"data":|} page2_tc
+     && not (any_tc "invalid cursor" page2_tc)
+     && (any_tc tid_tc_a page1_tc <> any_tc tid_tc_a page2_tc)
+     && (any_tc tid_tc_b page1_tc <> any_tc tid_tc_b page2_tc));
+  check
+    "negative probe thread/list wrong-typed cursor params reject, null pages"
+    (List.for_all
+       (fun params ->
+         let lines = feed_tc "thread/list" params in
+         any_tc {|"error"|} lines
+         && not (any_tc {|"data":|} lines))
+       [ {|{"cursor":123}|}; {|{"cursor":true}|};
+         {|{"cursor":["2026-01-27T12:34:56Z"]}|};
+         {|{"sortKey":"bogus_key"}|};
+         {|{"sortKey":"section_position","sectionId":123}|} ]
+     && any_tc {|"data":|}
+          (feed_tc "thread/list" {|{"cursor":null}|})
+     && any_tc "invalid cursor: 2026-01-27T12:34:56.789Z|"
+          (feed_tc "thread/list"
+             {|{"cursor":"2026-01-27T12:34:56.789Z|"}|}));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

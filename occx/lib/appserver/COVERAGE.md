@@ -9616,3 +9616,79 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut15-appserver;
   the update-loop socket check flaked in the frozen run
   under parallel load, green on re-run).
+
+## Unit-test transcription round 16 (thread/list cursor value arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host (cfg(windows) mod windows /
+  prepare-install windows module, cfg(windows) and
+  cfg(target_os = "windows") test arms, one
+  cfg(target_os = "macos") arm).  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  thread-store/src/local/list_threads.rs (list_threads:
+  rollout parse_cursor, failure is InvalidRequest
+  "invalid cursor: {cursor}"; list_section_threads:
+  section-position sorting requires a section filter,
+  cursor is "{position_millis}|{thread_id}" via
+  position.parse::<i64>() + DateTime::from_timestamp_millis
+  + ThreadId::from_string, minted nextCursor keeps that
+  shape), rollout/src/list.rs (parse_cursor: rsplit_once
+  '|' with a ThreadId tie-breaker, then OffsetDateTime
+  Rfc3339, falling back to the legacy filename format
+  [year]-[month]-[day]T[hour]-[minute]-[second] assumed
+  UTC; Cursor Serialize is "{rfc3339}|{id}" or "{rfc3339}"),
+  rollout/src/state_db_tests.rs (legacy normalization,
+  recency tie-breaker) and thread-store
+  list_threads_rejects_invalid_cursor into
+  `codex_appserver_unit_thread_list_cursor_value_semantics.ml`.
+  Lion four-class: pure semantic = cursor parse/encode
+  decisions (RFC3339 + legacy timestamp, uuid tie-breaker
+  normalized, section millis|uuid, section filter
+  requirement, wording); mock IO = in-process dispatch
+  probes (malformed cursors reject on thread/list with no
+  page returned, valid RFC3339/legacy/offset cursors page,
+  minted nextCursor round-trips, section arm keeps
+  millis|uuid, wrong-typed cursor params reject, null
+  cursor pages); blocked = live state-DB/rollout listing
+  behind a passing cursor (anchor row resolution in
+  SQLite, scan caps), section-position ordering key (no
+  stored section_position in this dispatch; ordering falls
+  back to created_at while the cursor shape/gate are
+  strict) and the 14 native census arms; implementation
+  detail = the anchor is carried as epoch millis
+  (sub-millisecond cursor fractions truncate toward the
+  millisecond) and chrono's from_timestamp_millis range is
+  approximated by a millis bound.
+- Frozen first: 6 new checks, 2 passed pre-fix (blocked
+  registry + pure arms), 4 production failures clustered
+  fail-open: the occx arm pre-checked the cursor by shape
+  only (any RFC3339-looking prefix, any all-digit string,
+  any "{digits}|{anything}"), then re-parsed and treated a
+  parse failure as no anchor, so a malformed cursor (bad
+  month/day/time, bare epoch millis, hex, overflow digits,
+  "{millis}|not-a-uuid", an RFC3339 timestamp with a
+  non-uuid tie-breaker) silently returned the first page
+  instead of rejecting, the minted nextCursor was the
+  section-position "{millis}|{id}" shape on every sort
+  key, and section-position sorting without a section
+  filter listed instead of rejecting.  Fixed fail-closed
+  by wiring thread/list to the transcribed
+  section_sort_gate + parse_list_cursor decision (after
+  the attached/originator guards, invalid_request -32600,
+  wording verbatim) and minting "{rfc3339}|{id}" off the
+  section arm, "{millis}|{id}" on it; a seventh check pins
+  wrong-typed cursor/sortKey/sectionId rejection with no
+  page and null-cursor paging.  Remaining: live
+  state-DB/rollout listing and the section ordering key
+  stay behind these decisions; ococ overlap registered
+  only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1760 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut16-appserver;
+  the update-loop socket check flaked in the frozen run
+  under parallel load, green on re-run).
