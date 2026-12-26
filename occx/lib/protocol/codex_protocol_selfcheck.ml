@@ -4009,6 +4009,35 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("guardian elicitation patch negative probe: " ^ name) ok)
+    Codex_protocol.Codex_guardian_elicitation_patch_negative_probes.checks;
+  check "guardian elicitation patch negative probe count"
+    (Codex_protocol.Codex_guardian_elicitation_patch_negative_probes
+     .check_count
+     = 26);
+  check "binary entry guardian gate intercepts duplicate status"
+    (match
+       Entry.guardian_elicitation_patch_gate_entry
+         (J.Object
+            [
+              ("type", J.String "guardian_assessment");
+              ("id", J.String "g1");
+              ("status", J.String "approved");
+              ("status", J.String "denied");
+              ( "action",
+                J.Object
+                  [
+                    ("type", J.String "command");
+                    ("source", J.String "shell");
+                    ("command", J.String "ls");
+                    ("cwd", J.String "/work");
+                  ] );
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

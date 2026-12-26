@@ -3820,6 +3820,10 @@ let elicitation_request_event_of_json j : elicitation_request_event =
    fabricated empty form. *)
 let elicitation_request_event_of_json_result j =
   let ctx = "elicitation_request" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "turn_id"; "server_name"; "environment_id"; "id"; "request" ]
+  in
   let* _ = default_opt_string_field_r ctx j "turn_id" in
   let* _ = req_string_field_r ctx j "server_name" in
   let* _ = default_opt_string_field_r ctx j "environment_id" in
@@ -3850,6 +3854,9 @@ let elicitation_abandoned_event_of_json j : elicitation_abandoned_event =
 
 let elicitation_abandoned_event_of_json_result j =
   let ctx = "elicitation_abandoned" in
+  let* () =
+    no_duplicate_fields_r ctx j [ "type"; "server_name"; "id" ]
+  in
   let* _ = req_string_field_r ctx j "server_name" in
   let* _ = req_typed_field_r ctx j "id" P.request_id_of_json in
   Ok (elicitation_abandoned_event_of_json j)
@@ -3907,7 +3914,7 @@ let guardian_assessment_event_of_json j : guardian_assessment_event =
     rationale = (match J.find "rationale" j with None | Some J.Null -> None | Some v -> Some ((match v with J.String s -> s | _ -> "")));
     decision_source = Option.bind (J.opt_string j "decision_source") P.guardian_assessment_decision_source_of_string;
     action = typed_or P.guardian_assessment_action_of_json j "action" (P.Guardian_command { source = P.Guardian_shell; command = ""; cwd = "" });
-    extra = extra_fields j [ "review_reason"; "id"; "target_item_id"; "plugin_id"; "script_path"; "turn_id"; "started_at_ms"; "completed_at_ms"; "status"; "risk_level"; "user_authorization"; "rationale"; "decision_source"; "action" ];
+    extra = extra_fields j [ "review_reason"; "model_context"; "id"; "target_item_id"; "plugin_id"; "script_path"; "turn_id"; "started_at_ms"; "completed_at_ms"; "status"; "risk_level"; "user_authorization"; "rationale"; "decision_source"; "action" ];
   }
 
 
@@ -3917,6 +3924,13 @@ let guardian_assessment_event_of_json j : guardian_assessment_event =
    keep serde(default). *)
 let guardian_assessment_event_of_json_result j =
   let ctx = "guardian_assessment" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "review_reason"; "id"; "target_item_id"; "plugin_id";
+        "script_path"; "turn_id"; "started_at_ms"; "completed_at_ms";
+        "status"; "risk_level"; "user_authorization"; "rationale";
+        "decision_source"; "action" ]
+  in
   let* () =
     match J.find "review_reason" j with
     | None | Some J.Null -> Ok ()
@@ -4024,6 +4038,11 @@ let patch_apply_begin_event_of_json j : patch_apply_begin_event =
    malformed change never drops out of the map. *)
 let patch_apply_begin_event_of_json_result j =
   let ctx = "patch_apply_begin" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "environment_cwd"; "call_id"; "turn_id"; "auto_approved";
+        "changes" ]
+  in
   let* _ =
     default_opt_typed_field_r ctx j "environment_cwd"
       P.registered_path_of_json
@@ -4058,6 +4077,10 @@ let patch_apply_updated_event_of_json j : patch_apply_updated_event =
 
 let patch_apply_updated_event_of_json_result j =
   let ctx = "patch_apply_updated" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "environment_cwd"; "call_id"; "changes" ]
+  in
   let* _ =
     default_opt_typed_field_r ctx j "environment_cwd"
       P.registered_path_of_json
@@ -4105,6 +4128,11 @@ let patch_apply_end_event_of_json j : patch_apply_end_event =
 
 let patch_apply_end_event_of_json_result j =
   let ctx = "patch_apply_end" in
+  let* () =
+    no_duplicate_fields_r ctx j
+      [ "type"; "environment_cwd"; "call_id"; "turn_id"; "stdout"; "stderr";
+        "success"; "changes"; "status" ]
+  in
   let* _ =
     default_opt_typed_field_r ctx j "environment_cwd"
       P.registered_path_of_json

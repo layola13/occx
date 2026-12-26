@@ -2195,3 +2195,9 @@ let absent_wire_gate_entry =
    (round 82 wiring). *)
 let thread_data_gate_entry =
   Codex_thread_data_realtime_negative_probes.thread_data_gate
+
+(* Guardian/elicitation/patch-apply event wire constraint gate
+   (round 83 wiring). *)
+let guardian_elicitation_patch_gate_entry =
+  Codex_guardian_elicitation_patch_negative_probes
+  .guardian_elicitation_patch_gate

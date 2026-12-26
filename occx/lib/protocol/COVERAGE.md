@@ -11517,3 +11517,75 @@ deviations above, runs CPU-starved by concurrent tracks;
 one pre-existing compat fixture lacked the required
 userMessage content and was corrected).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 83 (guardian/elicitation/patch-apply negative probes;
+primary occurrence census complete, remaining 0): 26
+adversarial probes in
+codex_guardian_elicitation_patch_negative_probes.ml over the
+round-53 strict event decoders (approvals.rs
+ElicitationRequestEvent, ElicitationAbandonedEvent,
+GuardianAssessmentEvent, GuardianAssessmentAction,
+ElicitationRequest; protocol.rs PatchApplyBegin/Updated/End,
+FileChange), each triggered valid and adversarial through the
+event_msg main decode path, plus the
+guardian_elicitation_patch_gate sub-path re-exported from the
+binary protocol entry; wiring registry 13 points, every
+registered point has a caller. Rounds 75-82 closed the
+envelope, v2 payload, app-server wire, exec/policy/MCP wire,
+item/plugin wire, thread/turn wire, absent-wire and
+thread-data/realtime surfaces, but these decoders were only
+exercised by positive pins, so a forged wire was honoured.
+First run: 3,562 ok / 19 FAIL (17 probes of the then-27 plus
+count pin and gate; the type-tag probe was then folded into
+the duplicate-status probe for 26), all real deviations
+verified against upstream approvals.rs and protocol.rs:
+duplicate known fields read first-wins although serde derive
+rejects them (guardian status approved+denied, patch
+auto_approved/success, elicitation server_name/id, action /
+request / file-change / registered-path variant fields, the
+event type tag), the guardian execve cwd accepted a relative
+spelling although AbsolutePathBuf rejects it without a
+deserialization base, the write_stdin cwd degraded a
+malformed PathUri to the root path, a forged model_context
+(serde(skip) upstream) was carried in extra and re-emitted
+as provenance, and duplicate paths in the changes HashMap
+were kept verbatim instead of last-wins. Conversely the
+guardian mcp_tool_call connector options and
+request_permissions reason were required-present although
+serde reads an absent Option as None. All now strict
+serde-form semantics: duplicate-known checks on the six event
+structs (model_context excluded as skip), elicitation request
+and guardian action variants, FileChange variants and
+RegisteredPath; execve cwd absolute-spelling check;
+write_stdin cwd strict PathUri parse; model_context dropped
+from extra; changes HashMap last-wins dedupe in both total
+and strict forms; absent-Option-is-None for connector
+options and reason. Controls pin upstream defaults and
+degradations: no deny_unknown_fields on these structs
+(unknown and duplicate-unknown fields ignored, variant-foreign
+fields dropped, model_context ignored), Option fields absent
+or null are None, serde defaults fill (guardian
+turn_id/started_at_ms, patch turn_id and end changes),
+GuardianReviewReason serde(other) Unknown, NetworkApproval
+Protocol aliases https_connect/http-connect, HashMap
+duplicate paths last-wins. Registered divergence, not probed
+as upstream-accept: AbsolutePathBuf wires are validated as
+absolute spellings without resolving a deserialization base.
+Fail-open cluster closed: forged guardian approval status,
+patch auto-approval/success and elicitation provenance via
+duplicate fields, relative execve cwd, malformed write_stdin
+cwd and re-emitted model_context on the main decode path.
+ococ overlap registered only; nothing reused.
+
+Selftest round 83: TMPDIR=~/workspace/.tmp-cache/protocol83
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol83/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,580 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,552 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,562 ok / 19 FAIL, exactly the
+deviations above; toolchain layer dropped in a runtime
+restart after the first run and was restored from the
+~/workspace/occx-toolchain/debs cache, runs CPU-starved by
+concurrent tracks). Remaining primary body occurrences 0
+(unchanged).

@@ -2506,26 +2506,36 @@ type file_changes = (string * Approvals.file_change) list
 let file_changes_to_json changes =
   J.Object (List.map (fun (k, v) -> (k, Approvals.file_change_to_json v)) changes)
 
+(* HashMap<String, FileChange>: duplicate paths are last-wins
+   (round 83), never kept verbatim. *)
+let dedupe_last_wins pairs =
+  List.fold_left
+    (fun acc (k, v) -> (k, v) :: List.remove_assoc k acc)
+    [] pairs
+  |> List.rev
+
 let file_changes_of_json = function
   | J.Object pairs ->
-      List.filter_map
-        (fun (k, v) ->
-          match Approvals.file_change_of_json v with
-          | Ok fc -> Some (k, fc)
-          | Error _ -> None)
-        pairs
+      dedupe_last_wins
+        (List.filter_map
+           (fun (k, v) ->
+             match Approvals.file_change_of_json v with
+             | Ok fc -> Some (k, fc)
+             | Error _ -> None)
+           pairs)
   | _ -> []
 
 (* Round 53 strict form: a malformed FileChange element is a
    serde error, never silently dropped from the changes map. *)
 let file_changes_of_json_result = function
   | J.Object pairs ->
-      map_result
-        (fun (k, v) ->
-          match Approvals.file_change_of_json v with
-          | Ok fc -> Ok (k, fc)
-          | Error e -> Error e)
-        pairs
+      Result.map dedupe_last_wins
+        (map_result
+           (fun (k, v) ->
+             match Approvals.file_change_of_json v with
+             | Ok fc -> Ok (k, fc)
+             | Error e -> Error e)
+           pairs)
   | _ -> Error "file_changes: expected object"
 
 (* ---------- Request permissions / user input -------------------------- *)
@@ -3192,15 +3202,27 @@ let elicitation_request_of_json_result j =
   let* () =
     match mode with
     | "openai/userVerification" ->
+        let* () =
+          no_duplicate_fields_early_r ctx j
+            [ "mode"; "_meta"; "title"; "description"; "challenge" ]
+        in
         let* _ = req_string_r ctx j "title" in
         let* _ = req_string_r ctx j "description" in
         let* _ = req_string_r ctx j "challenge" in
         Ok ()
     | "form" | "openai/form" | "openaiForm" ->
+        let* () =
+          no_duplicate_fields_early_r ctx j
+            [ "mode"; "_meta"; "message"; "requested_schema" ]
+        in
         let* _ = req_string_r ctx j "message" in
         let* _ = req_field_r ctx j "requested_schema" in
         Ok ()
     | "url" ->
+        let* () =
+          no_duplicate_fields_early_r ctx j
+            [ "mode"; "_meta"; "message"; "url"; "elicitation_id" ]
+        in
         let* _ = req_string_r ctx j "message" in
         let* _ = req_string_r ctx j "url" in
         let* _ = req_string_r ctx j "elicitation_id" in
@@ -3547,26 +3569,52 @@ let guardian_assessment_action_of_json_result j =
   let* () =
     match tag with
     | "command" ->
+        let* () =
+          no_duplicate_fields_early_r ctx j
+            [ "type"; "source"; "command"; "cwd" ]
+        in
         let* _ = req_enum_r ctx j "source" guardian_command_source_of_string in
         let* _ = req_string_r ctx j "command" in
         let* _ = req_string_r ctx j "cwd" in
         Ok ()
     | "execve" ->
+        let* () =
+          no_duplicate_fields_early_r ctx j
+            [ "type"; "source"; "program"; "argv"; "cwd" ]
+        in
         let* _ = req_enum_r ctx j "source" guardian_command_source_of_string in
         let* _ = req_string_r ctx j "program" in
         let* () = string_list "argv" in
-        let* _ = req_string_r ctx j "cwd" in
-        Ok ()
+        let* cwd = req_string_r ctx j "cwd" in
+        (* AbsolutePathBuf: relative spelling is an error
+           without a deserialization base (round 83). *)
+        if String.length cwd > 0 && cwd.[0] = '/' then Ok ()
+        else Error (ctx ^ ".cwd: expected absolute path")
     | "write_stdin" ->
+        let* () =
+          no_duplicate_fields_early_r ctx j
+            [ "type"; "approval_id"; "process_id"; "stdin"; "cwd" ]
+        in
         let* _ = req_string_r ctx j "approval_id" in
         let* _ = req_string_r ctx j "process_id" in
         let* _ = req_string_r ctx j "stdin" in
-        let* _ = req_string_r ctx j "cwd" in
-        Ok ()
+        let* cwd = req_string_r ctx j "cwd" in
+        (* PathUri deserialize is a strict parse, never a
+           degradation to the root path (round 83). *)
+        (match Path_uri.path_uri_parse cwd with
+         | Ok _ -> Ok ()
+         | Error e -> Error (Path_uri.parse_error_to_string e))
     | "apply_patch" ->
+        let* () =
+          no_duplicate_fields_early_r ctx j [ "type"; "cwd"; "files" ]
+        in
         let* _ = req_string_r ctx j "cwd" in
         string_list "files"
     | "network_access" ->
+        let* () =
+          no_duplicate_fields_early_r ctx j
+            [ "type"; "target"; "host"; "protocol"; "port" ]
+        in
         let* _ = req_string_r ctx j "target" in
         let* _ = req_string_r ctx j "host" in
         let* protocol = req_string_r ctx j "protocol" in
@@ -3580,14 +3628,24 @@ let guardian_assessment_action_of_json_result j =
           Error (ctx ^ ".port: expected u16")
         else Ok ()
     | "mcp_tool_call" ->
+        let* () =
+          no_duplicate_fields_early_r ctx j
+            [ "type"; "server"; "tool_name"; "connector_id";
+              "connector_name"; "tool_title" ]
+        in
         let* _ = req_string_r ctx j "server" in
         let* _ = req_string_r ctx j "tool_name" in
-        let* _ = req_opt_string_r ctx j "connector_id" in
-        let* _ = req_opt_string_r ctx j "connector_name" in
-        let* _ = req_opt_string_r ctx j "tool_title" in
+        (* Option fields: absent is None (round 83). *)
+        let* _ = default_opt_string_r ctx j "connector_id" in
+        let* _ = default_opt_string_r ctx j "connector_name" in
+        let* _ = default_opt_string_r ctx j "tool_title" in
         Ok ()
     | "request_permissions" ->
-        let* _ = req_opt_string_r ctx j "reason" in
+        let* () =
+          no_duplicate_fields_early_r ctx j
+            [ "type"; "reason"; "permissions" ]
+        in
+        let* _ = default_opt_string_r ctx j "reason" in
         let* permissions = req_field_r ctx j "permissions" in
         (match request_permission_profile_of_json permissions with
          | Ok _ -> Ok ()

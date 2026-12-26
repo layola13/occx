@@ -268,14 +268,28 @@ let file_change_of_json j =
     | Some _ ->
         Error ("invalid type for `" ^ name ^ "`, expected a string")
   in
+  let dup names =
+    match check_no_duplicate_fields j names with
+    | Ok () -> None
+    | Error e -> Some e
+  in
   match J.opt_string j "type" with
-  | Some "add" ->
-      Result.map (fun content -> File_add { content }) (required "content")
-  | Some "delete" ->
-      Result.map
-        (fun content -> File_delete { content })
-        (required "content")
+  | Some "add" -> (
+      match dup [ "type"; "content" ] with
+      | Some e -> Error e
+      | None ->
+          Result.map (fun content -> File_add { content }) (required "content"))
+  | Some "delete" -> (
+      match dup [ "type"; "content" ] with
+      | Some e -> Error e
+      | None ->
+          Result.map
+            (fun content -> File_delete { content })
+            (required "content"))
   | Some "update" -> (
+      match dup [ "type"; "unified_diff"; "move_path" ] with
+      | Some e -> Error e
+      | None -> (
       match (required "unified_diff", J.find "move_path" j) with
       | Ok unified_diff, (None | Some J.Null) ->
           Ok (File_update { unified_diff; move_path = None })
@@ -283,7 +297,7 @@ let file_change_of_json j =
           Ok (File_update { unified_diff; move_path = Some move_path })
       | Ok _, Some _ ->
           Error "invalid type for `move_path`, expected a string"
-      | Error e, _ -> Error e)
+      | Error e, _ -> Error e))
   | Some other -> Error (Printf.sprintf "unknown file change type: %s" other)
   | None -> Error "file_change: missing type"
 
@@ -644,6 +658,9 @@ let registered_path_to_json r =
 (* Strict serde form (round 49): environment_id and path
    are both required strings. *)
 let registered_path_of_json j =
+  match check_no_duplicate_fields j [ "environment_id"; "path" ] with
+  | Error e -> Error e
+  | Ok () -> (
   match (J.find "environment_id" j, J.find "path" j) with
   | Some (J.String rp_environment_id), Some (J.String path) -> (
       match Path_uri.path_uri_parse path with
@@ -652,7 +669,7 @@ let registered_path_of_json j =
   | None, _ -> Error "registered_path: missing field `environment_id`"
   | _, None -> Error "registered_path: missing field `path`"
   | Some _, _ ->
-      Error "invalid type for `environment_id`, expected a string"
+      Error "invalid type for `environment_id`, expected a string")
 
 (* ApplyPatchApprovalRequestEvent (approvals.rs) *)
 type apply_patch_approval_request_event = {
