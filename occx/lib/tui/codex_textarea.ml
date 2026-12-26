@@ -253,19 +253,45 @@ let insert_element t kind label =
         (fun a b -> compare a.el_start b.el_start)
         (el :: t.elements) }
 
+(* set_cursor clamps to the nearest atomic boundary
+   (clamp_pos_to_nearest_boundary): a cursor forced inside
+   an element behaves as the nearer edge.  Backspace near
+   the start edge leaves the element intact
+   (image_placeholder_backspace...); near the end edge it
+   deletes the whole element
+   (test_partial_placeholder_deletion). *)
+let element_containing t pos =
+  List.find_opt
+    (fun el -> el.el_start < pos && pos < el.el_start + el.el_len)
+    t.elements
+
 let delete_backward t =
   if t.cursor = 0 then t
   else
-    match element_ending_at t t.cursor with
-    | Some el -> replace_range t el.el_start t.cursor ""
-    | None -> replace_range t (grapheme_prev t.text t.cursor) t.cursor ""
+    match element_containing t t.cursor with
+    | Some el ->
+        if t.cursor - el.el_start <= el.el_start + el.el_len - t.cursor
+        then { t with cursor = el.el_start }
+        else replace_range t el.el_start (el.el_start + el.el_len) ""
+    | None -> (
+        match element_ending_at t t.cursor with
+        | Some el -> replace_range t el.el_start t.cursor ""
+        | None ->
+            replace_range t (grapheme_prev t.text t.cursor) t.cursor "")
 
 let delete_forward t =
   if t.cursor >= String.length t.text then t
   else
-    match element_starting_at t t.cursor with
-    | Some el -> replace_range t t.cursor (t.cursor + el.el_len) ""
-    | None -> replace_range t t.cursor (grapheme_next t.text t.cursor) ""
+    match element_containing t t.cursor with
+    | Some el ->
+        if el.el_start + el.el_len - t.cursor <= t.cursor - el.el_start
+        then { t with cursor = el.el_start + el.el_len }
+        else replace_range t el.el_start (el.el_start + el.el_len) ""
+    | None -> (
+        match element_starting_at t t.cursor with
+        | Some el -> replace_range t t.cursor (t.cursor + el.el_len) ""
+        | None ->
+            replace_range t t.cursor (grapheme_next t.text t.cursor) "")
 
 let move_left t =
   let cursor =

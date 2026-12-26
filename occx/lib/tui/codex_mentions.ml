@@ -93,6 +93,11 @@ let slash_entries ?debug query =
     else None
   in
   Codex_slash.built_in ?debug ()
+  |> List.filter (fun (c : Codex_slash.command) ->
+         (* alias commands quit/btw hidden in the empty
+            filter, shown for a prefix (command_popup.rs
+            ALIAS_COMMANDS) *)
+         q <> "" || not (List.mem c.command [ "quit"; "btw" ]))
   |> List.mapi (fun i c -> (i, c))
   |> List.filter_map (fun (i, c) ->
          match rank c with Some r -> Some (r, i, c) | None -> None)

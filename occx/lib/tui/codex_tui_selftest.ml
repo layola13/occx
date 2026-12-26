@@ -5248,4 +5248,11 @@ let () =
     Codex_clock_thread_link_hint_checks.all_checks;
   check "unit-test transcription blocked registry"
     (List.length Codex_clock_thread_link_hint_checks.blocked = 3);
+  check "unit bottom pane census registry"
+    Codex_unit_test_bottom_pane_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit bottom pane " ^ name) ok)
+    Codex_unit_test_bottom_pane_checks.all_pins;
+  check "unit test verdicts bottom pane registry"
+    Codex_unit_test_verdicts.bottom_pane_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -368,3 +368,150 @@ let consent_version_registry_pin =
   && List.length consent_version_clusters = 15
   && registered_total_after_consent_version = 171
   && residual_after_consent_version = 7_236
+
+(* ---- bottom_pane expansion (tui line, third round) ----
+   Largest remaining pure cluster src/bottom_pane (1,293
+   of 7,407).  Census chunk = first 720 tests in path
+   order (app_link_view.rs .. hooks_browser_view.rs, 43
+   files with tests), classified per test in
+   codex_unit_test_bottom_pane_census: pure semantic 445,
+   snapshot golden 182, mock IO 50, render frame 42,
+   platform blocked 1.  Census classification alone does
+   not reduce the residual; only executable semantic pins
+   count.  This round pins 136 of the 720 in
+   codex_unit_test_bottom_pane_checks (124 pure semantic
+   + 8 mock-IO and 4 snapshot tests whose assertion
+   semantics are state-machine, pinned without their IO /
+   golden parts), fail-open first: approval overlay 16,
+   app-link trust rejection 12, hooks browser trust 10,
+   parent-owned input gate 2, slash shutdown completion
+   10, command popup 12, history search 8, composer plain
+   semantics 38 + agents navigation 2 + blockquote paste
+   4 + embedded 1 + popup dismissed-token identity 3,
+   history dedupe/search 2, custom prompt prefill 7,
+   feedback view/note 7, effort ignition 4.
+   Registered 171 -> 307, residual 7,236 -> 7,100; no
+   cross-track sums.  The 700 target was the census
+   chunk size, not a pin count: 584 of the chunk stay
+   frozen by census category (snapshot golden / mock IO
+   / render frame / platform) or as unpinned pure
+   semantic (321), registered here, not fake-cleared.
+   True differences fixed (assertions not weakened):
+   shutdown commands had an implicit popup selection and
+   Enter dispatched from a prefix; slash completion
+   tail/cursor rules; Esc/Tab/Enter composer dispatch
+   (empty shell Esc, exact-shutdown Tab submit, queue
+   respect, draft retention); unknown slash with path or
+   leading space was a command error instead of literal;
+   history search lost draft/cursor on Esc/Ctrl+C and on
+   no-match; blockquote paste unimplemented; quit/btw
+   shown in empty slash filter; parent-owned threads had
+   no input gate; DuringTask::Disable commands dispatched
+   while running; large-paste numbering reused suffixes
+   and pending-paste cleanup matched substrings (deleted
+   first paste stayed alive via the surviving #2 label);
+   Tab submitted bang shell commands while idle and
+   refused to queue them while running; slash-led queue
+   validated unknown commands; leading-space bang queued
+   as shell instead of Literal; bash mode was recomputed
+   from text so deleting a prefix exposed a bang as shell
+   mode; image numbering did not reuse freed numbers;
+   cursor inside an atomic element edited its interior;
+   app-link, hooks-browser, feedback and custom-prompt
+   views had no executable state machines (trust
+   fail-closed now: untrusted/modified hooks never
+   active or toggleable, app-link https/host/credential
+   rejection, background prefill never overwrites typing).
+   ococ overlap registered only; no replacement. *)
+
+let bottom_pane_clusters =
+  [ { upstream_file = "src/bottom_pane/chat_composer.rs";
+      upstream_tests = 38; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "plain subset; vim/mention-target stay frozen" };
+    { upstream_file = "src/bottom_pane/approval_overlay.rs";
+      upstream_tests = 16; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "decision semantics fail-closed" };
+    { upstream_file = "src/bottom_pane/app_link_view.rs";
+      upstream_tests = 12; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "new state machine; untrusted URLs rejected" };
+    { upstream_file = "src/bottom_pane/command_popup.rs";
+      upstream_tests = 12; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "shutdown implicit selection removed" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/slash_input.rs";
+      upstream_tests = 10; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "shutdown completion and tail rules" };
+    { upstream_file = "src/bottom_pane/hooks_browser_view.rs";
+      upstream_tests = 10; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "new state machine; trust fail-closed" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/history_search.rs";
+      upstream_tests = 8; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "draft/cursor restore; vim arms frozen" };
+    { upstream_file =
+        "src/bottom_pane/custom_prompt_view_tests.rs";
+      upstream_tests = 7; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "background prefill preserves typing" };
+    { upstream_file = "src/bottom_pane/feedback_view.rs";
+      upstream_tests = 5; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "issue URL routing and success copy" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/blockquote_paste_tests.rs";
+      upstream_tests = 4; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "blockquote paste was unimplemented" };
+    { upstream_file =
+        "src/bottom_pane/effort_ignition_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit bottom pane";
+      note = "state semantics; render arms frozen" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/popup_state_tests.rs";
+      upstream_tests = 3; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "dismissed-token occurrence identity" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/agents_navigation_tests.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "parent-owned gate; navigation frozen" };
+    { upstream_file = "src/bottom_pane/chat_composer_history.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit bottom pane";
+      note = "dedupe and search boundaries" };
+    { upstream_file =
+        "src/bottom_pane/feedback_note_view_tests.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit bottom pane";
+      note = "empty note omitted; cancel submits nothing" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/embedded_input_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit bottom pane";
+      note = "plain-text composer literal prefixes" } ]
+
+let bottom_pane_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    bottom_pane_clusters
+
+let registered_total_after_bottom_pane =
+  registered_total_after_consent_version
+  + bottom_pane_mapped_tests
+
+let residual_after_bottom_pane =
+  upstream_denominator - registered_total_after_bottom_pane
+
+let bottom_pane_registry_pin =
+  bottom_pane_mapped_tests = 136
+  && List.length bottom_pane_clusters = 16
+  && registered_total_after_bottom_pane = 307
+  && residual_after_bottom_pane = 7_100

@@ -199,6 +199,12 @@
   codex_unit_test_verdicts
   codex_unit_test_expansion_checks
   codex_unit_test_consent_version_surface_checks
+  codex_app_link_view
+  codex_hooks_browser_view
+  codex_custom_prompt_view
+  codex_feedback_view
+  codex_unit_test_bottom_pane_census
+  codex_unit_test_bottom_pane_checks
   codex_mention_history_codec
   codex_composer_history_recall
   codex_streaming_chunking_policy

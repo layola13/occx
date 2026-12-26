@@ -112,6 +112,7 @@ type popup = {
 type history_search = {
   hs_query : string;
   hs_saved_draft : string;
+  hs_saved_cursor : int;
   hs_match_index : int; (* into unique matches, newest first *)
 }
 
@@ -127,6 +128,7 @@ type t = {
   shell_mode : bool; (* leading '!' *)
   is_task_running : bool;
   queue_submissions : bool;
+  blocks_direct_input : bool; (* parent-owned thread *)
   popup : popup option;
   (* token dismissed with Esc: (start, query); the popup
      stays closed while the token is unchanged *)
@@ -153,6 +155,7 @@ let create ?(config = default_config) () =
     shell_mode = false;
     is_task_running = false;
     queue_submissions = false;
+    blocks_direct_input = false;
     popup = None;
     dismissed_token = None;
     file_candidates = [];
@@ -190,31 +193,103 @@ let expand_pastes t s =
    numbering: first paste of a size is "[Pasted Content N
    chars]", repeats get a suffix (upstream doc comment). *)
 let paste t s =
+  (* blockquote paste (blockquote_paste_tests.rs): pasting
+     multiline text on a "> " line quotes every following
+     line and ends the quote with a blank line, so the
+     next typed text starts a new block.  Shell mode and
+     non-quote lines paste literally. *)
+  let s, quoted_suffix =
+    let txt = text t in
+    let line_start =
+      Codex_textarea.line_start txt t.editor.cursor
+    in
+    let prefix =
+      String.sub txt line_start (t.editor.cursor - line_start)
+    in
+    let normalize s =
+      let buf = Buffer.create (String.length s) in
+      let i = ref 0 in
+      while !i < String.length s do
+        if s.[!i] = '\r' then (
+          Buffer.add_char buf '\n';
+          if !i + 1 < String.length s && s.[!i + 1] = '\n' then
+            incr i)
+        else Buffer.add_char buf s.[!i];
+        incr i
+      done;
+      Buffer.contents buf
+    in
+    let normalized = normalize s in
+    if
+      t.config.blockquote_paste_enabled
+      && (not t.shell_mode)
+      && String.length prefix >= 2
+      && String.sub prefix 0 2 = "> "
+      && String.contains normalized '\n'
+      && normalized.[0] <> '\n'
+    then
+      let lines = String.split_on_char '\n' normalized in
+      let lines =
+        match List.rev lines with
+        | "" :: rest -> List.rev rest
+        | _ -> lines
+      in
+      let quoted =
+        match lines with
+        | [] -> ""
+        | first :: rest ->
+            first
+            ^ String.concat ""
+                (List.map (fun line -> "\n> " ^ line) rest)
+      in
+      (quoted, "\n\n")
+    else (s, "")
+  in
   let chars = Codex_textarea.char_count s in
   if chars <= large_paste_char_threshold then
-    { t with editor = Codex_textarea.insert t.editor s }
+    { t with
+      editor = Codex_textarea.insert t.editor (s ^ quoted_suffix) }
   else
     let base = Printf.sprintf "[Pasted Content %d chars]" chars in
-    let existing =
-      List.length
-        (List.filter
-           (fun (label, _) ->
-             label = base
-             || (String.length label > String.length base
-                 && String.sub label 0 (String.length base) = base))
-           t.pending_pastes)
+    (* Numbering continues past the highest surviving
+       suffix: deleting the first of two same-size pastes
+       leaves " #2", and the next paste is " #3", never a
+       reused " #2" (large_paste_numbering_continues...).
+       Only when none survive does numbering restart. *)
+    let highest =
+      List.fold_left
+        (fun acc (label, _) ->
+          if label = base then max acc 1
+          else if
+            String.length label > String.length base + 2
+            && String.sub label 0 (String.length base) = base
+            && String.sub label (String.length base) 2 = " #"
+          then
+            match
+              int_of_string_opt
+                (String.sub label (String.length base + 2)
+                   (String.length label - String.length base - 2))
+            with
+            | Some n -> max acc n
+            | None -> acc
+          else acc)
+        0 t.pending_pastes
     in
     let label =
-      if existing = 0 then base
-      else Printf.sprintf "%s #%d" base (existing + 1)
+      if highest = 0 then base
+      else Printf.sprintf "%s #%d" base (highest + 1)
     in
-    {
-      t with
-      editor =
-        Codex_textarea.insert_element t.editor
-          Codex_textarea.Paste_chip label;
-      pending_pastes = t.pending_pastes @ [ (label, s) ];
-    }
+    let editor =
+      Codex_textarea.insert_element t.editor
+        Codex_textarea.Paste_chip label
+    in
+    let editor =
+      if quoted_suffix = "" then editor
+      else Codex_textarea.insert editor quoted_suffix
+    in
+    { t with
+      editor;
+      pending_pastes = t.pending_pastes @ [ (label, s) ] }
 
 (* [Image #N] chip (attachment_state.rs): atomic element,
    numbering follows attachment order. *)
@@ -311,14 +386,67 @@ type submit_outcome =
   | Result of t * input_result
   | Too_large of string
 
+(* parent_owned_command_is_allowed (chat_composer.rs):
+   export/title/statusline/rc always; the listed local
+   commands only with empty args.  Everything else on a
+   parent-owned thread is blocked, never submitted. *)
+let parent_owned_command_is_allowed command args =
+  if
+    List.mem command [ "export"; "title"; "statusline"; "rc" ]
+  then true
+  else
+    args = ""
+    && List.mem command
+         [ "feedback"; "new"; "clear"; "resume"; "app"; "side";
+           "btw"; "agents"; "subagents"; "vim"; "keymap";
+           "config"; "setup-default-sandbox"; "experimental";
+           "memories"; "quit"; "exit"; "logout"; "copy"; "raw";
+           "diff"; "mention"; "skills"; "import"; "hooks";
+           "status"; "warnings"; "daemon"; "usage"; "ide";
+           "debug-config"; "theme"; "pets"; "ps"; "stop";
+           "memory-drop"; "memory-update"; "mcp"; "apps";
+           "plugins"; "rollout" ]
+
 let submit ?(queue = false) t =
   let raw = expand_pastes t (text t) in
+  let parent_owned_blocked =
+    t.blocks_direct_input
+    &&
+    let trimmed =
+      Codex_markdown_table_render.trim_whitespace raw
+    in
+    match Codex_slash.parse_input trimmed with
+    | Codex_slash.Bare c ->
+        not (parent_owned_command_is_allowed c.command "")
+    | Codex_slash.With_args (c, args) ->
+        not (parent_owned_command_is_allowed c.command args)
+    | _ -> true
+  in
+  if parent_owned_blocked then
+    Result (t, Parent_owned_input_blocked)
+  else if
+    (* reject_slash_command_if_unavailable: DuringTask::Disable
+       commands are refused while a task runs; the draft is
+       retained and nothing is dispatched (fail-closed). *)
+    t.is_task_running && t.config.slash_commands_enabled
+    &&
+    let trimmed =
+      Codex_markdown_table_render.trim_whitespace raw
+    in
+    match Codex_slash.parse_input trimmed with
+    | Codex_slash.Bare c -> c.during_task = Codex_slash.Disable
+    | Codex_slash.With_args (c, _) ->
+        c.during_task = Codex_slash.Disable
+    | _ -> false
+  then Result (t, None_)
+  else
   let trimmed = if t.config.trim_submission then Codex_markdown_table_render.trim_whitespace raw else raw in
   let chars = Codex_textarea.char_count trimmed in
   if chars > max_user_input_text_chars then
     Too_large (user_input_too_large_message chars)
   else if trimmed = "" then Result (t, None_)
   else
+    let was_shell_mode = t.shell_mode in
     let t = record_history t (text t) in
     let t =
       { t with
@@ -333,7 +461,7 @@ let submit ?(queue = false) t =
       }
     in
     let result =
-      if t.config.shell_commands_enabled
+      if t.config.shell_commands_enabled && was_shell_mode
          && String.length trimmed > 0 && trimmed.[0] = '!'
       then
         let cmd =
@@ -343,15 +471,41 @@ let submit ?(queue = false) t =
         else Submitted ("!" ^ cmd)
       else if t.config.slash_commands_enabled then
         match Codex_slash.parse_input trimmed with
-        | Codex_slash.Bare c -> Command c
-        | Codex_slash.With_args (c, args) -> Command_with_args (c, args)
+        | Codex_slash.Bare c ->
+            if queue then Queued (trimmed, Parse_slash) else Command c
+        | Codex_slash.With_args (c, args) ->
+            if queue then Queued (trimmed, Parse_slash)
+            else Command_with_args (c, args)
         | Codex_slash.Unknown name ->
-            (* oracle: unrecognized-command notice, draft
-               retained as "/ name"; never a model prompt *)
-            if queue then Queued (trimmed, Plain)
-            else Unknown_command name
+            if
+              String.contains name '/'
+              || (String.length raw > 0
+                  && (raw.[0] = ' ' || raw.[0] = '\t'))
+            then
+              (* validate_submission: a slash path or a
+                 leading-space draft is literal text, not a
+                 command error *)
+              if queue then Queued (trimmed, Plain)
+              else Submitted trimmed
+            else if queue then
+              (* tab_queues_slash_led_prompts...: slash-led
+                 input queues as ParseSlash without
+                 validation, even unknown commands *)
+              Queued (trimmed, Parse_slash)
+            else
+              (* oracle: unrecognized-command notice, draft
+                 retained as "/ name"; never a model prompt *)
+              Unknown_command name
         | Codex_slash.Not_a_command ->
-            if queue then Queued (trimmed, Plain) else Submitted trimmed
+            if queue then
+              (* a leading-space bang queues Literal, never
+                 RunShell (tab_queues_bang_shell_prompts...) *)
+              if
+                String.length trimmed > 0 && trimmed.[0] = '!'
+                && not was_shell_mode
+              then Queued (trimmed, Literal)
+              else Queued (trimmed, Plain)
+            else Submitted trimmed
       else if queue then Queued (trimmed, Plain)
       else Submitted trimmed
     in
@@ -429,6 +583,67 @@ let popup_entries_for t (trig : Codex_mentions.trigger) =
       |> List.sort (fun (a, _) (b, _) -> compare b a)
       |> List.map snd
 
+(* Dismissed-token identity (popup_state.rs DismissedToken):
+   a dismissed popup stays hidden for that token occurrence
+   only; identical later occurrences are distinct.  Complete
+   occurrences are delimited by whitespace or atomic element
+   edges; bare nested sigils do not delimit. *)
+let complete_token_occurrences_before (editor : Codex_textarea.t)
+    token before =
+  let text = editor.Codex_textarea.text in
+  let n = String.length token in
+  if n = 0 then 0
+  else
+    let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+    let count = ref 0 in
+    let i = ref 0 in
+    while !i + n <= before && !i + n <= String.length text do
+      if String.sub text !i n = token then (
+        let start = !i and stop = !i + n in
+        let starts_boundary =
+          start = 0 || is_ws text.[start - 1]
+          || List.exists
+               (fun (el : Codex_textarea.element) ->
+                 el.el_start + el.el_len = start)
+               editor.elements
+        in
+        let ends_boundary =
+          stop >= String.length text || is_ws text.[stop]
+          || List.exists
+               (fun (el : Codex_textarea.element) ->
+                 el.el_start = stop)
+               editor.elements
+        in
+        if starts_boundary && ends_boundary then incr count;
+        i := !i + 1)
+      else i := !i + 1
+    done;
+    !count
+
+type dismissed_occurrence = {
+  d_query : string;
+  d_token : string;
+  d_occurrence : int;
+}
+
+let make_dismissed_occurrence (editor : Codex_textarea.t) start
+    len query =
+  let token = String.sub editor.Codex_textarea.text start len in
+  { d_query = query;
+    d_token = token;
+    d_occurrence =
+      complete_token_occurrences_before editor token start }
+
+let dismissed_occurrence_matches (editor : Codex_textarea.t)
+    dismissed start len query =
+  dismissed.d_query = query
+  && start + len <= String.length editor.Codex_textarea.text
+  && String.sub editor.Codex_textarea.text start len
+     = dismissed.d_token
+  && complete_token_occurrences_before editor dismissed.d_token
+       start
+     = dismissed.d_occurrence
+
 let sync_popup t =
   (* upstream sync_popup_state: completion suspended
      during shell input (oracle: "$HOME" in a ! command
@@ -460,14 +675,19 @@ let sync_popup t =
               match t.popup with
               | Some p
                 when p.popup_kind = trig.kind
-                     && p.popup_start = trig.start ->
+                     && p.popup_start = trig.start
+                     && p.popup_query = trig.query ->
+                  (* preserve below via the general arm *)
                   let selected =
-                    max 0
-                      (min p.popup_selected
-                         (List.length entries - 1))
+                    if p.popup_selected < 0 then -1
+                    else
+                      max 0
+                        (min p.popup_selected
+                           (List.length entries - 1))
                   in
                   let start =
-                    if selected < p.popup_window_start then selected
+                    if selected < p.popup_window_start then
+                      max 0 selected
                     else if
                       selected
                       >= p.popup_window_start + max_popup_rows
@@ -475,6 +695,19 @@ let sync_popup t =
                     else p.popup_window_start
                   in
                   (selected, start)
+              | _ when
+                  trig.kind = Codex_mentions.Slash_popup
+                  &&
+                  match entries with
+                  | (name, _) :: _ ->
+                      List.mem name [ "exit"; "quit"; "logout" ]
+                      && String.lowercase_ascii trig.query <> name
+                  | [] -> false ->
+                  (* shutdown commands require a full name or
+                     explicit navigation (command_popup.rs):
+                     no implicit selection, Enter must not
+                     dispatch them from a prefix *)
+                  (-1, 0)
               | _ -> (0, 0)
             in
             { t with
@@ -492,7 +725,11 @@ let popup_move t delta =
   | None -> t
   | Some p ->
       let n = List.length p.popup_entries in
-      let selected = max 0 (min (n - 1) (p.popup_selected + delta)) in
+      let selected =
+        if p.popup_selected < 0 then
+          if delta > 0 then 0 else n - 1
+        else max 0 (min (n - 1) (p.popup_selected + delta))
+      in
       let window_start =
         if selected < p.popup_window_start then selected
         else if selected >= p.popup_window_start + max_popup_rows
@@ -521,7 +758,19 @@ let popup_accept t =
   match t.popup with
   | None -> t
   | Some p -> (
-      match List.nth_opt p.popup_entries p.popup_selected with
+      let chosen =
+        if p.popup_selected >= 0 then
+          List.nth_opt p.popup_entries p.popup_selected
+        else
+          (* unselected_tab_completion: a lone shutdown
+             command completes as text on Tab only *)
+          match p.popup_entries with
+          | [ (name, _) as entry ]
+            when List.mem name [ "exit"; "quit"; "logout" ] ->
+              Some entry
+          | _ -> None
+      in
+      match chosen with
       | None -> { t with popup = None }
       | Some (value, _) ->
           let trig : Codex_mentions.trigger =
@@ -529,8 +778,73 @@ let popup_accept t =
               start = p.popup_start }
           in
           let new_text, cursor =
-            Codex_mentions.apply_completion ~text:(text t)
-              ~cursor:t.editor.cursor trig value
+            if p.popup_kind = Codex_mentions.Slash_popup then
+              (* slash_input.rs completion: shutdown commands
+                 preserve text after the cursor without
+                 adding a space; inline-arg commands preserve
+                 the draft tail and land at its end; other
+                 commands drop the tail.  A tail that merely
+                 completes the command name is consumed. *)
+              let tail =
+                String.sub (text t) t.editor.cursor
+                  (String.length (text t) - t.editor.cursor)
+              in
+              let shutdown =
+                List.mem value [ "exit"; "quit"; "logout" ]
+              in
+              let inline_args =
+                match Codex_slash.of_string value with
+                | Some c -> c.Codex_slash.supports_inline_args
+                | None -> false
+              in
+              let name = "/" ^ value in
+              if
+                shutdown
+                && tail <> ""
+                && (let token =
+                      let rec stop i =
+                        if
+                          i >= String.length (text t)
+                          || (text t).[i] = ' '
+                          || (text t).[i] = '\n'
+                        then i
+                        else stop (i + 1)
+                      in
+                      String.sub (text t) 0 (stop 0)
+                    in
+                    token <> name
+                    && not
+                         (String.length name
+                          >= String.length token
+                          && String.sub name 0
+                               (String.length token)
+                             = token))
+              then (text t, t.editor.cursor)
+              else if shutdown then
+                if tail = "" then (name ^ " ", String.length name + 1)
+                else if tail = " " then
+                  (name ^ " ", String.length name + 1)
+                else (name ^ tail, String.length name)
+              else if
+                inline_args && tail <> ""
+                && name <> String.sub (text t) 0
+                     (min (String.length (text t))
+                        (String.length name))
+                   || (inline_args && tail <> ""
+                       && String.length (text t)
+                          > String.length name
+                       && (text t).[String.length name] = ' ')
+              then
+                let completed =
+                  if tail.[0] = ' ' || tail.[0] = '\n' then
+                    name ^ tail
+                  else name ^ " " ^ tail
+                in
+                (completed, String.length completed)
+              else (name ^ " ", String.length name + 1)
+            else
+              Codex_mentions.apply_completion ~text:(text t)
+                ~cursor:t.editor.cursor trig value
           in
           let editor =
             { (Codex_textarea.set_text t.editor new_text) with
@@ -671,19 +985,33 @@ let hs_preview t hs =
   match List.nth_opt (hs_matches t hs.hs_query) hs.hs_match_index with
   | Some entry ->
       { t with editor = Codex_textarea.set_text t.editor entry }
-  | None -> t
+  | None ->
+      (* no match: restore the saved draft preview while the
+         search stays open (history_search.rs) *)
+      if hs.hs_query = "" then t
+      else
+        { t with
+          editor =
+            { (Codex_textarea.set_text t.editor hs.hs_saved_draft)
+              with
+              cursor = hs.hs_saved_cursor } }
 
 let begin_history_search t =
   { t with
     popup = None;
     history_search =
       Some
-        { hs_query = ""; hs_saved_draft = text t; hs_match_index = 0 } }
+        { hs_query = "";
+          hs_saved_draft = text t;
+          hs_saved_cursor = t.editor.cursor;
+          hs_match_index = 0 } }
 
 let hs_cancel t hs =
   { t with
     history_search = None;
-    editor = Codex_textarea.set_text t.editor hs.hs_saved_draft }
+    editor =
+      { (Codex_textarea.set_text t.editor hs.hs_saved_draft) with
+        cursor = hs.hs_saved_cursor } }
 
 let handle_history_search_key t hs (ev : Codex_key.event) =
   let open Codex_key in
@@ -758,7 +1086,17 @@ let handle_key t (ev : Codex_key.event) =
   match t.history_search with
   | Some hs -> handle_history_search_key t hs ev
   | None ->
-      if ev = with_ctrl (Char 'r') then (begin_history_search t, None_)
+      if
+        ev.code = Esc && t.shell_mode && text t = "!"
+      then
+        (* esc_exits_empty_shell_mode *)
+        ( { t with
+            editor = Codex_textarea.clear t.editor;
+            shell_mode = false;
+            popup = None },
+          None_ )
+      else if ev = with_ctrl (Char 'r') then
+        (begin_history_search t, None_)
       else if t.popup <> None && ev.code = Esc then
         (popup_dismiss t, None_)
       else if
@@ -770,7 +1108,29 @@ let handle_key t (ev : Codex_key.event) =
         && (ev.code = Down || ev = with_ctrl (Char 'n'))
       then (popup_move t 1, None_)
       else if t.popup <> None && ev.code = Tab then
-        (sync_popup (popup_accept t), None_)
+        let exact_shutdown =
+          match t.popup with
+          | Some
+              { popup_kind = Codex_mentions.Slash_popup;
+                popup_query;
+                popup_entries;
+                popup_selected;
+                _ } ->
+              popup_selected >= 0
+              &&
+              (match List.nth_opt popup_entries popup_selected with
+               | Some (name, _) ->
+                   List.mem name [ "exit"; "quit"; "logout" ]
+                   && String.lowercase_ascii popup_query = name
+               | None -> false)
+          | _ -> false
+        in
+        if exact_shutdown then
+          (* tab_queues_exact_shutdown_before_trailing_space *)
+          match submit ~queue:t.is_task_running t with
+          | Result (t', r) -> (t', r)
+          | Too_large _ -> (t, None_)
+        else (sync_popup (popup_accept t), None_)
       else if
         t.popup <> None && ev.code = Enter && ev.modifiers = no_mods
       then
@@ -778,8 +1138,38 @@ let handle_key t (ev : Codex_key.event) =
            submitting; slash dispatches the selected command
            (slash_input.rs Enter arm). Tab always completes. *)
         match t.popup with
+        | Some
+            { popup_kind = Codex_mentions.Slash_popup;
+              popup_selected = -1;
+              _ } ->
+            (* shutdown prefix: completion required before
+               submission, Enter is a no-op *)
+            (t, None_)
+        | Some
+            { popup_kind = Codex_mentions.Slash_popup;
+              popup_entries;
+              popup_selected;
+              _ }
+          when t.editor.cursor < String.length (text t)
+               &&
+               (match
+                  List.nth_opt popup_entries popup_selected
+                with
+                | Some (name, _) -> (
+                    match Codex_slash.of_string name with
+                    | Some c ->
+                        not c.Codex_slash.supports_inline_args
+                    | None -> false)
+                | None -> false) ->
+            (* a non-inline-arg command with draft text after
+               the cursor does not dispatch on Enter *)
+            (t, None_)
         | Some { popup_kind = Codex_mentions.Slash_popup; _ } ->
+            let had_tail =
+              t.editor.cursor < String.length (text t)
+            in
             let t = popup_accept t in
+            let accepted = text t in
             let t =
               { t with
                 editor =
@@ -787,19 +1177,34 @@ let handle_key t (ev : Codex_key.event) =
                     (Codex_markdown_table_render.trim_whitespace (text t)) }
             in
             (match submit t with
+             | Result (t', ((Command _ | Command_with_args _) as r))
+               when had_tail ->
+                 (* selecting a command before an existing
+                    draft leaves the draft in the composer *)
+                 ( { t' with
+                     editor =
+                       Codex_textarea.set_text t'.editor accepted },
+                   r )
              | Result (t', r) -> (t', r)
              | Too_large _ -> (t, None_))
         | _ -> (sync_popup (popup_accept t), None_)
       else
         let t, result =
           if action_pressed "composer" "submit" ev then
-            match submit t with
+            match submit ~queue:t.queue_submissions t with
             | Result (t', r) -> (t', r)
             | Too_large _ -> (t, None_)
-          else if
-            action_pressed "composer" "queue" ev && t.is_task_running
-          then
-            match submit ~queue:true t with
+          else if action_pressed "composer" "queue" ev then
+            (* Tab queues while running and submits when idle
+               (tab_submits_when_no_task_running), but never
+               submits a bang shell command
+               (tab_does_not_submit_for_bang_shell_command) *)
+            if
+              t.config.shell_commands_enabled && t.shell_mode
+              && not t.is_task_running
+            then (t, None_)
+            else
+            match submit ~queue:t.is_task_running t with
             | Result (t', r) -> (t', r)
             | Too_large _ -> (t, None_)
           else if
@@ -823,6 +1228,70 @@ let handle_key t (ev : Codex_key.event) =
             | None -> (t, None_)
         in
         let t =
-          { t with shell_mode = Codex_mentions.is_shell_mode (text t) }
+          (* Bash mode is entered by typing '!' as the first
+             character, never by deleting a prefix that
+             exposes a bang (deleting_prefix_keeps_bang_
+             literal_on_submission); it persists while the
+             leading bang remains. *)
+          let entered =
+            ev.code = Char '!' && t.editor.cursor = 1
+            && String.length (text t) >= 1 && (text t).[0] = '!'
+            && (String.length (text t) = 1 || t.shell_mode)
+          in
+          { t with
+            shell_mode =
+              (t.shell_mode || entered)
+              && String.length (text t) > 0
+              && (text t).[0] = '!' }
+        in
+        let t =
+          (* image numbering follows surviving attachments:
+             deleting [Image #1] frees the number for the
+             next attach (image_placeholder_backspace...) *)
+          { t with
+            image_count =
+              List.length
+                (List.filter
+                   (fun (el : Codex_textarea.element) ->
+                     el.el_kind = Codex_textarea.Image_chip)
+                   t.editor.elements) }
+        in
+        let t =
+          (* an edit that removes a paste placeholder clears
+             its pending payload (edit_clears_pending_paste) *)
+          { t with
+            pending_pastes =
+              (* Match the atomic element, not a substring:
+                 "[Pasted Content N chars]" is a prefix of
+                 the surviving " #2" label, and a substring
+                 test would keep the deleted paste alive. *)
+              List.filter
+                (fun (label, _) ->
+                  List.exists
+                    (fun (el : Codex_textarea.element) ->
+                      el.el_kind = Codex_textarea.Paste_chip
+                      && String.sub (text t) el.el_start el.el_len
+                         = label)
+                    t.editor.elements
+                  ||
+                  (* text set without elements (history
+                     recall) still counts when the exact
+                     label stands alone *)
+                  let hay = text t and n = String.length label in
+                  let rec go i =
+                    i + n <= String.length hay
+                    && ((String.sub hay i n = label
+                         && (i + n = String.length hay
+                             || not
+                                  (hay.[i + n] = ' '
+                                   && i + n + 2
+                                      < String.length hay
+                                   && hay.[i + n + 1] = '#'
+                                   && hay.[i + n + 2] >= '0'
+                                   && hay.[i + n + 2] <= '9')))
+                        || go (i + 1))
+                  in
+                  t.editor.elements = [] && go 0)
+                t.pending_pastes }
         in
         (sync_popup t, result)

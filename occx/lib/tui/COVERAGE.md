@@ -9490,3 +9490,78 @@ selftest 707 checks ok (dune build -j 2, separate
 build dir; +18 checks this round).  ococ overlap
 registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Unit-test surface third expansion (tui line, 2026-12-26)
+
+Largest remaining pure cluster src/bottom_pane (1,293
+of 7,407; chatwidget 1,473 and app 1,409 are larger but
+tokio-integration/snapshot dominated).  Census chunk =
+first 720 bottom_pane tests in path order
+(app_link_view.rs .. hooks_browser_view.rs, 43 files
+with tests), each classified in
+codex_unit_test_bottom_pane_census (814 lines): pure
+semantic 445, snapshot golden 182, mock IO 50, render
+frame 42, platform blocked 1.  Census classification
+alone does not reduce the residual.  Executable
+semantic pins this round: 136 (124 pure semantic + 8
+mock-IO + 4 snapshot tests pinned on their state-machine
+assertion semantics only), in
+codex_unit_test_bottom_pane_checks (1,539 lines,
+semantic 1:1, form not copied), fail-open first:
+approval overlay 16, app-link trust rejection 12,
+hooks-browser trust 10, parent-owned input gate 2,
+slash shutdown completion 10, command popup 12, history
+search 8, composer plain semantics 38 + agents
+navigation 2 + blockquote paste 4 + embedded 1 + popup
+dismissed-token identity 3, history dedupe/search 2,
+custom prompt prefill 7, feedback view/note 7, effort
+ignition 4.  Registered 171 -> 307, residual
+7,236 -> 7,100; no cross-track sums.  Honest count:
+the 700 target was the census chunk, not pins; 584 of
+the chunk stay frozen by category (snapshot golden /
+mock IO / render frame / platform blocked) or as
+unpinned pure semantic (321), registered in
+codex_unit_test_verdicts bottom_pane_clusters, not
+fake-cleared.  New production state machines:
+codex_app_link_view (https-only, host required, no
+embedded credentials, codex_apps auth URL must be a
+chatgpt host), codex_hooks_browser_view
+(untrusted/modified hooks never active or toggleable,
+trust records current hash without changing enablement,
+managed hooks not toggleable), codex_feedback_view,
+codex_custom_prompt_view (background prefill never
+overwrites typing/paste, even after deletion).
+True differences fixed (assertions not weakened):
+shutdown commands had an implicit popup selection and
+Enter dispatched from a prefix; slash completion
+tail/cursor rules (inline-arg keeps draft tail, others
+drop it, shutdown keeps tail without adding a space);
+Esc/Tab/Enter dispatch (empty shell Esc exit,
+exact-shutdown Tab submit/queue, queue_submissions
+respected, menu dispatch keeps draft, paste-placeholder
+edit cleanup); unknown slash with a path or leading
+space was a command error instead of literal text;
+history search lost draft/cursor on Esc/Ctrl+C and
+no-match; blockquote paste unimplemented; quit/btw
+shown in the empty slash filter; parent-owned threads
+had no input gate (now fail-closed, local commands
+only); DuringTask::Disable commands dispatched while a
+task ran; large-paste numbering reused suffixes and
+pending-paste cleanup substring-matched (deleted first
+paste stayed alive via the surviving #2 label); Tab
+submitted bang shell commands while idle and refused
+to queue them while running; slash-led queue validated
+unknown commands; leading-space/exposed bang queued as
+shell instead of Literal; bash mode recomputed from
+text so deleting a prefix exposed a bang as shell mode
+(now stateful, entered only by typing ! first); image
+numbering did not reuse freed numbers; cursor inside an
+atomic element edited its interior (now nearest-edge
+semantics).  Journey/empty/error states covered by the
+approval, parent-owned, history-search and custom
+prompt pins; PTY frame pins remain the first-expansion
+set, none re-counted.  selftest 845 checks ok (707
+baseline + 136 pins + census registry + verdicts
+registry; dune build -j 2, separate build dir).
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
