@@ -19067,6 +19067,13 @@ let () =
        X.probes;
      X.production_agrees () && X.registry_count = 47);
 
+  check "unit surface round four registry"
+    (let module X = P.Codex_provider_unit_surface_round_four in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     X.production_agrees () && X.registry_count = 40);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

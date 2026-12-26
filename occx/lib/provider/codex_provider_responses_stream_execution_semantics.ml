@@ -436,7 +436,6 @@ let process_event ev =
               | _ -> [])
           | None -> []
         in
-        let _ = partial_output in
         Fail
           ( E.Response_incomplete
               {
@@ -445,6 +444,8 @@ let process_event ev =
                   (match ev.S.response with
                   | Some r -> J.get_string "id" r
                   | None -> None);
+                partial_output;
+                token_usage = None;
               },
             None )
       else

@@ -481,3 +481,72 @@ Selftest: dune build -j 2 green; full provider selftest
 743 ok checks, all self-checks passed, including the new
 unit surface round three registry check; no previously
 passing check flipped.
+
+## Round four expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 304 -> 344 (+40 new
+cases pinned in codex_provider_unit_surface_round_four.ml,
+registry_count 40). Remaining unregistered: 910, same
+exclusion classes as round three. No cross-track sums.
+
+Cluster: codex-api SSE responses remainder (responses.rs
+tests 24 unregistered of 44; the other 20 were registered in
+round one or blocked there) plus responses_error_tests.rs
+(16). Lion four-class split: pure semantic 31, mock IO 9
+(decoder sequences: terminal ends stream, advisory hold +
+matching terminal, keep-open forms, safety notifications),
+blocked 1 arm (the 3s advisory-hold timer expiry inside
+cyber_fallback_requires_the_matching_terminal: async clock
+surface, sequence/flush arms pinned, deadline registered
+here; the SSE transport poll is capped at the deadline
+through the idle activity clock, the websocket loop flushes
+on next frame/EOF), implementation detail 2 arms (budget
+units ride Completed usage_metadata JSON; spawn request id
+reads through preferred_request_id).
+
+First real run: 33/40 probes passed, baseline 743 ok checks
+unchanged; failure cluster frozen at 7, fail-open first:
+cyber fallback 3 (hint survived ambiguous/partially-executed
+failures and the advisory was emitted immediately instead of
+held for its matching terminal), incomplete partial output
+1, header-event shape 3 (probe assertions stricter than
+upstream, which filters RateLimits / reads the first event;
+aligned to the upstream assertion shape, not weakened).
+Assertions otherwise unchanged; production was fixed:
+
+- R9 cyber envelope binding missing: process_event error arm
+  never called bind_cyber_failure, so a daybreak_recovery /
+  response beside the error kept the fallback hint; HTTP arm
+  used the bare terminal parse instead of
+  parse_http_provider_error, same gap. Both bound now.
+- R10 cyber terminal gating + refusal wiring missing:
+  response.failed cyber errors bound no id/usage/program and
+  kept the hint for missing id, non-failed status, envelope
+  mismatch, non-standard program, daybreak_recovery, or
+  non-empty/missing output; and the CyberRefusal hold state
+  machine existed only in the semantics model, so production
+  SSE/websocket emitted a hinted advisory immediately.
+  process_event now gates/binds exactly as upstream, and
+  codex_sse carries the refusal state machine wired into the
+  SSE decoder (observe/handle/pending, EOF + deadline flush
+  in transport) and the websocket loop.
+- R11 incomplete partial output dropped: Response_incomplete
+  had no partial_output/token_usage fields. Added both;
+  process_event retains output items explicitly marked
+  incomplete and the validated usage object.
+
+Negative probes permanent in the same checks: ambiguous and
+partially-executed cyber failures lose the hint, foreign
+terminals bind no usage/program, output before the advisory
+withholds it, retry headers never revive terminal errors,
+malformed misalignment details keep the fatal error, invalid
+retry-after header values fall back to plaintext advice.
+Wiring: every probe drives production entries
+(parse_sse_text/feed, usage_of_json, header_events,
+model_refresh_hint, map_api_error, map_transport_http,
+retry_delay_ms), not local models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+744 ok checks, all self-checks passed, including the new
+unit surface round four registry check; no previously
+passing check flipped.

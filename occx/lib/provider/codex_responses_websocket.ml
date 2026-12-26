@@ -538,12 +538,16 @@ let stream_response ?turn_state conn ~request_json ~on_event =
           ref { Codex_sse.treatment_faster_model = None }
         in
         let tracker = Codex_sse.create_engine_timing_tracker () in
+        let refusal = Codex_sse.create_cyber_refusal () in
         let now_epoch_ms () =
           Int64.of_float (Unix.gettimeofday () *. 1000.0)
         in
         let rec loop () =
           match next_envelope conn with
-          | None -> Error Codex_sse.stream_closed_error
+          | None -> (
+              match Codex_sse.refusal_take_pending refusal with
+              | Some pending -> Error pending
+              | None -> Error Codex_sse.stream_closed_error)
           | Some envelope -> handle_envelope envelope
         and handle_envelope envelope =
           match J.get_string "error" envelope with
@@ -594,6 +598,10 @@ let stream_response ?turn_state conn ~request_json ~on_event =
                     | None -> loop ()
                     | Some ev -> handle_event payload ev))
         and handle_event payload ev =
+          match Codex_sse.refusal_observe refusal (Some ev) with
+          | Some pending -> Error pending
+          | None -> handle_event_observed payload ev
+        and handle_event_observed payload ev =
           (* codex.response.metadata refresh hint *)
           (if ev.Codex_sse.kind = "codex.response.metadata" then
              match ev.Codex_sse.headers with
@@ -645,7 +653,13 @@ let stream_response ?turn_state conn ~request_json ~on_event =
             | _ -> ());
             List.iter on_event metadata;
             match main with
-            | Error e -> Error e
+            | Error e -> (
+                match
+                  Codex_sse.refusal_handle_error refusal
+                    ~advisory:(ev.Codex_sse.kind = "error") e
+                with
+                | Some e -> Error e
+                | None -> loop ())
             | Ok None -> loop ()
             | Ok (Some (Codex_sse.Created _ as e)) ->
                 Codex_sse.tracker_record_response tracker;

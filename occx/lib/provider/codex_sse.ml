@@ -817,11 +817,25 @@ let usage_of_json usage =
 
 (* process_responses_event: Ok (Some event) / Ok None (ignored) /
    Error api_error. *)
+(* Validated usage object (ResponseCompletedUsage decode);
+   malformed usage contributes no token_usage, never zeroes. *)
+let validated_usage response =
+  match J.get "usage" response with
+  | Some usage when usage_of_json usage <> None -> Some usage
+  | _ -> None
+
 let process_event ev =
   match ev.kind with
   | "error" -> (
       match Codex_api_error.parse_error_event_with_headers ev.error ev.headers with
-      | Some e -> Error e
+      | Some e ->
+          (* bind_cyber_failure: envelope id binds; a
+             daybreak_recovery/response beside the error is
+             ambiguous and clears the fallback hint. *)
+          Error
+            (Codex_api_error.bind_cyber_failure e ~id:ev.response_id
+               ~ambiguous:
+                 (ev.daybreak_recovery <> None || ev.response <> None))
       | None -> Ok None)
   | "response.output_item.done" -> (
       match ev.item with
@@ -872,7 +886,60 @@ let process_event ev =
                         ~envelope_id:ev.response_id;
                   }))
       | _ -> Ok None)
-  | "response.failed" -> Error (Codex_api_error.parse_failed_response ev.response)
+  | "response.failed" ->
+      let error = Codex_api_error.parse_failed_response ev.response in
+      Error
+        (match (error, ev.response) with
+        | Codex_api_error.Cyber_policy ({ context; _ } as cyber), Some response
+          ->
+            (* Only the matching failed terminal can authorize
+               cyber fallback or contribute usage/program: a
+               missing/blank id, a non-failed status, or an
+               envelope id mismatch clears the hint and binds
+               nothing; otherwise id/usage/program bind and the
+               hint survives only for a standard program, no
+               daybreak_recovery anywhere, and an explicitly
+               empty output (round four, fail-open). *)
+            let response_id =
+              match J.get_string "id" response with
+              | Some id when Codex_api_error.unicode_trim id <> "" -> Some id
+              | _ -> None
+            in
+            if
+              response_id = None
+              || J.get_string "status" response <> Some "failed"
+              || (match ev.response_id with
+                 | Some id -> Some id <> J.get "id" response
+                 | None -> false)
+            then
+              Codex_api_error.Cyber_policy
+                { cyber with context = { context with fallback = None } }
+            else
+              let resolved =
+                resolved_cyber_program ~response ~envelope_id:ev.response_id
+              in
+              let fallback =
+                if
+                  ev.daybreak_recovery <> None
+                  || resolved <> Some Cyber_standard
+                  || J.get "daybreak_recovery" response <> None
+                  || J.get_list "output" response <> Some []
+                then None
+                else context.fallback
+              in
+              Codex_api_error.Cyber_policy
+                {
+                  cyber with
+                  context =
+                    {
+                      Codex_api_error.fallback;
+                      response_id;
+                      resolved_program =
+                        Option.map cyber_access_program_to_string resolved;
+                      token_usage = validated_usage response;
+                    };
+                }
+        | _ -> error)
   | "response.completed" | "response.incomplete" -> (
       let interrupted = ev.kind = "response.incomplete" in
       let reason =
@@ -896,6 +963,21 @@ let process_event ev =
                response_id =
                  (match ev.response with
                  | Some r -> J.get_string "id" r
+                 | None -> None);
+               partial_output =
+                 (match ev.response with
+                 | Some r -> (
+                     match J.get_list "output" r with
+                     | Some items ->
+                         List.filter
+                           (fun item ->
+                             J.get_string "status" item = Some "incomplete")
+                           items
+                     | None -> [])
+                 | None -> []);
+               token_usage =
+                 (match ev.response with
+                 | Some r -> validated_usage r
                  | None -> None);
              })
       else
@@ -1010,6 +1092,161 @@ let process_event ev =
    process_sse_with_treatment, including skipping unparseable
    events and stopping after Completed. *)
 
+(* ---------- cyber_refusal.rs ----------
+   A streaming cyber error is advisory. Only the matching
+   failed response can authorize recovery or contribute usage,
+   even when the socket is reused.  A hinted advisory is held
+   (hint cleared) for up to 3s awaiting the terminal; any
+   other intervening frame, EOF, or the deadline flushes it
+   without the hint.  Output before the advisory, a foreign or
+   conflicting response id, or a non-standard program makes
+   the refusal ineligible (round four wiring: this state
+   machine existed only in the semantics model, production
+   emitted the advisory immediately with its hint). *)
+type cyber_refusal = {
+  mutable unsafe_to_retry : bool;
+  mutable bound_response_id : string option;
+  mutable conflicting_ids : bool;
+  mutable pending : (Codex_api_error.t * float) option;
+}
+
+let create_cyber_refusal () =
+  {
+    unsafe_to_retry = false;
+    bound_response_id = None;
+    conflicting_ids = false;
+    pending = None;
+  }
+
+let refusal_take_pending refusal =
+  match refusal.pending with
+  | Some (error, _) ->
+      refusal.pending <- None;
+      Some error
+  | None -> None
+
+let refusal_pending_deadline refusal =
+  Option.map snd refusal.pending
+
+(* Observe frames before either transport discards unknown or
+   malformed output.  [Some error] flushes a held advisory and
+   ends the stream. *)
+let refusal_observe refusal ev =
+  let flush =
+    match refusal.pending with
+    | Some (_, deadline) ->
+        Unix.gettimeofday () >= deadline
+        || not
+             (match ev with
+             | Some ev ->
+                 ev.kind = "response.failed"
+                 || ev.kind = "responsesapi.websocket_timing"
+             | None -> false)
+    | None -> false
+  in
+  if flush then refusal_take_pending refusal
+  else begin
+    (match ev with
+    | None -> refusal.unsafe_to_retry <- true
+    | Some ev -> (
+        match ev.kind with
+        | "response.created" | "response.in_progress" -> (
+            match ev.response with
+            | None -> refusal.conflicting_ids <- true
+            | Some response ->
+                let id =
+                  match J.get_string "id" response with
+                  | Some id when Codex_api_error.unicode_trim id <> "" ->
+                      Some id
+                  | _ -> None
+                in
+                if
+                  id = None
+                  || (match ev.response_id with
+                     | Some other ->
+                         Some other <> J.get "id" response
+                         || J.as_string other <> id
+                     | None -> false)
+                  || (refusal.bound_response_id <> None
+                     && refusal.bound_response_id <> id)
+                then refusal.conflicting_ids <- true;
+                if refusal.bound_response_id = None then
+                  refusal.bound_response_id <- id;
+                if
+                  (match J.get "output" response with
+                  | Some (J.Arr []) -> false
+                  | Some _ -> true
+                  | None -> false)
+                  || resolved_cyber_program ~response
+                       ~envelope_id:ev.response_id
+                     <> Some Cyber_standard
+                then refusal.unsafe_to_retry <- true)
+        | _ when refusal.unsafe_to_retry -> ()
+        | "error" ->
+            refusal.unsafe_to_retry <-
+              (match ev.error with
+              | Some e -> J.get_string "code" e <> Some "cyber_policy"
+              | None -> true)
+        | "response.failed" | "response.metadata"
+        | "codex.response.metadata" | "codex.rate_limits"
+        | "responsesapi.websocket_timing" ->
+            ()
+        | _ -> refusal.unsafe_to_retry <- true));
+    None
+  end
+
+(* Hold only a hinted advisory.  On any conflict preserve the
+   refusal without its hint.  [None] means held; [Some error]
+   is emitted and ends the stream. *)
+let refusal_handle_error refusal ~advisory error =
+  let error =
+    match error with
+    | Codex_api_error.Cyber_policy ({ context; _ } as cyber)
+      when not advisory
+           && (refusal.conflicting_ids
+              || (refusal.bound_response_id <> None
+                 && refusal.bound_response_id <> context.response_id)) ->
+        Codex_api_error.Cyber_policy
+          { cyber with context = Codex_api_error.empty_cyber_policy_context }
+    | _ -> error
+  in
+  let pending_conflict =
+    match refusal.pending with
+    | Some (Codex_api_error.Cyber_policy { context = first; _ }, _) -> (
+        match error with
+        | Codex_api_error.Cyber_policy { context = last; _ } ->
+            not
+              (last.response_id <> None
+              && (first.response_id = None
+                 || first.response_id = last.response_id))
+        | _ -> true)
+    | Some _ -> true
+    | None -> false
+  in
+  if pending_conflict then
+    match refusal_take_pending refusal with
+    | Some pending -> Some pending
+    | None -> Some error
+  else begin
+    refusal.pending <- None;
+    match error with
+    | Codex_api_error.Cyber_policy ({ context; _ } as cyber) ->
+        if advisory && context.fallback <> None then begin
+          refusal.pending <-
+            Some
+              ( Codex_api_error.Cyber_policy
+                  { cyber with context = { context with fallback = None } },
+                Unix.gettimeofday () +. 3.0 );
+          None
+        end
+        else if refusal.unsafe_to_retry then
+          Some
+            (Codex_api_error.Cyber_policy
+               { cyber with context = { context with fallback = None } })
+        else Some error
+    | _ -> Some error
+  end
+
 type decoder = {
   mutable buffer : string;
   mutable datas : string list;
@@ -1017,6 +1254,7 @@ type decoder = {
   mutable finished : bool;
   mutable last_server_model : string option;
   mutable treatment : safety_buffering_treatment;
+  refusal : cyber_refusal;
 }
 
 let create_decoder () =
@@ -1027,7 +1265,19 @@ let create_decoder () =
     finished = false;
     last_server_model = None;
     treatment = { treatment_faster_model = None };
+    refusal = create_cyber_refusal ();
   }
+
+(* EOF / deadline flush of a held advisory (hint already
+   cleared at hold time). *)
+let take_pending_error decoder =
+  match refusal_take_pending decoder.refusal with
+  | Some error ->
+      decoder.finished <- true;
+      Some error
+  | None -> None
+
+let pending_deadline decoder = refusal_pending_deadline decoder.refusal
 
 let set_safety_buffering_treatment decoder faster_model =
   decoder.treatment <- { treatment_faster_model = faster_model }
@@ -1111,15 +1361,27 @@ let feed_counted decoder chunk =
     let lines = extract_lines decoder in
     let results = ref [] in
     let consumed = ref 0 in
+    let emit_error e =
+      results := Error e :: !results;
+      decoder.finished <- true
+    in
+    let observe ev =
+      match refusal_observe decoder.refusal ev with
+      | Some pending ->
+          emit_error pending;
+          false
+      | None -> true
+    in
     let dispatch data =
       incr consumed;
-      if data = "[DONE]" then ()
+      if data = "[DONE]" then ignore (observe None)
       else
         match J.of_string data with
-        | Error _ -> () (* upstream: debug + continue *)
+        | Error _ -> ignore (observe None)
         | Ok json -> (
             match stream_event_of_json json with
-            | None -> ()
+            | None -> ignore (observe None)
+            | Some ev when not (observe (Some ev)) -> ()
             | Some ev ->
                 (* upstream order: deduped ServerModel,
                    metadata events, then the main event *)
@@ -1141,12 +1403,17 @@ let feed_counted decoder chunk =
                     decoder.finished <- true
                 | Ok (Some e) -> results := Ok e :: !results
                 | Ok None -> ()
-                | Error e ->
-                    (* Round 35: upstream sends the error
-                       and returns; later blocks in the
+                | Error e -> (
+                    (* A hinted advisory cyber error is held for
+                       its matching terminal; every other error
+                       sends and returns, later blocks in the
                        same chunk are not processed. *)
-                    results := Error e :: !results;
-                    decoder.finished <- true))
+                    match
+                      refusal_handle_error decoder.refusal
+                        ~advisory:(ev.kind = "error") e
+                    with
+                    | Some e -> emit_error e
+                    | None -> ())))
     in
     List.iter
       (fun line ->
@@ -1175,7 +1442,12 @@ let idle_timeout_error =
 (* Whole-buffer convenience for tests/replay. *)
 let parse_sse_text text =
   let decoder = create_decoder () in
-  feed decoder text
+  let events = feed decoder text in
+  (* whole-buffer EOF flushes a held advisory, as the stream
+     loop does on close *)
+  match take_pending_error decoder with
+  | Some error -> events @ [ Error error ]
+  | None -> events
 
 (* ---------- responses_headers.rs ---------- *)
 

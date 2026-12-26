@@ -502,6 +502,11 @@ type t =
   | Response_incomplete of {
       reason : string;
       response_id : string option;
+      (* ResponseIncompleteError.partial_output: output items
+         explicitly marked incomplete, retained verbatim. *)
+      partial_output : J.t list;
+      (* Validated usage object when present and well-formed. *)
+      token_usage : J.t option;
     }
   | Context_window_exceeded
   | Quota_exceeded
@@ -1404,8 +1409,11 @@ let rec map_transport_http ?url ~status ~headers ~body () =
         | _ -> None)
   in
   let terminal =
-    Option.bind parsed_body (fun b ->
-        parse_terminal_provider_error (J.get "error" b) (Some status))
+    (* parse_http_provider_error, not the bare terminal parse:
+       the envelope response_id binds and an ambiguous envelope
+       (daybreak_recovery / response beside the error) clears
+       the cyber fallback hint (round four, fail-open). *)
+    Option.bind parsed_body (fun b -> parse_http_provider_error b status)
   in
   match terminal with
   | Some err -> (map_api_error_details err, None)

@@ -275,7 +275,8 @@
   codex_provider_utest_api_bridge
   codex_provider_unit_surface_expansion
   codex_provider_unit_surface_round_two
-  codex_provider_unit_surface_round_three))
+  codex_provider_unit_surface_round_three
+  codex_provider_unit_surface_round_four))
 
 (executable
  (name codex_provider_selftest)

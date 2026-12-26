@@ -687,13 +687,25 @@ let stream_responses_attempt
   else
   match
     send_streaming_idle ~idle_timeout_ms
-      ~activity:(fun () -> !last_activity)
+      ~activity:(fun () ->
+        (* a held cyber advisory caps the poll at its 3s
+           deadline (refusal.poll_timeout), expressed through
+           the idle activity clock *)
+        match Codex_sse.pending_deadline decoder with
+        | Some deadline ->
+            min !last_activity
+              (deadline -. (float_of_int idle_timeout_ms /. 1000.0))
+        | None -> !last_activity)
       req ~on_head on_chunk
   with
   | Error Idle_timeout ->
       Stream_failed
         {
-          error = protocol_error_of_api_error Codex_sse.idle_timeout_error;
+          error =
+            protocol_error_of_api_error
+              (match Codex_sse.take_pending_error decoder with
+              | Some pending -> pending
+              | None -> Codex_sse.idle_timeout_error);
           events_delivered = !events_delivered;
           head_received = !head_received;
         }
@@ -701,8 +713,11 @@ let stream_responses_attempt
       Stream_failed
         {
           error =
-            Codex_api_error.Protocol
-              (Codex_api_error.Err_connection_failed msg);
+            (match Codex_sse.take_pending_error decoder with
+            | Some pending -> protocol_error_of_api_error pending
+            | None ->
+                Codex_api_error.Protocol
+                  (Codex_api_error.Err_connection_failed msg));
           events_delivered = !events_delivered;
           head_received = !head_received;
         }
@@ -710,7 +725,10 @@ let stream_responses_attempt
       Stream_failed
         {
           error =
-            Codex_api_error.Protocol (Codex_api_error.Err_stream msg);
+            (match Codex_sse.take_pending_error decoder with
+            | Some pending -> protocol_error_of_api_error pending
+            | None ->
+                Codex_api_error.Protocol (Codex_api_error.Err_stream msg));
           events_delivered = !events_delivered;
           head_received = !head_received;
         }
@@ -730,7 +748,10 @@ let stream_responses_attempt
               Stream_failed
                 {
                   error =
-                    protocol_error_of_api_error Codex_sse.stream_closed_error;
+                    protocol_error_of_api_error
+                      (match Codex_sse.take_pending_error decoder with
+                      | Some pending -> pending
+                      | None -> Codex_sse.stream_closed_error);
                   events_delivered = !events_delivered;
                   head_received = true;
                 }

@@ -1011,7 +1011,7 @@ let api_error_t_json error = let open Codex_api_error in match error with
   | Transport message -> transport_error_json "Network" message | Api { status; message } -> variant_with "Api"
         [ ("status", J.int status); ("message", J.str message) ] | Stream message -> stream_error message
   | Websocket_message_too_large -> variant "WebsocketMessageTooLarge" | Content_filter -> variant "ContentFilter"
-  | Response_incomplete { reason; response_id } -> variant_with "ResponseIncomplete" [ ("reason", J.str reason);
+  | Response_incomplete { reason; response_id; _ } -> variant_with "ResponseIncomplete" [ ("reason", J.str reason);
           ("response_id", opt_string_json response_id) ] | Context_window_exceeded -> variant "ContextWindowExceeded"
   | Quota_exceeded -> variant "QuotaExceeded" | Spend_limit_exceeded scope -> variant_with "SpendLimitExceeded"
         [ ( "scope", J.str (match scope with | Api_key_scope -> "api_key" | Project_scope -> "project"
