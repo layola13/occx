@@ -1487,14 +1487,16 @@ let handle_key_event_with_activation_key view event activation_key =
 let handle_key_event view event =
   handle_key_event_with_activation_key view event None
 
+(* Upstream clipboard_paste.rs lines 371-374:
+   pasted.split_whitespace().join(" "), empty is None;
+   split_whitespace is Unicode White_Space, so tabs,
+   repeated spaces and NBSP/ideographic-space runs all
+   collapse, and a Unicode-whitespace-only paste is
+   None. *)
 let normalize_pasted_search_query pasted =
-  let cleaned =
-    String.concat " "
-      (List.filter
-         (fun part -> part <> "")
-         (String.split_on_char '\n' (String.trim pasted)))
-  in
-  if cleaned = "" then None else Some cleaned
+  match Codex_markdown_table_render.split_whitespace pasted with
+  | [] -> None
+  | parts -> Some (String.concat " " parts)
 
 let handle_paste view pasted =
   if not (search_field_visible view) then false

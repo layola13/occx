@@ -9018,3 +9018,68 @@ layout occurrence transcript view vt100 surface; 644
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Buffer-text occurrence round one, new census (tui line, 2026-12-26)
+
+Completeness deepening round eighty-one.  New caliber
+opened after the widget-layout occurrence census closed
+round eighty, kept as its own sequence and not spliced
+onto the closed inline-test, attribute, key-code,
+AppEvent, render-style or widget-layout curves; this is
+the ratatui buffer / text / geometry surface the
+widget-layout census explicitly excluded (it counted
+only Line/Paragraph/Layout/Constraint/Rect/Block/
+Alignment heads): every textual occurrence matching
+regex (?<![A-Za-z0-9_])(Text|Buffer|Frame|Borders|
+Direction|Margin|Position|Size)::([A-Za-z_]+) in .rs
+files under upstream codex-rs/tui (src + tests) at
+52baeae, ordered by path components, then line, then
+column.  Denominator 1,404 occurrences in 258 files
+across 29 kind::head pairs (Buffer 686, Size 430,
+Text 116, Position 110, Direction 43, Frame 8,
+Margin 7, Borders 4).  Exclusions: Style/Span/
+Modifier/Color, Line/Paragraph/Layout/Constraint/
+Rect/Block/Alignment, KeyCode and AppEvent heads
+(closed sequences), method-chain construction without
+a named head, and values built without a named head;
+comment/string matches, qualified paths such as
+ratatui::text::Text::from and same-named local types
+(Direction::Older/Newer, Position::Reading/Latest,
+Frame::Card/Text) count (textual caliber).  First
+chunk embodied occurrences 1..700
+(src/analytics/mouse.rs:23 Position::new ..
+src/markdown_render.rs:1817 Direction::Rtl; Buffer
+369, Size 233, Text 59, Position 18, Direction 9,
+Margin 7, Borders 3, Frame 2; Buffer::empty 366,
+Size::new 232, Text::from 59) across 182 files in
+codex_buffer_text_occurrence_analytics_mouse_to_
+markdown_render_surface (836 lines), each entry
+carrying source, line, kind, head and trimmed source
+line, with the head ledger in
+codex_buffer_text_occurrence_census_registry.
+Embodied 700, residual 704 of 1,404; next occurrence
+src/markdown_render_tests.rs:146 Text::default.
+No cross-track sums.
+
+Production deviation fixed in both replica copies of
+normalize_pasted_search_query against
+clipboard_paste.rs lines 371-374
+(pasted.split_whitespace().join(" "), empty is None;
+split_whitespace is Unicode White_Space):
+Codex_list_selection_surface trimmed with OCaml
+String.trim (ASCII only) and split only on newlines,
+so tabs / repeated spaces survived in the picker
+search query and an NBSP/ideographic-space-only paste
+became a query instead of None;
+Codex_clipboard_editor split only on ASCII
+space/tab/newline/CR, so Unicode-whitespace-only
+paste likewise survived.  Both now use
+Codex_markdown_table_render.split_whitespace.
+Negative probes pin tab/NBSP/ideographic collapsing
+and the whitespace-only None gate in both copies.
+Working spinner, approval overlay and bottom-pane
+semantics untouched.  selftest +2 checks (buffer
+text occurrence surface + census registry; 646
+checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.

@@ -5174,4 +5174,9 @@ let () =
     .widget_layout_transcript_view_vt100_pin;
   check "widget layout occurrence census registry pins"
     Codex_widget_layout_occurrence_census_registry.census_pins_hold;
+  check "buffer text occurrence analytics mouse markdown render surface"
+    Codex_buffer_text_occurrence_analytics_mouse_to_markdown_render_surface
+    .buffer_text_analytics_mouse_markdown_render_pin;
+  check "buffer text occurrence census registry pins"
+    Codex_buffer_text_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

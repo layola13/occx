@@ -325,19 +325,14 @@ let osc52_flush_error e = "failed to flush OSC 52: " ^ e
 
 (* ---- paste normalization ---- *)
 
-(* normalize_pasted_search_query: split on Unicode
-   whitespace, join single spaces, empty is None.
-   (ASCII whitespace here; Unicode White_Space table is
-   Codex_bidi_masking's generated set at wiring.) *)
+(* normalize_pasted_search_query (clipboard_paste.rs
+   lines 371-374): split on Unicode White_Space
+   (split_whitespace), join single spaces, empty is
+   None; NBSP/ideographic-space-only paste is None. *)
 let normalize_pasted_search_query pasted =
-  let parts =
-    String.split_on_char ' ' pasted
-    |> List.concat_map (String.split_on_char '\t')
-    |> List.concat_map (String.split_on_char '\n')
-    |> List.concat_map (String.split_on_char '\r')
-    |> List.filter (fun s -> s <> "")
-  in
-  match parts with [] -> None | _ -> Some (String.concat " " parts)
+  match Codex_markdown_table_render.split_whitespace pasted with
+  | [] -> None
+  | parts -> Some (String.concat " " parts)
 
 let is_windows_drive_path s =
   String.length s >= 3
