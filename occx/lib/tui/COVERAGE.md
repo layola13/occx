@@ -8918,3 +8918,53 @@ selftest +1 check (widget layout occurrence config
 panel markdown render surface; 642 checks ok).  ococ
 overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Widget-layout occurrence round four (tui line, 2026-12-26)
+
+Completeness deepening round seventy-nine.  Fourth
+chunk of the widget-layout occurrence census opened
+round seventy-six (denominator 2,998 occurrences in
+443 files across 35 kind::head pairs, regex
+(?<![A-Za-z0-9_])(Line|Paragraph|Layout|Constraint|
+Rect|Block|Alignment)::([A-Za-z_]+) in .rs files under
+upstream codex-rs/tui at 52baeae, path-component
+order): occurrences 2,101..2,800 embodied
+(src/markdown_render_tests.rs:773 Line::from_iter ..
+src/transcript_view/text_tests.rs:153 Rect::new;
+Line 326, Rect 293, Paragraph 58, Constraint 12,
+Alignment 7, Layout 2, Block 2; Rect::new 287,
+Line::from 254, Paragraph::new 58) across 104 files
+in codex_widget_layout_occurrence_markdown_render_to_
+transcript_view_surface (897 lines), each entry
+carrying source, line, kind, head and trimmed source
+line.  Census registry pins updated: embodied 2,800,
+residual 198 of 2,998; next occurrence
+src/transcript_view/text_tests.rs:179 Rect::new.
+Kept separate from the cleared inline-test, attribute,
+key-code, AppEvent and render-style sequences; no
+cross-track sums.
+
+Production deviations fixed, all Rust str::trim
+(Unicode White_Space) where the replica used OCaml
+String.trim (ASCII whitespace only), now
+Codex_markdown_table_render.trim_whitespace:
+(1) Codex_root_startup_thread_usage_surface against
+terminal_visualization_instructions.rs line 23 -- an
+NBSP/ideographic-space-only existing instruction was
+kept and appended to instead of the terminal
+instructions standing alone.  (2)
+Codex_startup_misalignment_warnings_surface against
+chatwidget/misalignment_policy.rs lines 20 and 78-80
+plus chatwidget/startup_submission.rs lines 84-88 --
+NBSP-only steer continuation and detailed
+explanation text were accepted instead of filtered,
+and an NBSP-only model let a queued startup
+submission flush instead of staying gated.  Negative
+probes pin each (empty-state / gated-flush journey),
+including padded-but-nonblank values staying
+verbatim.  Working spinner, approval overlay and
+bottom-pane semantics untouched.  selftest +1 check
+(widget layout occurrence markdown render transcript
+view surface; 643 checks ok).  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.

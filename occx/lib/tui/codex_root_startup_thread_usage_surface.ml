@@ -324,6 +324,6 @@ let with_terminal_visualization_instructions_plan ~enabled
   if not enabled then existing
   else
     match existing with
-    | Some text when String.trim text <> "" ->
+    | Some text when Codex_markdown_table_render.trim_whitespace text <> "" ->
         Some (text ^ "\n\n" ^ terminal_visualization_instructions)
     | _ -> Some terminal_visualization_instructions

@@ -30,10 +30,15 @@
    codex_widget_layout_occurrence_config_panel_to_
    markdown_render_surface
    (src/config_panel/config_panel_tests.rs:257 ..
-   src/markdown_render_tests.rs:765).
-   Embodied 2,100, residual 898 of 2,998; next
-   occurrence src/markdown_render_tests.rs:773
-   Line::from_iter.
+   src/markdown_render_tests.rs:765); round
+   seventy-nine embodied 2,101..2,800 in
+   codex_widget_layout_occurrence_markdown_render_to_
+   transcript_view_surface
+   (src/markdown_render_tests.rs:773 ..
+   src/transcript_view/text_tests.rs:153).
+   Embodied 2,800, residual 198 of 2,998; next
+   occurrence src/transcript_view/text_tests.rs:179
+   Rect::new.
    No cross-track sums; this ledger counts widget/
    layout branch occurrences only and says nothing
    about correctness, which the differential re-scan
@@ -49,45 +54,48 @@ module T =
 module U =
   Codex_widget_layout_occurrence_config_panel_to_markdown_render_surface
 
+module V =
+  Codex_widget_layout_occurrence_markdown_render_to_transcript_view_surface
+
 (* (kind::head, upstream total, embodied, residual),
    ordered by total descending, then name. *)
 let head_ledger =
   [
-    ("Line::from", 1209, 880, 329);
-    ("Rect::new", 1054, 664, 390);
-    ("Paragraph::new", 216, 150, 66);
-    ("Line::default", 173, 140, 33);
-    ("Line::from_iter", 97, 61, 36);
-    ("Constraint::Length", 51, 42, 9);
+    ("Line::from", 1209, 1134, 75);
+    ("Rect::new", 1054, 951, 103);
+    ("Paragraph::new", 216, 208, 8);
+    ("Line::default", 173, 170, 3);
+    ("Line::from_iter", 97, 97, 0);
+    ("Constraint::Length", 51, 51, 0);
     ("Layout::text", 27, 27, 0);
-    ("Layout::vertical", 25, 23, 2);
-    ("Rect::default", 24, 19, 5);
+    ("Layout::vertical", 25, 25, 0);
+    ("Rect::default", 24, 20, 4);
     ("Constraint::Fill", 14, 14, 0);
-    ("Block::default", 11, 10, 1);
-    ("Constraint::Min", 11, 8, 3);
-    ("Rect::from", 10, 4, 6);
-    ("Alignment::Left", 8, 4, 4);
-    ("Line::to_string", 7, 3, 4);
+    ("Block::default", 11, 11, 0);
+    ("Constraint::Min", 11, 11, 0);
+    ("Rect::from", 10, 6, 4);
+    ("Alignment::Left", 8, 8, 0);
+    ("Line::to_string", 7, 7, 0);
     ("Alignment::None", 6, 6, 0);
-    ("Alignment::Right", 6, 4, 2);
+    ("Alignment::Right", 6, 6, 0);
     ("Line::Context", 6, 6, 0);
-    ("Alignment::Center", 5, 4, 1);
+    ("Alignment::Center", 5, 5, 0);
     ("Line::Delete", 5, 5, 0);
     ("Line::Insert", 5, 5, 0);
-    ("Line::width", 4, 3, 1);
-    ("Rect::positions", 4, 0, 4);
+    ("Line::width", 4, 4, 0);
+    ("Rect::positions", 4, 3, 1);
     ("Constraint::Max", 3, 3, 0);
     ("Layout::horizontal", 3, 3, 0);
     ("Paragraph::line_count", 3, 3, 0);
     ("Paragraph::wrap", 2, 2, 0);
     ("Rect::ZERO", 2, 2, 0);
-    ("Block::bordered", 1, 0, 1);
+    ("Block::bordered", 1, 1, 0);
     ("Layout::new", 1, 1, 0);
     ("Layout::width", 1, 1, 0);
     ("Line::italic", 1, 1, 0);
     ("Line::raw", 1, 1, 0);
     ("Line::red", 1, 1, 0);
-    ("Line::styled", 1, 0, 1);
+    ("Line::styled", 1, 1, 0);
   ]
 
 let census_pins_hold =
@@ -97,16 +105,18 @@ let census_pins_hold =
      = 2998
   && List.fold_left (fun acc (_, _, e, _) -> acc + e) 0
        head_ledger
-     = 2100
+     = 2800
   && List.fold_left (fun acc (_, _, _, r) -> acc + r) 0
        head_ledger
-     = 898
+     = 198
   && List.for_all
        (fun (_, t, e, r) -> e + r = t)
        head_ledger
   && List.length S.embodied_entries = 700
   && List.length T.embodied_entries = 700
   && List.length U.embodied_entries = 700
+  && List.length V.embodied_entries = 700
   && S.widget_layout_analytics_feedback_view_pin
   && T.widget_layout_feedback_view_config_panel_pin
   && U.widget_layout_config_panel_markdown_render_pin
+  && V.widget_layout_markdown_render_transcript_view_pin

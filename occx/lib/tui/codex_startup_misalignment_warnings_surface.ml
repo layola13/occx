@@ -157,7 +157,7 @@ let restore_startup_input_when_ready st ~pending_draft ~pending_submission
       in
       if not target_ok then (st, effects, pending_submission)
       else if pending_draft <> None || not st.session_configured
-              || String.trim st.model = ""
+              || Codex_markdown_table_render.trim_whitespace st.model = ""
               || not st.composer_input_enabled || st.protected_input
               || st.plan_streaming
               || (st.user_turn_pending_or_running && not task)
@@ -243,7 +243,7 @@ type misalignment_review = {
 let continuation_message review =
   match review.details.steer_message with
   | Some message
-    when String.trim message <> "" && String.length message <= 1024 ->
+    when Codex_markdown_table_render.trim_whitespace message <> "" && String.length message <= 1024 ->
       Some message
   | _ -> None
 
@@ -288,7 +288,7 @@ let on_misalignment_error ~current ~last_turn_id ~thread_id ~turn_id ~details
       | Some d ->
           (match d.detailed_explanation with
            | Some text
-             when String.trim text <> ""
+             when Codex_markdown_table_render.trim_whitespace text <> ""
                   && String.length text <= 64 * 1024 -> Some d
            | _ -> None)
       | None -> None
