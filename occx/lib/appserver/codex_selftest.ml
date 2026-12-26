@@ -35273,6 +35273,157 @@ for line in sys.stdin:
       && any83 "expected a string" env_bad_add
       && any83 "unknown" env_status_after));
 
+  (* deepening round 84 (dispatch round 83): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); unit/empty-
+     struct params and thread/memory/read production arms
+     wired fail-closed with resident negative probes.  Probes
+     dispatch at the processor boundary directly, since the
+     server params decoder would mask the fail-open. *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_unit_empty_params_memory_read_production_wiring_semantics
+   in
+   let contains84 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any84 needle lines = List.exists (contains84 needle) lines in
+   check "deepening84 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 10);
+   check "negative probe unit/empty/mock decode drops nothing"
+     (M.unit_params_of_raw None = Ok ()
+      && M.unit_params_of_raw (Some J.Null) = Ok ()
+      && M.unit_params_of_raw (Some (J.Object [])) = Ok ()
+      && (match
+            M.unit_params_of_raw
+              (Some (J.Object [ ("bogus84", J.Bool true) ]))
+          with
+          | Error message -> contains84 "expected unit" message
+          | Ok () -> false)
+      && M.empty_struct_params_of_raw ~struct_name:"XParams"
+           (Some (J.Object [ ("bogus84", J.Bool true) ]))
+         = Ok ()
+      && (match
+            M.empty_struct_params_of_raw ~struct_name:"XParams" None
+          with
+          | Error "missing field `params`" -> true
+          | _ -> false)
+      && M.mock_value_of_raw
+           (Some (J.Object [ ("value", J.String "v84") ]))
+         = Ok (Some "v84")
+      && (match
+            M.mock_value_of_raw
+              (Some (J.Object [ ("value", J.Number "42") ]))
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && M.memory_summary ~memory_tool_enabled:false
+           ~use_memories:true ~file_contents:(Some "summary84")
+         = None
+      && M.memory_summary ~memory_tool_enabled:true
+           ~use_memories:false ~file_contents:(Some "summary84")
+         = None
+      && M.memory_summary ~memory_tool_enabled:true
+           ~use_memories:true ~file_contents:(Some "  \n")
+         = None
+      && M.memory_summary ~memory_tool_enabled:true
+           ~use_memories:true ~file_contents:(Some "summary84")
+         = Some "summary84");
+   let home84 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest84-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home84 0o755 with Unix.Unix_error _ -> ());
+   let write84 path text =
+     let oc = open_out_bin path in
+     output_string oc text;
+     close_out oc
+   in
+   let memories84 = Filename.concat home84 "memories" in
+   (try Unix.mkdir memories84 0o755 with Unix.Unix_error _ -> ());
+   write84
+     (Filename.concat memories84 "memory_summary.md")
+     "summary84 body";
+   write84 (Filename.concat home84 "auth.json") "auth84";
+   let store84 = Store.create () in
+   let ctx84 =
+     Proc.create_context ~store:store84 ~codex_home:home84
+       ~cwd:"/tmp" ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch84 wire raw =
+     Proc.dispatch ctx84 (R.Integer_id 84L) wire raw
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let bogus84 = Some (J.Object [ ("bogus84", J.Bool true) ]) in
+   let reset_rejected = dispatch84 "memory/reset" bogus84 in
+   let logout_rejected = dispatch84 "account/logout" bogus84 in
+   let reload_rejected =
+     dispatch84 "config/mcpServer/reload" (Some (J.String "x84"))
+   in
+   let readiness_rejected =
+     dispatch84 "windowsSandbox/readiness" (Some (J.Array []))
+   in
+   check "negative probe unit params reject, no side effect"
+     (any84 "expected unit" reset_rejected
+      && Sys.file_exists
+           (Filename.concat memories84 "memory_summary.md")
+      && any84 "expected unit" logout_rejected
+      && Sys.file_exists (Filename.concat home84 "auth.json")
+      && any84 "expected unit" reload_rejected
+      && any84 "expected unit" readiness_rejected
+      && any84 "notConfigured"
+           (dispatch84 "windowsSandbox/readiness" (Some (J.Object [])))
+      && any84 "notConfigured"
+           (dispatch84 "windowsSandbox/readiness" None));
+   let voices_rejected =
+     dispatch84 "thread/realtime/listVoices" (Some (J.String "x84"))
+   in
+   let collab_missing = dispatch84 "collaborationMode/list" None in
+   let diag_ok =
+     dispatch84 "server/diagnostics"
+       (Some (J.Object [ ("bogus84", J.Bool true) ]))
+   in
+   let mock_bad =
+     dispatch84 "mock/experimentalMethod"
+       (Some (J.Object [ ("value", J.Number "42") ]))
+   in
+   check "negative probe empty-struct and mock params strict decode"
+     (any84 "struct ThreadRealtimeListVoicesParams" voices_rejected
+      && any84 "missing field `params`" collab_missing
+      && any84 "residentMemoryBytes" diag_ok
+      && any84 "expected a string" mock_bad
+      && dispatch84 "mock/experimentalMethod"
+           (Some (J.Object [ ("value", J.String "v84") ]))
+         <> []);
+   let thread84 =
+     Store.create_thread store84 ~model:(Some "m84")
+       ~model_provider:"openai" ~cwd:"/tmp" ~ephemeral:false ()
+   in
+   let read84 () =
+     dispatch84 "thread/memory/read"
+       (Some (J.Object [ ("threadId", J.String thread84.Store.id) ]))
+   in
+   let read_default = read84 () in
+   write84 (Filename.concat home84 "config.toml")
+     "[features]\nmemories = true\n";
+   let read_enabled = read84 () in
+   write84 (Filename.concat home84 "config.toml")
+     "[features]\nmemories = true\n[memories]\nuse_memories = false\n";
+   let read_disabled_use = read84 () in
+   check "thread/memory/read summary shape and feature gate"
+     (any84 "\"summary\":null" read_default
+      && not (any84 "memories" read_default)
+      && any84 "summary84 body" read_enabled
+      && any84 "\"summary\":null" read_disabled_use));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

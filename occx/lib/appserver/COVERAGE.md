@@ -8516,3 +8516,63 @@ one unrelated sigterm check flaked once and passed on rerun);
   untagged, environment strict + no registration); full
   appserver selftest 1616 checks, 0 failures (dune -j 2,
   TMPDIR under ~/workspace/.tmp-cache/appserver83).
+
+## Deepening round 84 (appserver round83 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+...+84): re-scan
+  each arm on a native windows/macOS host, convert only
+  then.
+- Production wiring layer in
+  `codex_appserver_unit_empty_params_memory_read_production_wiring_semantics.ml`:
+  the Option<()> arms (memory/reset, rollout/compress,
+  account/gatewayOAuth/cancel, remoteControl/status/read,
+  config/mcpServer/reload, windowsSandbox/readiness,
+  account/logout, account/securitySetup/read,
+  account/workspaceMessages/read,
+  externalAgentConfig/import/readHistories,
+  configRequirements/read) and empty-struct arms
+  (collaborationMode/list, server/diagnostics,
+  thread/realtime/listVoices, modelProvider/list,
+  modelProvider/capabilities/read, account/bedrock/discover,
+  account/bedrock/checkGovCloudRequirements,
+  plugin/share/list) answered fail-open at the processor
+  boundary: params_obj collapsed non-objects to {} and the
+  arms never read params, so malformed params ran destructive
+  arms (memory/reset cleared both roots, account/logout
+  cleared auth, mcp reload dropped clients).  Fixed in
+  codex_processors.ml dispatch pre-decode: unit params accept
+  absent/null/{} only, empty-struct params are required maps
+  (unknown fields ignored, serde derive), mock/
+  experimentalMethod value is Option<String>;
+  thread/memory/read now answers the upstream {summary}
+  shape gated on the MemoryTool feature (default off) and
+  memories.use_memories (default on) from the resolved
+  version directory, missing/blank null, instead of a
+  fabricated {threadId, mode, memories:[]}.  Fresh-profile
+  memory-version v2 selection and the sqlite state-db gate
+  on memory/reset stay behind these decisions.  ococ overlap
+  (no app-server unit-params/memory surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 5 new deepening84 checks incl. production and
+  negative probes at the processor boundary (blocked
+  registry, unit/empty/mock decode, unit reject with no
+  side effect on memory roots/auth.json, empty-struct/mock
+  strict decode, memory/read summary shape + feature/use
+  gates); full appserver selftest 1621 checks, 0 failures
+  (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver84).

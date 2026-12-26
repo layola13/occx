@@ -54,6 +54,8 @@ module Turn_realtime_wiring =
   Codex_appserver_turn_realtime_verification_production_wiring_semantics
 module Search_auth_wiring =
   Codex_appserver_search_auth_environment_production_wiring_semantics
+module Unit_params_wiring =
+  Codex_appserver_unit_empty_params_memory_read_production_wiring_semantics
 
 
 type command_session = {
@@ -3086,9 +3088,57 @@ let dispatch ctx id wire raw_params =
         Lifecycle_wiring.memory_mode_set_of_params params
     | _ -> Ok ()
   in
-  match lifecycle_decode with
-  | Error message -> invalid id message
-  | Ok () -> (
+  (* strict decode first (deepening84) for the Option<()> and
+     empty-struct arms: params_obj collapses non-objects to {}
+     and those arms never read params, so a malformed params
+     value ran destructive arms (memory/reset, account/logout,
+     config/mcpServer/reload) instead of rejecting at decode;
+     mock/experimentalMethod value is Option<String>. *)
+  let unit_decode =
+    match wire with
+    | "memory/reset" | "rollout/compress"
+    | "account/gatewayOAuth/cancel" | "remoteControl/status/read"
+    | "config/mcpServer/reload" | "windowsSandbox/readiness"
+    | "account/logout" | "account/securitySetup/read"
+    | "account/workspaceMessages/read"
+    | "externalAgentConfig/import/readHistories"
+    | "configRequirements/read" ->
+        Unit_params_wiring.unit_params_of_raw raw_params
+    | "collaborationMode/list" ->
+        Unit_params_wiring.empty_struct_params_of_raw
+          ~struct_name:"CollaborationModeListParams" raw_params
+    | "server/diagnostics" ->
+        Unit_params_wiring.empty_struct_params_of_raw
+          ~struct_name:"ServerDiagnosticsParams" raw_params
+    | "thread/realtime/listVoices" ->
+        Unit_params_wiring.empty_struct_params_of_raw
+          ~struct_name:"ThreadRealtimeListVoicesParams" raw_params
+    | "modelProvider/list" ->
+        Unit_params_wiring.empty_struct_params_of_raw
+          ~struct_name:"ModelProviderListParams" raw_params
+    | "modelProvider/capabilities/read" ->
+        Unit_params_wiring.empty_struct_params_of_raw
+          ~struct_name:"ModelProviderCapabilitiesReadParams"
+          raw_params
+    | "account/bedrock/discover" ->
+        Unit_params_wiring.empty_struct_params_of_raw
+          ~struct_name:"BedrockDiscoverParams" raw_params
+    | "account/bedrock/checkGovCloudRequirements" ->
+        Unit_params_wiring.empty_struct_params_of_raw
+          ~struct_name:"BedrockCheckGovCloudRequirementsParams"
+          raw_params
+    | "plugin/share/list" ->
+        Unit_params_wiring.empty_struct_params_of_raw
+          ~struct_name:"PluginShareListParams" raw_params
+    | "mock/experimentalMethod" -> (
+        match Unit_params_wiring.mock_value_of_raw raw_params with
+        | Ok _ -> Ok ()
+        | Error _ as error -> error)
+    | _ -> Ok ()
+  in
+  match (lifecycle_decode, unit_decode) with
+  | Error message, _ | _, Error message -> invalid id message
+  | Ok (), Ok () -> (
   match wire with
   (* --- thread lifecycle (thread_processor/thread_lifecycle) --- *)
   | "thread/fork" ->
@@ -5056,14 +5106,51 @@ let dispatch ctx id wire raw_params =
                       ~default:"enabled";
                   empty id)))
   | "thread/memory/read" ->
-      with_thread ctx id params (fun thread ->
+      (* thread_memory_read (deepening84): load the thread, then
+         {summary} only when the MemoryTool feature and
+         memories.use_memories are both on, from the resolved
+         version directory, no fallback; missing/blank reads
+         null.  Fresh-profile v2 selection stays behind the
+         version decision. *)
+      with_thread ctx id params (fun _thread ->
+          let config = user_config_json ctx in
+          let memory_tool_enabled =
+            Capability_policy.effective_feature_enabled
+              ~requirement:
+                (explicit_feature_value
+                   (requirement_feature_fields ctx) "memories")
+              ~explicit_config:
+                (explicit_feature_value
+                   (explicit_feature_fields config) "memories")
+              ~runtime_enablement:
+                (Hashtbl.find_opt ctx.experimental "memories")
+              ~default_enabled:false
+          in
+          let memories_config =
+            match J.find "memories" config with
+            | Some (J.Object _ as value) -> value
+            | _ -> J.Object []
+          in
+          let use_memories =
+            match J.find "use_memories" memories_config with
+            | Some (J.Bool value) -> value
+            | _ -> true
+          in
+          let directory =
+            Unit_params_wiring.memory_directory_of_version
+              (J.string_field "version" memories_config)
+          in
+          let file_contents =
+            read_file_opt
+              (Filename.concat
+                 (Filename.concat ctx.codex_home directory)
+                 "memory_summary.md")
+          in
           ok id
-            (J.Object
-               [
-                 ("threadId", J.String thread.Store.id);
-                 ("mode", J.String thread.Store.memory_mode);
-                 ("memories", J.Array []);
-               ]))
+            (Unit_params_wiring.memory_read_response
+               (Unit_params_wiring.memory_summary
+                  ~memory_tool_enabled ~use_memories
+                  ~file_contents)))
   | "memory/status" -> (
       (* memory_status.rs (deepening63): minimum defaults to
          20 and must be 1..=4096 (invalid_params); fresh
