@@ -237,7 +237,11 @@ let agent_status_display_lines ~wrap entries =
           in
           let wrapped =
             List.concat_map wrap entry.astp_activity
-            |> List.filter (fun line -> String.trim line <> "")
+            |> List.filter
+                (fun line ->
+                  Codex_markdown_table_render.trim_whitespace
+                    line
+                  <> "")
           in
           let kept =
             let excess =

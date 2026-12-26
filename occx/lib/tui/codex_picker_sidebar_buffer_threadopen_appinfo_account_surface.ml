@@ -352,7 +352,10 @@ let local_chatgpt_identity_plan =
     "fallback_read_account_chatgpt_identity" ]
 
 let local_chatgpt_identity ~user ~workspace =
-  if String.trim user <> "" && String.trim workspace <> ""
+  if
+    Codex_markdown_table_render.trim_whitespace user <> ""
+    && Codex_markdown_table_render.trim_whitespace workspace
+       <> ""
   then Some (user, workspace)
   else None
 

@@ -9129,3 +9129,70 @@ occurrence markdown render ui tree surface; 647
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Time occurrence round one, new census (tui line, 2026-12-26)
+
+Completeness deepening round eighty-three.  New caliber
+opened after the buffer-text occurrence census closed
+round eighty-two, kept as its own sequence and not
+spliced onto the closed inline-test, attribute,
+key-code, AppEvent, render-style, widget-layout or
+buffer-text curves; this is the timing / animation /
+timeout surface those censuses explicitly excluded
+(they counted only their named heads): every textual
+occurrence matching regex
+(?<![A-Za-z0-9_])(Duration|Instant|SystemTime)::
+([A-Za-z_]+) in .rs files under upstream
+codex-rs/tui (src + tests) at 52baeae, ordered by
+path components, then line, then column.
+Denominator 2,160 occurrences in 426 files across
+13 kind::head pairs (Duration 1,311, Instant 838,
+SystemTime 11).  Exclusions: all heads of the closed
+sequences, method-chain time arithmetic without a
+named head (elapsed(), checked_add, saturating_sub),
+chrono / time-crate types (DateTime, NaiveDate), and
+values built without a named head; comment/string
+matches, qualified paths such as
+std::time::Duration::from_secs, chrono Duration
+heads (days/hours/minutes/seconds/weeks) and
+same-named local types count (textual caliber).
+Head names are the regex capture, so from_secs_f64
+records as from_secs_f.  First chunk embodied
+occurrences 1..700
+(src/activation_key_guard.rs:12 Duration::from_secs
+.. src/bottom_pane/chat_composer/sparkle_tests.rs:
+593 Instant::now; Duration 464, Instant 235,
+SystemTime 1; Duration::from_secs 373, Instant::now
+234, Duration::from_millis 56) across 174 files in
+codex_time_occurrence_activation_key_guard_to_
+sparkle_surface (835 lines), each entry carrying
+source, line, kind, head and trimmed source line,
+with the head ledger in
+codex_time_occurrence_census_registry.
+Embodied 700, residual 1,460 of 2,160; next
+occurrence src/bottom_pane/chat_composer/
+sparkle_tests.rs:639 Instant::now.
+No cross-track sums.
+
+Production deviations fixed, both Rust str::trim
+(Unicode White_Space) where the replica used OCaml
+String.trim (ASCII whitespace only), now
+Codex_markdown_table_render.trim_whitespace:
+(1) Codex_picker_sidebar_buffer_threadopen_appinfo_
+account_surface.local_chatgpt_identity against
+app_server_session/account.rs line 151 -- an NBSP/
+ideographic-space-only user or workspace id was
+accepted as a ChatGPT identity instead of None
+(values still returned untrimmed, as upstream).
+(2) Codex_palette_agent_status_remote_overview_
+surface.agent_status_display_lines against
+app/agent_status_feed.rs line 129 -- a Unicode-
+whitespace-only wrapped activity line survived the
+preview filter and could push real lines out of the
+last-3 window.  Negative probes pin each, including
+padded-but-nonblank ids staying verbatim.  Working
+spinner, approval overlay and bottom-pane semantics
+untouched.  selftest +2 checks (time occurrence
+surface + census registry; 649 checks ok).  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
