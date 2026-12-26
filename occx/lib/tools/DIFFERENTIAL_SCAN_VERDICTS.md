@@ -3461,3 +3461,94 @@ dune -j 2 (own build dir under .tmp-cache/ut14-tools-
 build).  ococ overlap: none (opencode has no codex
 tool-registry reserved-name, hook-payload or readiness
 surface to reuse); registered only.
+
+## Unit-test surface fifteenth round (tools, 2026-12-27)
+
+Denominator expands into core/src/tools/approvals_tests.rs
+resolution / network-hook-cwd clusters (5 named cases),
+handlers/permission_preapproval_tests.rs (3) and
+core/src/tools/user_messaging_tests.rs (6 expansions):
+14 newly pinned, truly run in the new
+codex_approvals_upstream_unit_test_selftest (33/33:
+upstream assertions verbatim, plus resident probes).
+The tools unit-test registry rises 693 -> 707 named
+cases, pinned 707/707 in this denominator.  Still
+unregistered: core/src/tools remainder (spec_plan,
+multi_agents, runtimes, context and other handler
+files), core/src/unified_exec remainder, codex-mcp
+remainder and other crates.  Occurrence caliber
+unchanged (frozen, equivalent-deduction residual about
+14,714; long tail registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| denied network amendment, mcp amendment error, abort, timeout instructions | 4 | pure semantic, fail-open priority (approval outcome) | 一致 |
+| network hook cwd local-only override (5 rows) | 1 | pure semantic, fail-open priority (remote path as hook cwd) | 一致 |
+| preapproval reordered replay, fresh access beneath deny, materialization fail-closed | 3 | pure semantic, fail-open priority (preapproved grant widening) | 一致 after fix 1 |
+| undelivered/unrelated no evidence (4), first confirmed rewritten kept fixed/elastic (2) | 6 | pure semantic, fail-open priority (delivery evidence spoof) | 一致 after fix 2 |
+
+Blocked this round (3 expansions, frozen, not
+fake-pinned): non_utf8_cwd_preserves_approval_routing
+(2, live session + extension approval contributor +
+event channel) and explicit_mcp_reviewer_override_
+takes_precedence_over_action_context (live session
+elicitation routing).  Wiring gaps registered, not
+fake-connected (root/host): capture_delivery has no
+assembly caller yet (dispatch carries no call_state or
+guardian budgeting; the delivered-message consumer is
+root guardian state), and preapproved_permission_
+profile's handler caller sits behind the host
+Handler_permissions seam.  Built-in async-send parsing
+and code-mode delivery recording enter capture_delivery
+as seams (handler parser above the registry module;
+session recording is root-owned).
+
+Fixes (tools partition only):
+1. FAIL-OPEN: preapproved_permission_profile had no
+   production body, so nothing decided whether an
+   effective profile was already granted; a caller
+   approximating it could replay a widened grant.
+   Transcribed handlers/mod.rs semantic 1:1 into
+   codex_request_permissions.ml over the existing
+   merge/materialize bodies (tmpdir/project-roots
+   context guard, materialize-both-or-fail-closed,
+   network equality, entry-set + glob-depth equality,
+   granted profile returned verbatim).
+2. FAIL-OPEN: capture_delivery / delivered_mcp_message
+   had no production bodies (only the call-state slot),
+   so confirmed-delivery evidence was unpinned dead
+   state.  Transcribed user_messaging.rs into
+   codex_registry.ml (failed result records nothing,
+   trusted-only builtin predicate, four codex_apps
+   hook-name spellings, blank text no delivery,
+   fixed-budget guardian truncation at 900 tokens with
+   XML marker, elastic verbatim, first wins).
+
+Resident negative probes added: network-deny wording
+by hook/guardian source; approved passes through;
+Denied None defaults; remote exec hook cwd dropped;
+network widening and tmpdir-without-context never
+preapprove; flat user-messaging spellings capture;
+untrusted builtin lookalike and other-namespace
+builtin never qualify; no post payload no evidence.
+Prior probes unchanged.
+
+Selftest: codex_approvals_upstream_unit_test_selftest
+33/33, codex_tool_registry_upstream_unit_test_
+selftest 86/86, codex_tool_router_upstream_unit_test_
+selftest 71/71, codex_mcp_pagination_upstream_unit_
+test_selftest 27/27, codex_stdin_approval_upstream_
+unit_test_selftest 57/57, codex_network_approval_
+upstream_unit_test_selftest 33/33, codex_exec_sandbox_
+upstream_unit_test_selftest 25/25, codex_shell_
+snapshot_upstream_unit_test_selftest 38/38, codex_
+shell_command_parse_upstream_unit_test_selftest 93/93,
+codex_shell_command_upstream_unit_test_selftest
+102/102, codex_tools_upstream_unit_test_selftest
+113/113, codex_apply_patch_upstream_unit_test_
+selftest 72/72, codex_tools_selftest 2204/2204, all
+dune -j 2 (own build dir under .tmp-cache/ut15-tools-
+build).  ococ overlap: none (opencode has no codex
+approval-resolution, permission-preapproval or
+user-messaging delivery-evidence surface to reuse);
+registered only.

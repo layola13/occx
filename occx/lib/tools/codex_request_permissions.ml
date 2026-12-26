@@ -679,6 +679,58 @@ let materialize_additional_permissions_with_context profile context =
             { profile with file_system = Some { fs with entries } }
             context)
 
+(* preapproved_permission_profile (handlers/mod.rs): an
+   effective profile is preapproved only when materializing
+   both sides succeeds and yields exactly the granted
+   profile (network equal, same entries as a set, same glob
+   depth) — reordering an accumulated grant replays, but any
+   fresh entry beneath a deny, a network change, or a
+   materialization failure on either side fails closed.
+   Tmpdir entries without temporary directories and
+   project-roots entries without workspace roots never
+   preapprove.  Returns the granted profile verbatim. *)
+let preapproved_permission_profile effective granted context =
+  let unresolvable_special =
+    match effective.file_system with
+    | None -> false
+    | Some fs ->
+        List.exists
+          (fun entry ->
+            match entry.path with
+            | Special Tmpdir ->
+                (match context.temporary_directories with
+                 | None | Some [] -> true
+                 | Some _ -> false)
+            | Special (Project_roots _) -> context.workspace_roots = []
+            | _ -> false)
+          fs.entries
+  in
+  if unresolvable_special then None
+  else
+    match
+      ( materialize_additional_permissions_with_context effective context,
+        materialize_additional_permissions_with_context granted context )
+    with
+    | Error _, _ | _, Error _ -> None
+    | Ok effective, Ok granted_materialized ->
+        if effective.network <> granted_materialized.network then None
+        else
+          let unchanged =
+            match (effective.file_system, granted_materialized.file_system)
+            with
+            | Some effective_fs, Some granted_fs ->
+                effective_fs.glob_scan_max_depth
+                = granted_fs.glob_scan_max_depth
+                && List.length effective_fs.entries
+                   = List.length granted_fs.entries
+                && List.for_all
+                     (fun entry -> List.mem entry granted_fs.entries)
+                     effective_fs.entries
+            | None, None -> true
+            | Some _, None | None, Some _ -> false
+          in
+          if unchanged then Some granted else None
+
 let access_covers requested granted =
   match granted with
   | Read -> access_can_read requested

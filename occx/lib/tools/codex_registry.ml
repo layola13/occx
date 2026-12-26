@@ -755,6 +755,111 @@ let record_delivered_assistant_message state message =
   if state.delivered_assistant_message = None then
     state.delivered_assistant_message <- Some message
 
+(* ---- user_messaging.rs: confirmed-delivery capture ---- *)
+
+type context_budgeting = Budgeting_fixed | Budgeting_elastic
+
+let guardian_max_root_message_tokens = 900
+
+(* guardian_truncate_text (ext/guardian-reviewer) over
+   guardian-context truncate_text: prefix + XML marker +
+   suffix inside the token byte budget. *)
+let guardian_truncate_text text token_cap =
+  let max_bytes = Codex_truncation.approx_bytes_for_tokens token_cap in
+  if String.length text <= max_bytes then text
+  else
+    let omitted_tokens =
+      Codex_truncation.approx_tokens_from_byte_count
+        (String.length text - max_bytes)
+    in
+    let marker =
+      Printf.sprintf "<truncated omitted_approx_tokens=\"%d\" />"
+        omitted_tokens
+    in
+    if max_bytes <= String.length marker then marker
+    else
+      let available = max_bytes - String.length marker in
+      let prefix_bytes = available / 2 in
+      let suffix_bytes = available - prefix_bytes in
+      let prefix_end =
+        Codex_truncation.floor_char_boundary text prefix_bytes
+      in
+      let suffix_start =
+        Codex_truncation.ceil_char_boundary text
+          (String.length text - suffix_bytes)
+      in
+      String.sub text 0 prefix_end ^ marker
+      ^ String.sub text suffix_start (String.length text - suffix_start)
+
+(* RegisteredTool::is_builtin_async_send: trusted registration
+   only, default or message_user namespace.  An external
+   lookalike never qualifies. *)
+let is_builtin_async_send runtime (tool_name : Spec.tool_name) =
+  runtime.is_trusted
+  && tool_name.Spec.name = "send_message_to_user_async"
+  && (Spec.is_default_namespace tool_name
+     || tool_name.Spec.namespace = Some "message_user")
+
+(* AnyToolResult::delivered_mcp_message: only the four
+   codex_apps user-messaging hook-name spellings, only the
+   post-hook (rewritten) input text, blank text is no
+   delivery. *)
+let delivered_mcp_message post_payload =
+  match post_payload with
+  | None -> None
+  | Some payload ->
+      if
+        not
+          (List.mem payload.post_tool_name.hook_name
+             [
+               "mcp__codex_apps__user_messaging__send_message";
+               "mcp__codex_apps__user_messaging_send_message";
+               "mcp__codex_apps__user_message__send_message";
+               "mcp__codex_apps__user_message_send_message";
+             ])
+      then None
+      else
+        match Json.member "text" payload.post_tool_input with
+        | Some (Json.String text) when String.trim text <> "" -> Some text
+        | _ -> None
+
+(* record_direct_delivery: Fixed budgeting truncates to the
+   guardian root-message cap, Elastic keeps the full text;
+   first confirmed delivery wins. *)
+let record_direct_delivery ~budgeting call_state text =
+  match call_state with
+  | None -> ()
+  | Some state ->
+      let delivery =
+        match budgeting with
+        | Budgeting_fixed ->
+            guardian_truncate_text text guardian_max_root_message_tokens
+        | Budgeting_elastic -> text
+      in
+      record_delivered_assistant_message state delivery
+
+(* capture_delivery: a failed result records nothing; the
+   built-in async send parses its own payload (seam: the
+   handler parser lives above this module) and code-mode
+   sends record through the session seam; MCP sends capture
+   from the post-hook payload. *)
+let capture_delivery ~budgeting ~parse_builtin_message
+    ~record_code_mode_delivery runtime invocation output post_payload
+    call_state =
+  if not (success_for_logging output) then ()
+  else if is_builtin_async_send runtime invocation.tool_name then
+    match parse_builtin_message invocation.payload with
+    | Error _ -> ()
+    | Ok message -> (
+        match invocation.source with
+        | Code_mode_source -> record_code_mode_delivery message
+        | Direct_source | Direct_plaintext_message ->
+            record_direct_delivery ~budgeting call_state message)
+  else
+    match delivered_mcp_message post_payload with
+    | Some text -> record_direct_delivery ~budgeting call_state text
+    | None -> ()
+
 type dispatch_result = {
   call_id : string;
   payload : tool_payload;
