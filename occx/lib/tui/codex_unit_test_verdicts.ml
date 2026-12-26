@@ -775,3 +775,74 @@ let chatwidget_slash_permission_registry_pin =
   && List.length chatwidget_slash_permission_clusters = 2
   && registered_total_after_chatwidget_slash_permission = 560
   && residual_after_chatwidget_slash_permission = 6_847
+
+(* ---- seventh expansion: chatwidget plan + exec + review
+   (tui line, 2026-12-26) ----
+   Census chunk = plan_mode 65 + exec_flow 54 +
+   review_mode 44 = 163, classified in
+   codex_unit_test_chatwidget_plan_exec_review_census:
+   pure semantic 106, mock IO 0, render frame 14,
+   snapshot golden 43, platform blocked 0 (no windows
+   arm in this chunk).  Census alone does not reduce the
+   residual.  Executable pins this round: 81 in
+   codex_unit_test_chatwidget_plan_exec_review_checks,
+   fail-open first: plan popup gating (replay, queued,
+   no proposed plan, steer after plan, rate-limit
+   pending, duplicate), clear-context disabled without
+   default mode or approved (non-blank) plan, mode
+   switch blocked mid-turn, unavailable model blocks
+   submit, reasoning scope prompt rules, orphan exec
+   end never flushes a running exploring cell and is
+   not misclassified on overlap, multiline prefix hides
+   the execpolicy option, untrusted patch shows the
+   approval modal, review prompt item never rendered,
+   esc in review warns without interrupting, empty
+   custom review prompt never sends, budget-limited
+   completion restores queued input without submitting.
+   Snapshot/render entries pinned on wording/state
+   assertion only.  Registered 560 -> 641, residual
+   6,847 -> 6,766; no cross-track sums.  Rest of chunk
+   stays frozen by census category (frame/golden
+   format) or as unpinned pure semantic (plugin link
+   catalog, copy/export adjacency, replay rendering),
+   not fake-cleared.  True differences fixed (assertions
+   not weakened): plan popup had no executable gate,
+   clear-context had no disabled-reason surface, mode
+   switch had no mid-turn block, orphan exec end had no
+   exploring-cell protection, review steer routing and
+   interrupt restore ordering had no executable state;
+   now transcribed in
+   codex_chatwidget_plan_exec_review_state.
+   ococ overlap registered only; no replacement. *)
+
+let chatwidget_plan_exec_review_clusters =
+  [ { upstream_file = "src/chatwidget/tests/plan_mode.rs";
+      upstream_tests = 35; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget plan exec review";
+      note = "popup gate/clear-context/mode-switch fail-closed" };
+    { upstream_file = "src/chatwidget/tests/exec_flow.rs";
+      upstream_tests = 23; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget plan exec review";
+      note = "orphan end/exploring/wait-status/approval modal" };
+    { upstream_file = "src/chatwidget/tests/review_mode.rs";
+      upstream_tests = 23; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget plan exec review";
+      note = "steer routing/interrupt restore/ctrl-c fail-closed" } ]
+
+let chatwidget_plan_exec_review_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_plan_exec_review_clusters
+
+let registered_total_after_chatwidget_plan_exec_review =
+  registered_total_after_chatwidget_slash_permission
+  + chatwidget_plan_exec_review_mapped_tests
+
+let residual_after_chatwidget_plan_exec_review =
+  upstream_denominator
+  - registered_total_after_chatwidget_plan_exec_review
+
+let chatwidget_plan_exec_review_registry_pin =
+  chatwidget_plan_exec_review_mapped_tests = 81
+  && List.length chatwidget_plan_exec_review_clusters = 3
+  && registered_total_after_chatwidget_plan_exec_review = 641
+  && residual_after_chatwidget_plan_exec_review = 6_766

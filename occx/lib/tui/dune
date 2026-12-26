@@ -638,7 +638,10 @@
   codex_clock_thread_link_hint_checks
   codex_chatwidget_slash_permission_state
   codex_unit_test_chatwidget_slash_permission_census
-  codex_unit_test_chatwidget_slash_permission_checks))
+  codex_unit_test_chatwidget_slash_permission_checks
+  codex_chatwidget_plan_exec_review_state
+  codex_unit_test_chatwidget_plan_exec_review_census
+  codex_unit_test_chatwidget_plan_exec_review_checks))
 
 (executable
  (name codex_tui_selftest)

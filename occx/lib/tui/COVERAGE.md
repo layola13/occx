@@ -9739,3 +9739,62 @@ census + verdicts registry; dune build -j 2, separate
 build dir).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Unit-test surface seventh expansion (tui line, 2026-12-26)
+
+Main-path chunk after chatwidget slash + permissions:
+plan_mode 65 + exec_flow 54 + review_mode 44 = 163 of
+7,407, classified in
+codex_unit_test_chatwidget_plan_exec_review_census:
+pure semantic 106, mock IO 0, render frame 14,
+snapshot golden 43, platform blocked 0 (no windows
+arm in this chunk; plugin-link/catalog entries classify
+on their state assertion, the fetch itself stays
+unpinned, not fake-cleared).  Census alone does not
+reduce the residual.  Executable semantic pins this
+round: 81 in
+codex_unit_test_chatwidget_plan_exec_review_checks
+(plan 35, exec 23, review 23), fail-open first: plan
+popup gating (replay, queued, no proposed plan, steer
+after plan, rate-limit pending, duplicate shown),
+clear-context disabled without default mode or a
+non-blank approved plan, mode switch blocked mid-turn
+with verbatim error, unavailable model blocks submit,
+reasoning scope prompt rules (no-change / matching-plan
+different-global / shortcut / model switch), orphan
+exec end uses event command and never flushes a running
+exploring cell (completed exploring flushes first,
+overlap not orphan), multiline prefix hides the
+execpolicy option, patch modal omits command line and
+diff summary, untrusted patch shows approval modal,
+review prompt item never rendered, esc with review
+queued steers warns without interrupting, empty custom
+review prompt never sends, budget-limited completion
+restores queued input without submitting, ctrl-C
+caps-lock / double-press-disabled / draft recovery.
+Snapshot/render entries pinned on wording/state
+assertion only (lion D).  Registered 560 -> 641,
+residual 6,847 -> 6,766; no cross-track sums.  Rest of
+chunk stays frozen by census category (frame/golden
+format) or as unpinned pure semantic (plugin link
+catalog, replay rendering, copy adjacency), not
+fake-cleared.  New production state machine
+codex_chatwidget_plan_exec_review_state (plan popup
+items/gate, mode submit/cycle, reasoning scope,
+notification merge, exec lifecycle/orphan/wait status,
+review banner/steer routing/interrupt restore).
+True differences fixed (assertions not weakened): plan
+popup had no executable gate, clear-context had no
+disabled-reason surface, mode switch had no mid-turn
+block, orphan exec end had no exploring-cell
+protection, review steer routing and interrupt restore
+ordering had no executable state.  Journey criteria:
+empty/error states via unavailable-model, no-plan and
+empty custom prompt pins; overlay gate via plan popup
+and approval modal pins; PTY spinner/overlay frame
+pins remain the first-expansion set, none re-counted.
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+selftest 1191 checks ok (1108 baseline + 81 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).
