@@ -887,7 +887,10 @@ let bc_invalid value expected =
        expected)
 
 let bc_allow_deny = function
-  | T.String s -> (
+  (* derive enum (round 76): a TOML datetime deserializes as
+     its string spelling, so it is an unknown variant, not an
+     invalid type *)
+  | T.String s | T.Datetime (s, _) -> (
       match allow_deny_of_string s with
       | Some v -> Ok v
       | None ->

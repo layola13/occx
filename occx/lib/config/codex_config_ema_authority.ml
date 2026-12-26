@@ -78,7 +78,18 @@ let decode_idp raw =
         | Some (T.String s) -> (
             match token_method_of_string s with
             | Some m -> Ok (Some m)
-            | None -> Error (Printf.sprintf "unknown variant `%s`" s))
+            | None ->
+                Error
+                  (Printf.sprintf
+                     "unknown variant `%s`, expected \
+                      `client_secret_basic` or `client_secret_post`"
+                     s))
+        | Some (T.Datetime (s, _)) ->
+            Error
+              (Printf.sprintf
+                 "unknown variant `%s`, expected `client_secret_basic` or \
+                  `client_secret_post`"
+                 s)
         | Some v ->
             Error
               (Printf.sprintf

@@ -279,13 +279,30 @@ let decode_oauth raw =
         | Some (T.Integer i) -> Some (Int64.to_int i)
         | _ -> None
       in
-      let token_endpoint_auth_method =
+      (* McpEmaTokenEndpointAuthMethod is a two-variant derive
+         enum (round 76): a bogus / private_key_jwt / none /
+         datetime spelling is an unknown variant and a
+         non-string the derive wording; neither is silently
+         dropped to None *)
+      let* token_endpoint_auth_method =
         match T.get "token_endpoint_auth_method" t with
-        | Some (T.String "client_secret_basic") -> Some Client_secret_basic
-        | Some (T.String "client_secret_post") -> Some Client_secret_post
-        | Some (T.String "private_key_jwt") -> Some Private_key_jwt
-        | Some (T.String "none") -> Some None_auth_method
-        | _ -> None
+        | None -> Ok None
+        | Some (T.String "client_secret_basic") ->
+            Ok (Some Client_secret_basic)
+        | Some (T.String "client_secret_post") ->
+            Ok (Some Client_secret_post)
+        | Some (T.String other) | Some (T.Datetime (other, _)) ->
+            Error
+              (Printf.sprintf
+                 "unknown variant `%s`, expected `client_secret_basic` or \
+                  `client_secret_post`"
+                 other)
+        | Some v ->
+            Error
+              (Printf.sprintf
+                 "invalid type: %s, expected enum \
+                  McpEmaTokenEndpointAuthMethod"
+                 (T.unexpected v))
       in
       let ema_registration =
         match T.get "ema_registration" t with
@@ -662,8 +679,12 @@ let decode_enterprise_managed_auth raw =
                     Ok (Some Client_secret_basic)
                 | Some (T.String "client_secret_post") ->
                     Ok (Some Client_secret_post)
-                | Some (T.String other) ->
-                    Error (Printf.sprintf "unknown variant `%s`" other)
+                | Some (T.String other) | Some (T.Datetime (other, _)) ->
+                    Error
+                      (Printf.sprintf
+                         "unknown variant `%s`, expected \
+                          `client_secret_basic` or `client_secret_post`"
+                         other)
                 | Some v ->
                     Error
                       (Printf.sprintf

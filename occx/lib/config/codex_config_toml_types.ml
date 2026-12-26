@@ -858,8 +858,11 @@ let decode_mcp_server name raw =
                     ignore_decoded
                       (opt_int_at ~expected:"u16" opath one k)
                 | "token_endpoint_auth_method" -> (
+                    (* McpEmaTokenEndpointAuthMethod is a derive
+                       enum (round 76): non-string is the derive
+                       wording, datetime is an unknown variant *)
                     match v with
-                    | T.String s ->
+                    | T.String s | T.Datetime (s, _) ->
                         if
                           List.mem s
                             [
@@ -871,7 +874,9 @@ let decode_mcp_server name raw =
                             [
                               "client_secret_basic"; "client_secret_post";
                             ]
-                    | _ -> invalid_unit_variant (opath @ [ k ]))
+                    | _ ->
+                        invalid_type (opath @ [ k ]) v
+                          "enum McpEmaTokenEndpointAuthMethod")
                 | _ -> Ok ())
         | v ->
             invalid_type (path @ [ "oauth" ]) v
@@ -1166,7 +1171,7 @@ let decode_mcp_server name raw =
             in
             (match T.get "token_endpoint_auth_method" oauth with
              | None -> Ok ()
-             | Some (T.String s) ->
+             | Some (T.String s) | Some (T.Datetime (s, _)) ->
                  if
                    List.mem s
                      [ "client_secret_basic"; "client_secret_post" ]
@@ -1176,9 +1181,10 @@ let decode_mcp_server name raw =
                      (opath @ [ "token_endpoint_auth_method" ])
                      s
                      [ "client_secret_basic"; "client_secret_post" ]
-             | Some _ ->
-                 invalid_unit_variant
-                   (opath @ [ "token_endpoint_auth_method" ]))
+             | Some v ->
+                 invalid_type
+                   (opath @ [ "token_endpoint_auth_method" ])
+                   v "enum McpEmaTokenEndpointAuthMethod")
         | Some v ->
             invalid_type (path @ [ "oauth" ]) v
               "struct McpServerOAuthConfig"
@@ -2875,6 +2881,7 @@ type field_check =
   | FIntList of string
   | FStringListMap
   | FEnumMap of string list
+  | FDeriveEnumMap of string * string list
   | FEnumList of string * string list
   | FStructMapOf of string * string * (string * field_check) list
   | FFlattenIntMap of string
@@ -3553,6 +3560,13 @@ and check_value path check value =
       check_map_values path entries (fun k v ->
           check_value (path @ [ k ]) (FEnum variants) v)
   | FEnumMap _, v -> invalid_type path v "a map"
+  (* BTreeMap<String, derive enum> (round 76: computer_use
+     bundle_ids / aumids): values carry the derive wording at
+     the entry path, not unit-variant *)
+  | FDeriveEnumMap (name, variants), T.Table entries ->
+      check_map_values path entries (fun k v ->
+          check_value (path @ [ k ]) (FDeriveEnum (name, variants)) v)
+  | FDeriveEnumMap _, v -> invalid_type path v "a map"
   | FEnumList (name, variants), T.Array xs ->
       (* Vec<derive enum> (round 67): elements carry the derive
          "expected enum <Name>" wording, not unit-variant *)
@@ -3725,6 +3739,9 @@ and check_value_flat path check value =
   | FEnumMap variants, T.Table entries ->
       check_map_values path entries (fun _k v ->
           check_value path (FEnum variants) v)
+  | FDeriveEnumMap (name, variants), T.Table entries ->
+      check_map_values path entries (fun _k v ->
+          check_value path (FDeriveEnum (name, variants)) v)
   | FTableReq (_name, required, fields), T.Table entries -> (
       match check_table_fields_flat path fields entries with
       | Error _ as e -> e
@@ -4466,7 +4483,8 @@ let remaining_field_checks : (string * field_check) list =
         ( "AutoReviewToml",
           [
             ("timeout_ms", FInt "u32");
-            ("circuit_break_action", FEnum [ "default"; "strict" ]);
+            ("circuit_break_action",
+             FDeriveEnum ("CircuitBreakAction", [ "default"; "strict" ]));
             ("policy", FString);
             ("experimental_conversation_history_prompt", FString);
             ("conversation_history_max_output_tokens", FNonZero "usize");
@@ -4480,35 +4498,39 @@ let remaining_field_checks : (string * field_check) list =
               FTable
                 ( "BrowserUseOriginPolicyConfigToml",
                   [
-                    ("access", FEnum [ "allow"; "deny" ]);
-                    ("downloads", FEnum [ "allow"; "deny" ]);
-                    ("uploads", FEnum [ "allow"; "deny" ]);
-                    ("full_cdp_access", FEnum [ "allow"; "deny" ]);
+                    ("access", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
+                    ("downloads", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
+                    ("uploads", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
+                    ("full_cdp_access", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
                   ] ) );
             ( "origins",
               FMapOf
                 ( "BrowserUseOriginPolicyConfigToml",
                   [
-                    ("access", FEnum [ "allow"; "deny" ]);
-                    ("downloads", FEnum [ "allow"; "deny" ]);
-                    ("uploads", FEnum [ "allow"; "deny" ]);
-                    ("full_cdp_access", FEnum [ "allow"; "deny" ]);
+                    ("access", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
+                    ("downloads", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
+                    ("uploads", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
+                    ("full_cdp_access", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
                   ] ) );
           ] ) );
     ( "computer_use",
       FTable
         ( "ComputerUseConfigToml",
           [
-            ("default_app_access", FEnum [ "allow"; "deny" ]);
+            ("default_app_access", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
             ( "macos",
               FTable
                 ( "ComputerUseMacosConfigToml",
-                  [ ("bundle_ids", FEnumMap [ "allow"; "deny" ]) ] ) );
+                  [ ("bundle_ids",
+                    FDeriveEnumMap
+                      ("AllowDenyRequirementToml", [ "allow"; "deny" ])) ] ) );
             ( "windows",
               FTable
                 ( "ComputerUseWindowsConfigToml",
                   [
-                    ("aumids", FEnumMap [ "allow"; "deny" ]);
+                    ("aumids",
+                     FDeriveEnumMap
+                       ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
                     ( "exes",
                       FArrayTableReq
                         ( "ComputerUseWindowsExeConfigToml",
@@ -4517,7 +4539,7 @@ let remaining_field_checks : (string * field_check) list =
                             ("publisher_name", FString);
                             ("product_name", FString);
                             ("binary_name", FString);
-                            ("access", FEnum [ "allow"; "deny" ]);
+                            ("access", FDeriveEnum ("AllowDenyRequirementToml", [ "allow"; "deny" ]));
                           ] ) );
                   ] ) );
           ] ) );
@@ -4541,7 +4563,9 @@ let remaining_field_checks : (string * field_check) list =
                     ("client_id", FString);
                     ("client_secret", FString);
                     ( "token_endpoint_auth_method",
-                      FEnum [ "client_secret_basic"; "client_secret_post" ] );
+                      FDeriveEnum
+                        ( "McpEmaTokenEndpointAuthMethod",
+                          [ "client_secret_basic"; "client_secret_post" ] ) );
                   ] ) );
           ] ) );
     ("mcp_optional_startup_grace_ms", FInt "u64");
@@ -4566,7 +4590,9 @@ let remaining_field_checks : (string * field_check) list =
         ( "ResponsesToml",
           [
             ( "process_mode",
-              FEnum [ "streaming"; "after_complete_response" ] );
+              FDeriveEnum
+                ( "ResponseProcessMode",
+                  [ "streaming"; "after_complete_response" ] ) );
           ] ) );
     ("responses_api_metadata", FStringMap);
     ( "orchestrator",
@@ -4596,9 +4622,14 @@ let remaining_field_checks : (string * field_check) list =
       FTable
         ( "RealtimeToml",
           [
-            ("version", FEnum [ "v1"; "v2"; "v3" ]);
-            ("type", FEnum [ "conversational"; "transcription" ]);
-            ("transport", FEnum [ "webrtc"; "websocket" ]);
+            ( "version",
+              FDeriveEnum
+                ("RealtimeConversationVersion", [ "v1"; "v2"; "v3" ]) );
+            ( "type",
+              FDeriveEnum
+                ("RealtimeWsMode", [ "conversational"; "transcription" ]) );
+            ( "transport",
+              FDeriveEnum ("RealtimeTransport", [ "webrtc"; "websocket" ]) );
             ("voice", FString);
           ] ) );
     ("experimental_realtime_ws_backend_prompt", FString);

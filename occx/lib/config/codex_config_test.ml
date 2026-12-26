@@ -20995,5 +20995,383 @@ all "inv" (fun src -> err src = gateway_err)
          | Error _ -> false));
 
 
+  check "round76 policy realtime enums decode wording"
+    (let module M = Codex_config.Codex_config_policy_realtime_enums_toml in
+     let unknown variants v =
+       "unknown variant `" ^ v ^ "`, expected "
+       ^ (match variants with
+          | [ one ] -> "`" ^ one ^ "`"
+          | [ first; second ] -> "`" ^ first ^ "` or `" ^ second ^ "`"
+          | many ->
+              "one of "
+              ^ String.concat ", " (List.map (fun x -> "`" ^ x ^ "`") many))
+     in
+     (* per enum: every variant decodes / round-trips through
+        to_string, of_string, encode and Debug; bogus, empty and
+        datetime spellings are unknown variants;
+        integer/boolean/float/sequence/map shapes carry the
+        derive "expected enum <Name>" wording *)
+     let enum_arms name variants decode to_string of_string encode debug
+         debugs =
+       List.for_all2
+         (fun v d ->
+           (match decode (T.String v) with
+            | Ok decoded ->
+                to_string decoded = v && debug decoded = d
+                && encode decoded = T.String v
+                && decode (encode decoded) = Ok decoded
+            | Error _ -> false)
+           && (match of_string v with
+               | Some decoded -> to_string decoded = v
+               | None -> false))
+         variants debugs
+       && decode (T.String "bogus") = Error (unknown variants "bogus")
+       && decode (T.String "") = Error (unknown variants "")
+       && decode (T.Datetime ("2026-01-02", T.Local_date))
+          = Error (unknown variants "2026-01-02")
+       && decode (T.Integer 2L)
+          = Error ("invalid type: integer `2`, expected enum " ^ name)
+       && decode (T.Boolean true)
+          = Error ("invalid type: boolean `true`, expected enum " ^ name)
+       && decode (T.Float 1.5)
+          = Error
+              ("invalid type: floating point `1.5`, expected enum " ^ name)
+       && decode (T.Array [])
+          = Error ("invalid type: sequence, expected enum " ^ name)
+       && decode (T.Table [])
+          = Error ("invalid type: map, expected enum " ^ name)
+     in
+     enum_arms "AllowDenyRequirementToml" [ "allow"; "deny" ]
+       M.decode_allow_deny_requirement M.allow_deny_requirement_to_string
+       M.allow_deny_requirement_of_string M.encode_allow_deny_requirement
+       M.allow_deny_requirement_debug [ "Allow"; "Deny" ]
+     && enum_arms "CircuitBreakAction" [ "default"; "strict" ]
+          M.decode_circuit_break_action M.circuit_break_action_to_string
+          M.circuit_break_action_of_string M.encode_circuit_break_action
+          M.circuit_break_action_debug [ "Default"; "Strict" ]
+     && enum_arms "ResponseProcessMode"
+          [ "streaming"; "after_complete_response" ]
+          M.decode_response_process_mode M.response_process_mode_to_string
+          M.response_process_mode_of_string M.encode_response_process_mode
+          M.response_process_mode_debug
+          [ "Streaming"; "AfterCompleteResponse" ]
+     && enum_arms "RealtimeConversationVersion" [ "v1"; "v2"; "v3" ]
+          M.decode_realtime_ws_version M.realtime_ws_version_to_string
+          M.realtime_ws_version_of_string M.encode_realtime_ws_version
+          M.realtime_ws_version_debug [ "V1"; "V2"; "V3" ]
+     && enum_arms "RealtimeWsMode" [ "conversational"; "transcription" ]
+          M.decode_realtime_ws_mode M.realtime_ws_mode_to_string
+          M.realtime_ws_mode_of_string M.encode_realtime_ws_mode
+          M.realtime_ws_mode_debug [ "Conversational"; "Transcription" ]
+     && enum_arms "RealtimeTransport" [ "webrtc"; "websocket" ]
+          M.decode_realtime_transport M.realtime_transport_to_string
+          M.realtime_transport_of_string M.encode_realtime_transport
+          M.realtime_transport_debug [ "WebRtc"; "Websocket" ]
+     && enum_arms "McpEmaTokenEndpointAuthMethod"
+          [ "client_secret_basic"; "client_secret_post" ]
+          M.decode_mcp_ema_token_endpoint_auth_method
+          M.mcp_ema_token_endpoint_auth_method_to_string
+          M.mcp_ema_token_endpoint_auth_method_of_string
+          M.encode_mcp_ema_token_endpoint_auth_method
+          M.mcp_ema_token_endpoint_auth_method_debug
+          [ "ClientSecretBasic"; "ClientSecretPost" ]
+     (* case / Rust-name / other-protocol spellings are not aliases *)
+     && M.decode_allow_deny_requirement (T.String "Allow")
+        = Error "unknown variant `Allow`, expected `allow` or `deny`"
+     && M.decode_circuit_break_action (T.String "Strict")
+        = Error "unknown variant `Strict`, expected `default` or `strict`"
+     && M.decode_response_process_mode (T.String "after-complete-response")
+        = Error
+            "unknown variant `after-complete-response`, expected \
+             `streaming` or `after_complete_response`"
+     && M.decode_realtime_ws_version (T.String "V2")
+        = Error
+            "unknown variant `V2`, expected one of `v1`, `v2`, `v3`"
+     && M.decode_realtime_ws_mode (T.String "conversation")
+        = Error
+            "unknown variant `conversation`, expected `conversational` or \
+             `transcription`"
+     && M.decode_realtime_transport (T.String "web_rtc")
+        = Error
+            "unknown variant `web_rtc`, expected `webrtc` or `websocket`"
+     && M.decode_mcp_ema_token_endpoint_auth_method
+          (T.String "private_key_jwt")
+        = Error
+            "unknown variant `private_key_jwt`, expected \
+             `client_secret_basic` or `client_secret_post`"
+     && M.decode_mcp_ema_token_endpoint_auth_method (T.String "none")
+        = Error
+            "unknown variant `none`, expected `client_secret_basic` or \
+             `client_secret_post`");
+
+  check "round76 policy realtime enums defaults as-str"
+    (let module M = Codex_config.Codex_config_policy_realtime_enums_toml in
+     M.default_circuit_break_action = M.Circuit_default
+     && M.default_response_process_mode = M.Streaming
+     && M.default_realtime_ws_version = M.V2
+     && M.default_realtime_ws_mode = M.Conversational
+     && M.default_realtime_transport = M.Web_rtc
+     && M.default_mcp_ema_token_endpoint_auth_method = M.Client_secret_basic
+     (* defaults encode to their variant strings *)
+     && M.encode_circuit_break_action M.default_circuit_break_action
+        = T.String "default"
+     && M.encode_response_process_mode M.default_response_process_mode
+        = T.String "streaming"
+     && M.encode_realtime_ws_version M.default_realtime_ws_version
+        = T.String "v2"
+     && M.encode_realtime_ws_mode M.default_realtime_ws_mode
+        = T.String "conversational"
+     && M.encode_realtime_transport M.default_realtime_transport
+        = T.String "webrtc"
+     && M.encode_mcp_ema_token_endpoint_auth_method
+          M.default_mcp_ema_token_endpoint_auth_method
+        = T.String "client_secret_basic"
+     (* as_str exists only for the EMA method upstream and prints
+        the canonical spelling for every variant *)
+     && List.map M.mcp_ema_token_endpoint_auth_method_as_str
+          [ M.Client_secret_basic; M.Client_secret_post ]
+        = [ "client_secret_basic"; "client_secret_post" ]);
+
+  check "round76 policy realtime enums config wiring"
+    (let err_path src =
+       match T.parse src with
+       | Error _ -> Some ([ "parse" ], "parse error")
+       | Ok root -> (
+           match Ty.decode root with
+           | Ok _ -> None
+           | Error e -> Some (e.Ty.path, e.Ty.message))
+     in
+     let module EmaAuth = Codex_config.Codex_config_ema_authority in
+     let allow_deny_err path =
+       Some
+         ( path,
+           "invalid type: integer `2`, expected enum \
+            AllowDenyRequirementToml" )
+     in
+     (* [browser_use] policy fields, default and per-origin *)
+     err_path "[browser_use.default_origin_policy]\naccess=2\n"
+     = allow_deny_err [ "browser_use"; "default_origin_policy"; "access" ]
+     && err_path "[browser_use.default_origin_policy]\ndownloads=2\n"
+        = allow_deny_err
+            [ "browser_use"; "default_origin_policy"; "downloads" ]
+     && err_path "[browser_use.default_origin_policy]\nuploads=2\n"
+        = allow_deny_err [ "browser_use"; "default_origin_policy"; "uploads" ]
+     && err_path "[browser_use.default_origin_policy]\nfull_cdp_access=2\n"
+        = allow_deny_err
+            [ "browser_use"; "default_origin_policy"; "full_cdp_access" ]
+     && err_path
+          "[browser_use.origins.'https://example.com']\naccess=2026-01-02\n"
+        = Some
+            ( [ "browser_use"; "origins"; "https://example.com"; "access" ],
+              "unknown variant `2026-01-02`, expected `allow` or `deny`" )
+     && err_path
+          "[browser_use]\nallow_history_access=true\n\
+           [browser_use.default_origin_policy]\naccess='allow'\n\
+           downloads='deny'\nuploads='allow'\nfull_cdp_access='deny'\n"
+        = None
+     (* [computer_use] default, maps and exe access *)
+     && err_path "[computer_use]\ndefault_app_access=2\n"
+        = allow_deny_err [ "computer_use"; "default_app_access" ]
+     && err_path "[computer_use.macos.bundle_ids]\n'com.example'=2\n"
+        = allow_deny_err [ "computer_use"; "macos"; "bundle_ids"; "com.example" ]
+     && err_path "[computer_use.windows.aumids]\n'Example.App'=true\n"
+        = Some
+            ( [ "computer_use"; "windows"; "aumids"; "Example.App" ],
+              "invalid type: boolean `true`, expected enum \
+               AllowDenyRequirementToml" )
+     && err_path
+          "[computer_use.macos.bundle_ids]\n'com.example'=2026-01-02\n"
+        = Some
+            ( [ "computer_use"; "macos"; "bundle_ids"; "com.example" ],
+              "unknown variant `2026-01-02`, expected `allow` or `deny`" )
+     && err_path
+          "[[computer_use.windows.exes]]\npublisher_name='p'\n\
+           product_name='q'\naccess=2\n"
+        = allow_deny_err [ "computer_use"; "windows"; "exes"; "access" ]
+     && err_path
+          "[computer_use]\ndefault_app_access='deny'\n\
+           [computer_use.macos.bundle_ids]\n'com.example'='allow'\n\
+           [computer_use.windows.aumids]\n'Example.App'='deny'\n\
+           [[computer_use.windows.exes]]\npublisher_name='p'\n\
+           product_name='q'\naccess='allow'\n"
+        = None
+     (* [auto_review] / [responses] *)
+     && err_path "[auto_review]\ncircuit_break_action=2\n"
+        = Some
+            ( [ "auto_review"; "circuit_break_action" ],
+              "invalid type: integer `2`, expected enum CircuitBreakAction" )
+     && err_path "[auto_review]\ncircuit_break_action=2026-01-02\n"
+        = Some
+            ( [ "auto_review"; "circuit_break_action" ],
+              "unknown variant `2026-01-02`, expected `default` or `strict`" )
+     && err_path "[responses]\nprocess_mode=[]\n"
+        = Some
+            ( [ "responses"; "process_mode" ],
+              "invalid type: sequence, expected enum ResponseProcessMode" )
+     && err_path
+          "[auto_review]\ncircuit_break_action='strict'\n\
+           [responses]\nprocess_mode='after_complete_response'\n"
+        = None
+     (* [realtime] version / type / transport, legacy voice string *)
+     && err_path "[realtime]\nversion=2\n"
+        = Some
+            ( [ "realtime"; "version" ],
+              "invalid type: integer `2`, expected enum \
+               RealtimeConversationVersion" )
+     && err_path "[realtime]\nversion=2026-01-02\n"
+        = Some
+            ( [ "realtime"; "version" ],
+              "unknown variant `2026-01-02`, expected one of `v1`, `v2`, \
+               `v3`" )
+     && err_path "[realtime]\ntype=true\n"
+        = Some
+            ( [ "realtime"; "type" ],
+              "invalid type: boolean `true`, expected enum RealtimeWsMode" )
+     && err_path "[realtime]\ntransport=1.5\n"
+        = Some
+            ( [ "realtime"; "transport" ],
+              "invalid type: floating point `1.5`, expected enum \
+               RealtimeTransport" )
+     && err_path
+          "[realtime]\nversion='v3'\ntype='transcription'\n\
+           transport='websocket'\nvoice='alloy'\n"
+        = None
+     (* EMA method at both wiring sites *)
+     && err_path
+          "[mcp_enterprise_managed_auth.idp]\nissuer='https://idp.example'\n\
+           client_id='idp'\ntoken_endpoint_auth_method=2\n"
+        = Some
+            ( [
+                "mcp_enterprise_managed_auth";
+                "idp";
+                "token_endpoint_auth_method";
+              ],
+              "invalid type: integer `2`, expected enum \
+               McpEmaTokenEndpointAuthMethod" )
+     && err_path
+          "[mcp_enterprise_managed_auth.idp]\nissuer='https://idp.example'\n\
+           client_id='idp'\ntoken_endpoint_auth_method=2026-01-02\n"
+        = Some
+            ( [
+                "mcp_enterprise_managed_auth";
+                "idp";
+                "token_endpoint_auth_method";
+              ],
+              "unknown variant `2026-01-02`, expected \
+               `client_secret_basic` or `client_secret_post`" )
+     && err_path
+          "[mcp_servers.enterprise]\nurl='https://resource.example'\n\
+           [mcp_servers.enterprise.oauth]\ntoken_endpoint_auth_method=2\n"
+        = Some
+            ( [
+                "mcp_servers";
+                "enterprise";
+                "oauth";
+                "token_endpoint_auth_method";
+              ],
+              "invalid type: integer `2`, expected enum \
+               McpEmaTokenEndpointAuthMethod" )
+     && err_path
+          "[mcp_servers.enterprise]\nurl='https://resource.example'\n\
+           [mcp_servers.enterprise.oauth]\n\
+           token_endpoint_auth_method='private_key_jwt'\n"
+        = Some
+            ( [
+                "mcp_servers";
+                "enterprise";
+                "oauth";
+                "token_endpoint_auth_method";
+              ],
+              "unknown variant `private_key_jwt`, expected \
+               `client_secret_basic` or `client_secret_post`" )
+     (* typed decoders carry the same wording, incl. the datetime
+        arm, and no longer drop a bogus oauth method to None *)
+     && Ext.decode_browser_use_config
+          (T.Table
+             [
+               ( "default_origin_policy",
+                 T.Table
+                   [ ("access", T.Datetime ("2026-01-02", T.Local_date)) ] );
+             ])
+        = Error "unknown variant `2026-01-02`, expected `allow` or `deny`"
+     && Ext.decode_computer_use_config
+          (T.Table [ ("default_app_access", T.Integer 2L) ])
+        = Error
+            "invalid type: integer `2`, expected enum \
+             AllowDenyRequirementToml"
+     && Mcp.decode_oauth
+          (T.Table
+             [
+               ( "oauth",
+                 T.Table
+                   [ ("token_endpoint_auth_method", T.String "bogus") ] );
+             ])
+        = Error
+            "unknown variant `bogus`, expected `client_secret_basic` or \
+             `client_secret_post`"
+     && Mcp.decode_oauth
+          (T.Table
+             [
+               ( "oauth",
+                 T.Table
+                   [
+                     ( "token_endpoint_auth_method",
+                       T.Datetime ("2026-01-02", T.Local_date) );
+                   ] );
+             ])
+        = Error
+            "unknown variant `2026-01-02`, expected `client_secret_basic` \
+             or `client_secret_post`"
+     && Mcp.decode_oauth
+          (T.Table
+             [
+               ( "oauth",
+                 T.Table [ ("token_endpoint_auth_method", T.Integer 2L) ] );
+             ])
+        = Error
+            "invalid type: integer `2`, expected enum \
+             McpEmaTokenEndpointAuthMethod"
+     && (match
+           Mcp.decode_oauth
+             (T.Table
+                [
+                  ( "oauth",
+                    T.Table
+                      [
+                        ( "token_endpoint_auth_method",
+                          T.String "client_secret_post" );
+                      ] );
+                ])
+         with
+         | Ok (Some oauth) ->
+             oauth.Mcp.token_endpoint_auth_method
+             = Some Mcp.Client_secret_post
+         | _ -> false)
+     && Mcp.decode_enterprise_managed_auth
+          (T.Table
+             [
+               ( "idp",
+                 T.Table
+                   [
+                     ("issuer", T.String "i");
+                     ("client_id", T.String "c");
+                     ("token_endpoint_auth_method", T.String "bogus");
+                   ] );
+             ])
+        = Error
+            "unknown variant `bogus`, expected `client_secret_basic` or \
+             `client_secret_post`"
+     && EmaAuth.decode_idp
+          (T.Table
+             [
+               ("issuer", T.String "i");
+               ("client_id", T.String "c");
+               ( "token_endpoint_auth_method",
+                 T.Datetime ("2026-01-02", T.Local_date) );
+             ])
+        = Error
+            "unknown variant `2026-01-02`, expected `client_secret_basic` \
+             or `client_secret_post`");
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

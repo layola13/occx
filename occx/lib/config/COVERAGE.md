@@ -10437,3 +10437,78 @@ as is; the remaining FEnum fields (browser-use / auto-review /
 realtime / responses process_mode and other nested tables) keep
 their unit-variant wording pending their own pins; schemars
 shapes stay with the schema track.
+
+## Completeness deepening round 76 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(348 total).  One new semantic file
+(codex_config_policy_realtime_enums_toml.ml, 255 lines).
+
+Cluster: config/src/browser_computer_use_requirements.rs
+AllowDenyRequirementToml, config/src/config_toml.rs
+CircuitBreakAction / ResponseProcessMode / RealtimeWsMode /
+RealtimeTransport, protocol/src/protocol.rs
+RealtimeConversationVersion (RealtimeWsVersion alias),
+config/src/mcp_ema.rs McpEmaTokenEndpointAuthMethod typed serde
+surface (previously only field-check table arms and the typed
+browser/computer/EMA decoders).  Exact pins in three new checks
+(~200 assertion arms: every variant of all seven enums decodes,
+round-trips through to_string / of_string / encode and prints
+derived Debug; bogus, empty, Rust-name/case/other-protocol
+(private_key_jwt / none / web_rtc) and datetime spellings are
+unknown variants listing canonical spellings in declaration
+order; integer/boolean/float/sequence/map shapes carry the
+derive "expected enum <Name>" wording for all seven; derived
+Defaults Default / Streaming / V2 / Conversational / WebRtc /
+ClientSecretBasic and their encodings; as_str for the EMA
+method, every variant; [browser_use] default/origin policy
+path+wording incl. datetime, [computer_use] default_app_access /
+bundle_ids / aumids map-entry / windows exes access wiring,
+[auto_review] / [responses] / [realtime] version/type/transport
+wiring incl. datetime and legacy voice string, EMA method at
+mcp_enterprise_managed_auth.idp and mcp_servers.*.oauth, and the
+typed browser/computer/oauth/enterprise decoders incl. valid
+decode).
+
+Production fixes from the deepened pins: all seven are derive
+enums, but the wiring sites used the custom string-only
+"unit variant" wording (FEnum / FEnumMap in the field-check
+tables, the mcp oauth checks), so a non-string value reported
+the wrong error and a datetime spelling was not an unknown
+variant; all now report "expected enum <Name>" (FDeriveEnum in
+the tables, new FDeriveEnumMap keeping the bundle_ids / aumids
+entry path).  The typed decoders also fail-opened or mis-worded:
+decode_oauth silently mapped a bogus / private_key_jwt / none /
+datetime / non-string token_endpoint_auth_method to None (now
+unknown-variant / derive wording), the two enterprise decoders
+omitted the expected-variant list (and the ema-authority one
+rejected a datetime as an invalid type), and bc_allow_deny
+rejected a datetime as an invalid type.  The typed
+decode/encode/Debug/Default/as_str bodies had no bodies; all
+added in the new file with upstream semantics, reusing the
+Codex_config_extensions allow_deny type.
+
+ococ overlap registration (registration only, no linking):
+ococ has no browser/computer-use, auto-review, responses,
+realtime or EMA config-enum TOML surface.  Nothing verified to
+reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 348, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: AllowDenyRequirementToml derives no
+Default upstream and none is invented here; none of the seven
+implements Display upstream and none is invented here; the
+Codex_config_mcp record type keeps its non-serde
+Private_key_jwt / None_auth_method constructors for other
+consumers, but they are unknown variants at every serde site;
+the remaining FEnum fields (hooks onFailure, permissions
+network mode / domains / unix_sockets, thread_store tag) keep
+their unit-variant wording pending their own pins; schemars
+shapes stay with the schema track.
