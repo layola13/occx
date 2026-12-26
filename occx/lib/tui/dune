@@ -665,7 +665,10 @@
   codex_unit_test_app_lifecycle_safety_checks
   codex_app_key_startup_routing_state
   codex_unit_test_app_key_startup_routing_census
-  codex_unit_test_app_key_startup_routing_checks))
+  codex_unit_test_app_key_startup_routing_checks
+  codex_app_agents_overview_discovery_state
+  codex_unit_test_app_agents_overview_discovery_census
+  codex_unit_test_app_agents_overview_discovery_checks))
 
 (executable
  (name codex_tui_selftest)

@@ -1412,3 +1412,71 @@ let app_key_startup_routing_registry_pin =
   && app_key_startup_routing_blocked_tests = 1
   && registered_total_after_app_key_startup_routing = 1_457
   && residual_after_app_key_startup_routing = 5_950
+
+(* ---- sixteenth expansion: agents overview +
+   discovery (tui line, 2026-12-27) ----
+   Census chunk = agents_overview 63 +
+   agents_overview_discovery 23 = 86, classified in
+   codex_unit_test_app_agents_overview_discovery_census:
+   pure semantic 2, mock IO 51 (app-server/cloud
+   harness), snapshot golden 33, platform blocked 0
+   (the one cfg(unix) symlink arm runs on Linux).
+   Census alone does not reduce the residual.
+   Executable pins this round: 86 in
+   codex_unit_test_app_agents_overview_discovery_checks,
+   fail-open first: actions route to the row owner,
+   stale reads never overwrite replayed changes,
+   archived rows stay out of browse/delayed pages
+   until explicit restore, resume never reapplies
+   launch permissions, attach conflict is read-only
+   until explicit retry, failed root switch keeps
+   background requests on the active session.
+   Snapshot entries pinned on state/wording only;
+   golden format stays frozen.  Registered
+   1,457 -> 1,543, residual 5,950 -> 5,864; no
+   cross-track sums.  New production state machine
+   codex_app_agents_overview_discovery_state, reusing
+   rows-grouping has_more/grouping/directory-key and
+   actions-discovery root/title-rank/page-size rules.
+   One true difference caught against the upstream
+   model-grouping navigation order (legacy no-model
+   rows group last, order 3/1/2/4) and fixed in the
+   new state machine before first run; assertions not
+   weakened.  First run froze 1 failure (delayed-page
+   archive inclusion after unarchive inverted; root
+   fixed in production, pin unchanged), then green.
+   ococ overlap registered only. *)
+
+let app_agents_overview_discovery_clusters =
+  [ { upstream_file = "src/app/agents_overview_tests.rs";
+      upstream_tests = 63; verdict = Consistent;
+      occx_check = "unit app agents overview discovery";
+      note = "owner routing; stale/archived never leak" };
+    { upstream_file =
+        "src/app/agents_overview_discovery_tests.rs";
+      upstream_tests = 23; verdict = Consistent;
+      occx_check = "unit app agents overview discovery";
+      note = "cloud pages filtered; canceled page ignored" } ]
+
+let app_agents_overview_discovery_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_agents_overview_discovery_clusters
+
+let app_agents_overview_discovery_blocked_tests = 0
+
+let registered_total_after_app_agents_overview_discovery =
+  registered_total_after_app_key_startup_routing
+  + app_agents_overview_discovery_mapped_tests
+  - app_agents_overview_discovery_blocked_tests
+
+let residual_after_app_agents_overview_discovery =
+  upstream_denominator
+  - registered_total_after_app_agents_overview_discovery
+
+let app_agents_overview_discovery_registry_pin =
+  app_agents_overview_discovery_mapped_tests = 86
+  && List.length app_agents_overview_discovery_clusters = 2
+  && app_agents_overview_discovery_blocked_tests = 0
+  && registered_total_after_app_agents_overview_discovery
+     = 1_543
+  && residual_after_app_agents_overview_discovery = 5_864

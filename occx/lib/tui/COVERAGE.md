@@ -10226,3 +10226,60 @@ files changed; not pushed.
 selftest 2024 checks ok (1907 baseline + 115 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface sixteenth expansion (tui line, 2026-12-27)
+
+Main-path chunk after app key chords + startup + view
+routing: agents_overview 63 + agents_overview_discovery
+23 = 86 of 7,407, classified in
+codex_unit_test_app_agents_overview_discovery_census:
+pure semantic 2, mock IO 51 (app-server/cloud harness),
+snapshot golden 33, platform blocked 0 (the one
+cfg(unix) symlink arm runs on this Linux host, nothing
+skip-counted).  Census alone does not reduce the
+residual.  Executable semantic pins this round: 86 in
+codex_unit_test_app_agents_overview_discovery_checks,
+fail-open first: overview actions route to the row's
+owning backend never the selected one and colliding ids
+are not adopted, stale reads never overwrite replayed
+changes (lag restarts refresh), archived rows stay out
+of browse and delayed dashboard pages until explicit
+restore and an ambiguous archived resume never repeats,
+resume never reapplies launch permissions (reviewer
+override stays unset), restored permission profile
+survives cd with no turn override, attach conflict
+opens read-only and only explicit retry re-attaches,
+failed root switch keeps background requests on the
+active session with nothing dispatched, hidden
+system/title threads never refresh, worktree-busy
+swallows task action keys, cloud search filters every
+page before title matching, canceled parked pages are
+ignored, and revealed cloud tasks share the 32 cap with
+explicit opens prioritized.  Snapshot entries pinned on
+state/wording only (lion D); golden format stays
+frozen, not fake-cleared.  Registered 1,457 -> 1,543,
+residual 5,950 -> 5,864; no cross-track sums.  New
+production state machine
+codex_app_agents_overview_discovery_state, reusing
+rows-grouping has_more/grouping-persistence/directory-
+key and actions-discovery root-visibility/title-rank/
+page-size rules rather than duplicating them.  One true
+difference caught against the upstream model-grouping
+navigation order (legacy no-model rows group last,
+order 3/1/2/4) and fixed in the new state machine;
+assertions not weakened.  First selftest run froze
+1 failure (delayed-page archive inclusion after
+unarchive inverted in the new state machine; root
+fixed in production, pin unchanged), then green.
+Journey criteria:
+empty/error states via empty command center, resume/
+refresh/action failure and older-server notice pins;
+overlay gate via rename/offline vim-l, attach-conflict
+read-only and worktree-busy pins; PTY spinner/overlay
+frame pins remain the first-expansion set, none
+re-counted.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 2112 checks ok (2024 baseline + 86 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).

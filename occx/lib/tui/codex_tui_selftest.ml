@@ -5348,4 +5348,13 @@ let () =
     Codex_unit_test_app_key_startup_routing_checks.all_pins;
   check "unit test verdicts app key startup routing registry"
     Codex_unit_test_verdicts.app_key_startup_routing_registry_pin;
+  check "unit app agents overview discovery census registry"
+    Codex_unit_test_app_agents_overview_discovery_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app agents overview discovery " ^ name) ok)
+    Codex_unit_test_app_agents_overview_discovery_checks.all_pins;
+  check "unit test verdicts app agents overview discovery registry"
+    Codex_unit_test_verdicts
+    .app_agents_overview_discovery_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
