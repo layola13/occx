@@ -2208,3 +2208,7 @@ let turn_item_gate_entry = Codex_turn_item_negative_probes.turn_item_gate
 (* Compaction resume-metadata constraint gate (round 85 wiring). *)
 let compaction_resume_gate_entry =
   Codex_compaction_resume_negative_probes.compaction_resume_gate
+
+(* Managed MCP policy constraint gate (round 86 wiring). *)
+let mcp_policy_gate_entry =
+  Codex_mcp_policy_negative_probes.mcp_policy_gate

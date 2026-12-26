@@ -11725,3 +11725,66 @@ codex_protocol_selfcheck.exe; full protocol selfcheck:
 gate; first pre-fix run 3,613 ok / 23 FAIL, exactly the
 deviations above, runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Round 86 (managed MCP policy wire negative probes;
+primary occurrence census complete, remaining 0): 26
+adversarial probes in codex_mcp_policy_negative_probes.ml
+over the protocol/src/mcp_policy.rs surface
+(McpServerIdentity, McpServerValueMatcher,
+McpServerCommandMatcher, McpServerRequirement,
+PluginMcpRequirements; decoders in
+Codex_protocol_config_mcp_policy_surface), each triggered
+valid and adversarial through the requirement / plugin /
+environment policy decode paths, plus the mcp_policy_gate
+sub-path re-exported from the binary protocol entry;
+wiring registry 7 points, every registered point has a
+caller. First run: 3,647 ok / 17 FAIL (16 probes plus
+gate), all real fail-open deviations verified against
+upstream mcp_policy.rs: round 27 transcribed these
+decoders but only exercised them with positive pins, so
+duplicate known fields read first-wins although serde
+derive rejects them (requirement identity, matcher tag
+and value/expression, command-matcher executable and
+args, plugin mcp_servers, environment servers/plugins),
+duplicate command/url matcher identities were accepted
+first-wins although the untagged raw identity and its
+deny_unknown_fields wrappers reject them, a duplicated
+foreign key in the untagged identity wrongly honoured
+the first command instead of falling through to the url
+variant, and a non-object environment policy fabricated
+the empty default policy. All now strict serde-form
+semantics: duplicate-known checks on the matcher,
+command matcher, requirement, plugin and environment
+structs, untagged identity variant trial requiring its
+own field exactly once as a string (foreign keys,
+duplicated or not, ignored by the succeeding variant),
+matcher wrappers succeeding only as the sole field
+occurring once, and non-object environment policy
+rejected. Controls pin upstream defaults and
+degradations: untagged Command-before-Url order (both
+string keys decode as Command, a wrong-typed or
+matcher-shaped command falls through to a string url),
+no deny_unknown_fields on the identity, requirement or
+plugin structs (unknown and duplicate-unknown fields
+ignored), BTreeMap duplicate server keys last-wins and
+sorted, required Option mcp_servers may be null.
+Registered divergence, not probed as upstream-accept:
+EnvironmentMcpPolicy has no serde derive upstream
+(in-process owner policy), so its occx JSON form is
+pinned to the same strict serde-form rules as the
+requirement tree it carries. Fail-open cluster closed:
+forged managed MCP server/plugin restrictions via
+duplicate fields and fabricated empty environment policy
+on the decode path. ococ overlap registered only;
+nothing reused.
+
+Selftest round 86: TMPDIR=~/workspace/.tmp-cache/
+r86-protocol dune build -j 2 --build-dir
+~/workspace/.tmp-cache/r86-protocol/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe; full
+protocol selfcheck: 3,664 ok, 0 FAIL, "all self-checks
+passed" (+28 over the 3,636 pre-round total: 26 probes +
+count pin + binary-entry gate; first pre-fix run 3,647
+ok / 17 FAIL, exactly the deviations above, runs
+CPU-starved by concurrent tracks). Remaining primary
+body occurrences 0 (unchanged).

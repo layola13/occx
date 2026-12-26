@@ -4084,6 +4084,32 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) -> check ("mcp policy negative probe: " ^ name) ok)
+    Codex_protocol.Codex_mcp_policy_negative_probes.checks;
+  check "mcp policy negative probe count"
+    (Codex_protocol.Codex_mcp_policy_negative_probes.check_count = 26);
+  check "binary entry mcp policy gate intercepts duplicate servers"
+    (match
+       Entry.mcp_policy_gate_entry
+         (J.Object
+            [
+              ( "servers",
+                J.Object
+                  [
+                    ( "git",
+                      J.Object
+                        [
+                          ( "identity",
+                            J.Object [ ("command", J.String "git") ] );
+                        ] );
+                  ] );
+              ("servers", J.Object []);
+              ("plugins", J.Null);
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

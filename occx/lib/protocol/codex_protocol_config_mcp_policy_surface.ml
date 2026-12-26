@@ -71,6 +71,32 @@ let deny_unknown ctx allowed j =
 
 let opt_or_null f = function None -> J.Null | Some v -> f v
 
+(* Serde derive rejects a duplicated known field instead of
+   letting the first spelling win (J.find is first-match);
+   duplicated unknown fields stay ignored where upstream has
+   no deny_unknown_fields (round 86 negative probes). *)
+let no_duplicate_known ctx allowed j =
+  match j with
+  | J.Object fields -> (
+      match
+        List.find_opt
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          allowed
+      with
+      | Some name ->
+          Error (Printf.sprintf "%s: duplicate field `%s`" ctx name)
+      | None -> Ok ())
+  | _ -> Error (ctx ^ ": expected object")
+
+let field_occurrences j name =
+  match j with
+  | J.Object fields ->
+      List.filter_map
+        (fun (k, v) -> if k = name then Some v else None)
+        fields
+  | _ -> []
+
 (* ---- config_types.rs: ToolResultLogConfig ----
    #[serde(default)] container: missing max_bytes fills from
    Default (2 * 1024); unknown fields are ignored (no
@@ -425,13 +451,21 @@ let mcp_server_identity_to_json = function
       J.obj [ ("command", J.some (J.String command)) ]
   | Mcp_identity_url { url } -> J.obj [ ("url", J.some (J.String url)) ]
 
+(* Untagged variant trial (round 86): a variant succeeds
+   only when its own field occurs exactly once as a string;
+   a duplicated or wrong-typed own field fails that variant
+   and the next is tried, while foreign keys (duplicated or
+   not) are ignored by the succeeding variant. *)
 let mcp_server_identity_of_json j =
-  match req_string "mcp_server_identity" j "command" with
-  | Ok command -> Ok (Mcp_identity_command { command })
-  | Error _ -> (
-      match req_string "mcp_server_identity" j "url" with
-      | Ok url -> Ok (Mcp_identity_url { url })
-      | Error e -> Error e)
+  match field_occurrences j "command" with
+  | [ J.String command ] -> Ok (Mcp_identity_command { command })
+  | _ -> (
+      match field_occurrences j "url" with
+      | [ J.String url ] -> Ok (Mcp_identity_url { url })
+      | _ ->
+          Error
+            "mcp_server_identity: data did not match any variant of \
+             untagged enum McpServerIdentity")
 
 type mcp_server_value_matcher =
   | Mcp_matcher_exact of { value : string }
@@ -456,6 +490,10 @@ let mcp_server_value_matcher_to_json = function
         ]
 
 let mcp_server_value_matcher_of_json j =
+  let* () =
+    no_duplicate_known "mcp_server_value_matcher"
+      [ "match"; "value"; "expression" ] j
+  in
   let* tag = req_string "mcp_server_value_matcher" j "match" in
   match tag with
   | "exact" ->
@@ -492,6 +530,9 @@ let mcp_server_command_matcher_to_json m =
     ]
 
 let mcp_server_command_matcher_of_json j =
+  let* () =
+    no_duplicate_known "mcp_server_command_matcher" [ "executable"; "args" ] j
+  in
   let* () =
     deny_unknown "mcp_server_command_matcher" [ "executable"; "args" ] j
   in
@@ -542,32 +583,38 @@ let mcp_server_requirement_to_json = function
         ]
 
 let mcp_server_requirement_of_json j =
+  let* () = no_duplicate_known "mcp_server_requirement" [ "identity" ] j in
   match J.find "identity" j with
   | None -> missing "mcp_server_requirement" "identity"
   | Some identity -> (
-      (* untagged RawMcpServerIdentity: Exact, then Command, then Url *)
+      (* untagged RawMcpServerIdentity: Exact, then Command, then Url.
+         The matcher wrappers are deny_unknown_fields structs, so
+         each succeeds only as the sole field occurring once
+         (round 86: a duplicated matcher key is rejected, never
+         first-wins). *)
       match mcp_server_identity_of_json identity with
       | Ok exact -> Ok (Mcp_requirement_identity { identity = exact })
       | Error _ -> (
+          let sole_field ctx name =
+            match identity with
+            | J.Object [ (key, value) ] when key = name -> Ok value
+            | J.Object _ -> Error (ctx ^ ": unknown or duplicate field")
+            | _ -> Error (ctx ^ ": expected object")
+          in
           let command_form =
-            let* () =
-              deny_unknown "raw_mcp_server_command_identity" [ "command" ]
-                identity
+            let* matcher =
+              sole_field "raw_mcp_server_command_identity" "command"
             in
-            match J.find "command" identity with
-            | Some matcher -> mcp_server_command_matcher_of_json matcher
-            | None -> missing "raw_mcp_server_command_identity" "command"
+            mcp_server_command_matcher_of_json matcher
           in
           match command_form with
           | Ok matcher -> Ok (Mcp_requirement_command matcher)
           | Error _ -> (
               let url_form =
-                let* () =
-                  deny_unknown "raw_mcp_server_url_identity" [ "url" ] identity
+                let* matcher =
+                  sole_field "raw_mcp_server_url_identity" "url"
                 in
-                match J.find "url" identity with
-                | Some matcher -> mcp_server_value_matcher_of_json matcher
-                | None -> missing "raw_mcp_server_url_identity" "url"
+                mcp_server_value_matcher_of_json matcher
               in
               match url_form with
               | Ok matcher -> Ok (Mcp_requirement_url matcher)
@@ -619,6 +666,9 @@ let plugin_mcp_requirements_to_json p =
     ]
 
 let plugin_mcp_requirements_of_json j =
+  let* () =
+    no_duplicate_known "plugin_mcp_requirements" [ "mcp_servers" ] j
+  in
   match J.find "mcp_servers" j with
   | None -> missing "plugin_mcp_requirements" "mcp_servers"
   | Some J.Null -> Ok { mcp_servers = None }
@@ -653,6 +703,12 @@ let environment_mcp_policy_to_json p =
     ]
 
 let environment_mcp_policy_of_json j =
+  (* Strict form (round 86): a non-object policy never
+     fabricates the empty default, and duplicated
+     servers/plugins fields are rejected, never first-wins. *)
+  let* () =
+    no_duplicate_known "environment_mcp_policy" [ "servers"; "plugins" ] j
+  in
   let field name decode =
     match J.find name j with
     | None | Some J.Null -> Ok None
