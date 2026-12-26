@@ -1269,3 +1269,79 @@ let chatwidget_realtime_voice_registry_pin =
   && List.length chatwidget_realtime_voice_clusters = 6
   && registered_total_after_chatwidget_realtime_voice = 1_239
   && residual_after_chatwidget_realtime_voice = 6_168
+
+(* ---- fourteenth expansion: app session lifecycle +
+   safety buffering + side policy + permission
+   selection + patch approval (tui line, 2026-12-27) ----
+   Census chunk = session_lifecycle_requests 66 +
+   safety_buffering 14 + side_chat_policy 13 +
+   permission_selection 6 + patch_approval 5 = 104,
+   classified in
+   codex_unit_test_app_lifecycle_safety_census:
+   pure semantic 1, mock IO 73 (app-server/cloud/daemon
+   harness), snapshot golden 30, platform blocked 0
+   (no windows/macOS cfg arm in this chunk).  Census
+   alone does not reduce the residual.  Executable
+   pins this round: 104 in
+   codex_unit_test_app_lifecycle_safety_checks,
+   fail-open first: approve-for-me and permission
+   selections apply only to their confirmed thread,
+   dynamic/MCP tools dispatch only own namespace with
+   approval gating and verified caller (401/forged
+   rejected), safety retry rejects unsupported
+   permissions before interrupting, patch approval
+   accepts once for its turn+item, settled replay
+   never reopens, admitted input never resent, and
+   delete/archive/directory change never apply on
+   failure.  Snapshot entries pinned on state/wording
+   only; golden format stays frozen, not fake-cleared.
+   Registered 1,239 -> 1,343, residual 6,168 -> 6,064;
+   no cross-track sums.  New production state machine
+   codex_app_lifecycle_safety_state.  No true
+   difference found in reused production code this
+   round (assertions not weakened); the missing
+   executable surface was the app lifecycle/safety
+   decision layer itself, now transcribed.  ococ
+   overlap registered only; no replacement. *)
+
+let app_lifecycle_safety_clusters =
+  [ { upstream_file =
+        "src/app/tests/session_lifecycle_requests.rs";
+      upstream_tests = 66; verdict = Consistent;
+      occx_check = "unit app lifecycle safety";
+      note = "identity gated; admitted never resent" };
+    { upstream_file = "src/app/tests/safety_buffering.rs";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit app lifecycle safety";
+      note = "unsupported permissions rejected pre-interrupt" };
+    { upstream_file = "src/app/tests/side_chat_policy_tests.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit app lifecycle safety";
+      note = "policy first request; delete verified only" };
+    { upstream_file =
+        "src/app/tests/permission_selection_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit app lifecycle safety";
+      note = "adopt only on confirmation; rejection preserves" };
+    { upstream_file = "src/app/tests/patch_approval_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit app lifecycle safety";
+      note = "accept once; turn+item identity" } ]
+
+let app_lifecycle_safety_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_lifecycle_safety_clusters
+
+let registered_total_after_app_lifecycle_safety =
+  registered_total_after_chatwidget_realtime_voice
+  + app_lifecycle_safety_mapped_tests
+
+let residual_after_app_lifecycle_safety =
+  upstream_denominator
+  - registered_total_after_app_lifecycle_safety
+
+let app_lifecycle_safety_registry_pin =
+  app_lifecycle_safety_mapped_tests = 104
+  && List.length app_lifecycle_safety_clusters = 5
+  && registered_total_after_app_lifecycle_safety = 1_343
+  && residual_after_app_lifecycle_safety = 6_064

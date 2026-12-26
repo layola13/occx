@@ -10127,3 +10127,50 @@ files changed; not pushed.
 selftest 1801 checks ok (1694 baseline + 105 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface fourteenth expansion (tui line, 2026-12-27)
+
+Fail-open cluster after chatwidget realtime voice: app
+session_lifecycle_requests 66 + safety_buffering 14 +
+side_chat_policy 13 + permission_selection 6 +
+patch_approval 5 = 104 of 7,407, classified in
+codex_unit_test_app_lifecycle_safety_census: pure
+semantic 1, mock IO 73 (app-server/cloud/daemon
+harness), snapshot golden 30, platform blocked 0 (no
+windows/macOS cfg arm in this chunk).  Census alone
+does not reduce the residual.  Executable semantic
+pins this round: 104 in
+codex_unit_test_app_lifecycle_safety_checks, fail-open
+first: approve-for-me and permission selections apply
+only to their confirmed thread, dynamic/MCP tools
+dispatch only their own namespace with approval gating
+and a verified caller (401/forged rejected, managed
+requirements and taken names disable injection),
+safety retry rejects unsupported permissions before
+interrupting and preserves unconfirmed permissions,
+patch approval accepts exactly once for its turn+item
+identity, settled/replayed turns never reopen,
+admitted input is never resent, side delete removes
+only verified saved chats, and delete/archive/
+directory change never take effect on failure (trust,
+profile, MCP-loading and background-terminal blockers
+verbatim).  Snapshot entries pinned on state/wording
+only (lion D); golden format stays frozen, not
+fake-cleared.  Registered 1,239 -> 1,343, residual
+6,168 -> 6,064; no cross-track sums.  New production
+state machine codex_app_lifecycle_safety_state.  No
+true difference found in reused production code this
+round (assertions not weakened); the missing
+executable surface was the app lifecycle/safety
+decision layer itself, now transcribed.  Journey
+criteria: empty/error states via cloud recovery,
+lost-access, provider-error and branch-failure pins;
+overlay gate via patch-approval modal, deferred
+startup protection and protected-reset pins; PTY
+spinner/overlay frame pins remain the first-expansion
+set, none re-counted.  ococ overlap registered only;
+no replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 1907 checks ok (1801 baseline + 104 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).

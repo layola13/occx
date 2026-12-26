@@ -5333,4 +5333,11 @@ let () =
     Codex_unit_test_chatwidget_realtime_voice_checks.all_pins;
   check "unit test verdicts chatwidget realtime voice registry"
     Codex_unit_test_verdicts.chatwidget_realtime_voice_registry_pin;
+  check "unit app lifecycle safety census registry"
+    Codex_unit_test_app_lifecycle_safety_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit app lifecycle safety " ^ name) ok)
+    Codex_unit_test_app_lifecycle_safety_checks.all_pins;
+  check "unit test verdicts app lifecycle safety registry"
+    Codex_unit_test_verdicts.app_lifecycle_safety_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
