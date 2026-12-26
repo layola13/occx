@@ -3612,5 +3612,61 @@ let probes () =
         "error: unrecognized subcommand 'bogus'"
       && is_error_with [ "mcp"; "logout"; "x"; "y" ]
            "error: unexpected argument 'y' found" );
+    ( "features bogus subcommand and unarchive bogus \
+       flag wording",
+      is_error_with [ "features"; "bogus" ]
+        "error: unrecognized subcommand 'bogus'"
+      && is_error_with [ "unarchive"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "features list extra and enable required wording",
+      is_error_with [ "features"; "list"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "features"; "enable" ] "<FEATURE>" );
+    ( "features disable required and queue help wording",
+      is_error_with [ "features"; "disable" ] "<FEATURE>"
+      && help_contains [ "queue"; "--help" ]
+           "Queue a message for an existing session" );
+    ( "queue extra and last flag wording",
+      is_error_with
+        [ "queue"; "extra1"; "extra2"; "extra3" ]
+        "error: unexpected argument 'extra1' found"
+      && is_error_with [ "queue"; "--last" ]
+           "error: unexpected argument '--last' found" );
+    ( "fork and delete bogus flag wording",
+      is_error_with [ "fork"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "delete"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "resume bogus flag and apply prompt fallback \
+       wording",
+      is_error_with [ "resume"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && pos [ "apply" ] "prompt" = Some "apply" );
+    ( "login bogus and logout extra wording",
+      is_error_with [ "login"; "bogus" ]
+        "error: unrecognized subcommand 'bogus'"
+      && is_error_with [ "logout"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "completion bogus shell and doctor bogus wording",
+      is_error_with [ "completion"; "bogus" ]
+        "error: invalid value 'bogus' for '[SHELL]'"
+      && is_error_with [ "doctor"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "update extra and review bogus wording",
+      is_error_with [ "update"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with [ "review"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "cloud prompt fallback and bogus flag wording",
+      pos [ "cloud" ] "prompt" = Some "cloud"
+      && is_error_with [ "cloud"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "delete force extra and completion shells wording",
+      is_error_with
+        [ "delete"; "--force"; "extra1"; "extra2" ]
+        "error: unexpected argument 'extra2' found"
+      && is_error_with [ "completion"; "bogus" ]
+           "[possible values: bash, elvish, fish, \
+            powershell, zsh]" );
 
   ]

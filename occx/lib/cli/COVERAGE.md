@@ -11483,3 +11483,60 @@ live-test surface); helper layout data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.  Names
 and line metrics only, no fixture values.
+
+## Completeness deepening round 85: live-test helper bodies embodied (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20-84 transcribed the 141 live-test helpers as
+surfaces only, none executable.  This round embodies
+the self-contained helpers as running OCaml in
+codex_cli_live_test_helper_bodies (typed command_spec
+records, filesystem fixture writers, pure formatters,
+rollout scanners; wired into codex_cli_parse and the
+cli selftest goldens; selftest 2,914 checks, 0
+failures, dune build -j 2, isolated build dir +
+TMPDIR under ~/workspace/.tmp-cache/cli85).  Embodied:
+32 helper definitions over 17 files, registry
+cross-checked against the round-84 layout rows --
+codex_command plain (11 files), app_server variant
+stripping six credential vars, plugin variant pinning
+HOME, codex_command_in, workload_identity_command,
+marketplace_list_row, configured_local_marketplace,
+configured_marketplace_update, write_file_auth_config,
+read_auth_json (bytes; JSON parse stays protocol),
+write_plugins_enabled_config,
+write_marketplace_source_with_manifest and its debug
+and explicit-empty-products forms, the marketplace_add
+marked variant, write_installed_marketplace under
+.tmp/marketplaces, body_contains with UTF-8 validity,
+sandbox_unavailable Linux arm, session_rollout_count,
+find_session_file_containing_marker (meta line
+skipped), extract_conversation_id and
+last_user_image_count (last user message wins).
+Goldens execute the bodies in fresh temp dirs and pin
+exact bytes, env order and negative cases.  Helpers
+needing a live server, spawned binary or wiremock
+stay surface-only, not faked; live replay of the 424
+stays with the differential loop.  Parameter
+differential probes added to
+codex_cli_sandbox_argument_probes (22 probes),
+oracle-probed against 0.164.0-alpha.9 (parse errors
+and help only, no inference): features bogus/
+unarchive bogus, features list extra/enable required,
+features disable required/queue help, queue extra/
+--last, fork/delete bogus, resume bogus/apply prompt
+fallback, login bogus/logout extra, completion bogus
+shell/doctor bogus, update extra/review bogus, cloud
+prompt fallback/bogus flag, delete --force extra/
+completion shell values.  Version drift re-confirmed,
+not a deviation: oracle 0.164.0-alpha.9 still lists
+cloud and apply subcommands, upstream 52baeae removed
+both, occx follows source (apply/cloud parse as
+prompt, already pinned).  No true production
+deviation found.  Remaining untranscribed cli
+surface: none known.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper semantics copied 1:1, no
+link to ocaml_opencode_lib.  New-write share: 100%.

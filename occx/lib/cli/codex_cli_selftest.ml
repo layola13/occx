@@ -3671,6 +3671,13 @@ let () =
     (Live_test_helper_layout_surface
      .live_helper_layout_goldens_check ());
   List.iter
+    (fun (name, ok) ->
+      check
+        ("live test helper bodies: " ^ name)
+        ok)
+    (Live_test_helper_bodies
+     .live_helper_bodies_goldens_check ());
+  List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
