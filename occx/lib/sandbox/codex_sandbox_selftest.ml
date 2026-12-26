@@ -17800,6 +17800,16 @@ let () =
           Codex_sandbox_residual_unit_transcription_semantics
           .platform_verified);
 
+  (* --- unit-test second round: daemon/dns/wslg/exec_util --- *)
+  List.iter
+    (fun (name, passed) -> check name passed)
+    Codex_sandbox_unit_test_daemon_dns_wslg_semantics.checks;
+  check "unit daemon dns wslg counts + platform registry"
+    (Codex_sandbox_unit_test_daemon_dns_wslg_semantics.pinned_count = 37
+     && not
+          Codex_sandbox_unit_test_daemon_dns_wslg_semantics
+          .platform_verified);
+
   (* --- sandbox core-logic negative probes (full-logic scan) --- *)
   let scratch_core =
     Filename.concat (Filename.get_temp_dir_name ())
