@@ -1188,3 +1188,84 @@ let chatwidget_history_status_registry_pin =
   && List.length chatwidget_history_status_clusters = 4
   && registered_total_after_chatwidget_history_status = 1_134
   && residual_after_chatwidget_history_status = 6_273
+
+(* ---- thirteenth expansion: chatwidget realtime voice
+   handoff privacy + handoffs + lifecycle + transcripts
+   + speech recovery + caption replay (tui line,
+   2026-12-27) ----
+   Census chunk = handoff_privacy 12 + handoffs 9 +
+   lifecycle 32 + transcripts 29 + speech_recovery 15 +
+   caption_replay 8 = 105, classified in
+   codex_unit_test_chatwidget_realtime_voice_census:
+   pure semantic 59, mock IO 24 (lifecycle peer/offer/
+   audio/session-lock harness), snapshot golden 22,
+   platform blocked 0 (no windows/macOS cfg arm).
+   Census alone does not reduce the residual.
+   Executable pins this round: 105 in
+   codex_unit_test_chatwidget_realtime_voice_checks,
+   fail-open first: private voice commentary/reasoning/
+   analysis never renders or speaks, stale handoffs
+   never revive via late/duplicate transcripts,
+   delegated work speaks only its completed final once,
+   voice cannot start side/parent-owned/locked, retry
+   at most once for pre-peer transport close only, and
+   queued speech is bounded (16 / 64 KiB / 512-byte turn
+   id) and invalidated by newer input.  Snapshot entries
+   pinned on state/wording only; golden format stays
+   frozen, not fake-cleared.  Registered 1,134 -> 1,239,
+   residual 6,273 -> 6,168; no cross-track sums.  New
+   production state machine
+   codex_chatwidget_realtime_voice_state.  No true
+   difference found in reused production code this round
+   (assertions not weakened; existing realtime files are
+   constant inventories with no decision layer to
+   diverge); the missing executable surface was the
+   realtime voice decision layer itself, now
+   transcribed.  ococ overlap registered only. *)
+
+let chatwidget_realtime_voice_clusters =
+  [ { upstream_file =
+        "src/chatwidget/realtime_tests/handoff_privacy.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit chatwidget realtime voice";
+      note = "private voice hidden; stale never revives" };
+    { upstream_file = "src/chatwidget/realtime_tests/handoffs.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit chatwidget realtime voice";
+      note = "delegated final spoken once only" };
+    { upstream_file = "src/chatwidget/realtime_tests/lifecycle.rs";
+      upstream_tests = 32; verdict = Consistent;
+      occx_check = "unit chatwidget realtime voice";
+      note = "start fail-closed; retry at most once" };
+    { upstream_file = "src/chatwidget/realtime_tests/transcripts.rs";
+      upstream_tests = 29; verdict = Consistent;
+      occx_check = "unit chatwidget realtime voice";
+      note = "partials preserved once; bounded suffix" };
+    { upstream_file =
+        "src/chatwidget/realtime_tests/speech_recovery.rs";
+      upstream_tests = 15; verdict = Consistent;
+      occx_check = "unit chatwidget realtime voice";
+      note = "recovery current-only once; queue bounded" };
+    { upstream_file =
+        "src/chatwidget/realtime_tests/caption_replay.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit chatwidget realtime voice";
+      note = "old/done-only caption cannot retire newer" } ]
+
+let chatwidget_realtime_voice_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_realtime_voice_clusters
+
+let registered_total_after_chatwidget_realtime_voice =
+  registered_total_after_chatwidget_history_status
+  + chatwidget_realtime_voice_mapped_tests
+
+let residual_after_chatwidget_realtime_voice =
+  upstream_denominator
+  - registered_total_after_chatwidget_realtime_voice
+
+let chatwidget_realtime_voice_registry_pin =
+  chatwidget_realtime_voice_mapped_tests = 105
+  && List.length chatwidget_realtime_voice_clusters = 6
+  && registered_total_after_chatwidget_realtime_voice = 1_239
+  && residual_after_chatwidget_realtime_voice = 6_168

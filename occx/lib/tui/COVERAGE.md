@@ -10080,3 +10080,50 @@ files changed; not pushed.
 selftest 1694 checks ok (1591 baseline + 101 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface thirteenth expansion (tui line, 2026-12-27)
+
+Next high-risk cluster after history/status: realtime
+voice handoff_privacy 12 + handoffs 9 + lifecycle 32 +
+transcripts 29 + speech_recovery 15 + caption_replay 8
+= 105 of 7,407, classified in
+codex_unit_test_chatwidget_realtime_voice_census:
+pure semantic 59, mock IO 24 (lifecycle peer/offer/
+audio/session-lock harness), snapshot golden 22,
+platform blocked 0 (no windows/macOS cfg arm in this
+chunk).  Census alone does not reduce the residual.
+Executable semantic pins this round: 105 in
+codex_unit_test_chatwidget_realtime_voice_checks,
+fail-open first: private voice commentary/reasoning/
+analysis never renders or speaks, stale handoffs never
+revive via late/duplicate/over-limit transcripts,
+delegated work speaks only its completed final answer
+once, voice cannot start in a side conversation, on a
+parent-owned thread, or under a session lock, startup
+retry happens at most once and only for a pre-peer
+transport close (never other errors or active
+sessions), queued speech is bounded (16 deliveries,
+64 KiB item, 512-byte turn id, upstream constants) and
+invalidated by newer input, and old/done-only captions
+cannot retire a newer answer.  Snapshot entries pinned
+on state/wording only (lion D); golden format stays
+frozen, not fake-cleared.  Registered 1,134 -> 1,239,
+residual 6,273 -> 6,168; no cross-track sums.  New
+production state machine
+codex_chatwidget_realtime_voice_state.  No true
+difference found in reused production code this round
+(assertions not weakened; existing realtime files are
+constant inventories with no decision layer to
+diverge); the missing executable surface was the
+realtime voice decision layer itself, now transcribed.
+Journey criteria: empty/error states via empty late
+completion, audio/startup failure wording and bounded
+queue overflow pins; overlay gate via reduced-motion
+caption and empty-completion overlay invalidation
+pins; PTY spinner/overlay frame pins remain the
+first-expansion set, none re-counted.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
+selftest 1801 checks ok (1694 baseline + 105 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).
