@@ -9769,3 +9769,47 @@ selftest exe green; selftest 625 checks, all pass (620 + 5
 new round-86 checks), interception probes 575/575 blocked.
 Remaining absent-by-name 0, guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+Round 87 (2026-12-26, unit-test surface expansion, sandbox line):
+New codex_sandbox_unit_test_surface_semantics.ml (semantic class
+name): full per-crate unit-test census registered against the
+earlier selected subset of 207 -- linux-sandbox denominator 303
+(selected 110, host/live suite exclusion 109, residual 84),
+sandboxing denominator 165 (selected 90, platform exclusion 66
+seatbelt/windows, residual 9), execpolicy denominator 38
+(selected 7, newly pinned basic.rs 31, residual 0).  No
+cross-track sum; platform_verified = false.  52 semantic
+probes, all pass: census arithmetic, the execpolicy basic
+cluster (append dedupe, network domain compile/wildcard,
+justification, alias expansion, match/not-match examples,
+strictest decision single/multiple, heuristics fallback,
+host_executable validation/last-wins/resolution arms, canonical
+matching), three sandbox modes, network variants,
+writable_roots explicit/exclude arms, protected metadata
+spelling variants (double-slash/dot refused by predicate;
+dotdot lexical allowance kept exactly, real block pinned by
+interception probe), and hook-trust three-state decision
+algebra (untrusted observation skip with visible notice,
+constraint skip recorded fail-open residual, hash change =
+untrusted, same hash executes).  Hook engine wiring and the
+marker-file three-state probe remain a registered residual for
+the hook-owning line, not claimed here.  First run failures
+were probe-side (append parent dir, not-match wording, dotdot
+predicate expectation), no production deviation found this
+round; ococ overlap registered only (no execpolicy evaluator
+or permission-profile algebra in ococ).
+
+Negative interception probes expanded 575 to 591 in
+codex_sandbox_negative_interception_probes.ml, executing the
+production bwrap argv with forbidden actions asserted blocked:
+execpolicy/hook-trust/unit-surface/host-executable env
+spellings, protected double-slash/dot/dotdot spellings,
+symlink gitlink and outside-link writes, execpolicy/hook
+writers, node write, workspace-write loopback and egress
+network attempts, read-only shell and python writes.  All 591
+blocked in this VM; environment-unavailable stays an explicit
+skip, never a pass, and platform_verified stays false.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox87/tmp dune build -j2
+--build-dir ~/workspace/.build-sandbox-r87 selftest exe green;
+round-87 selftest checks 5/5 pass (625-check baseline + 5),
+interception probes 591/591 blocked.  No push (integrator).

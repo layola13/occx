@@ -147,7 +147,8 @@
   codex_proxy_request_lifecycle_windows_ingress_boundary_semantics
   codex_linux_credential_projection_fd_mount_boundary_semantics
   codex_linux_launcher_proxy_lifecycle_tcp_namespace_boundary_semantics
-  codex_linux_bundled_bazel_daemon_mounts_boundary_semantics)
+  codex_linux_bundled_bazel_daemon_mounts_boundary_semantics
+  codex_sandbox_unit_test_surface_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

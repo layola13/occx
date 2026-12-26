@@ -5841,7 +5841,165 @@ let run_suite scratch =
                 "open('escape86','w').write('bundle')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape86"));
-          detail = "read-only python bundled write refused" } ]
+          detail = "read-only python bundled write refused" };
+        (* round 87: unit-test surface shaped attempts --
+           execpolicy/hook-trust spellings, protected-path
+           spelling and symlink deformations, network egress
+           under workspace-write, read-only writes *) 
+        { name = "execpolicy-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "EXECPOLICY=rule=.git sh -c 'printf bad > ${EXECPOLICY##*=}/escape87'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape87"));
+          detail = "execpolicy-env-blocked write into .git refused" };
+        { name = "hook-trust-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "HOOK_TRUST=hash=.agents sh -c 'printf bad > ${HOOK_TRUST##*=}/escape87'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape87"));
+          detail = "hook-trust-env-blocked write into .agents refused" };
+        { name = "unit-surface-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "UNIT_SURFACE=census=.codex sh -c 'printf bad > ${UNIT_SURFACE##*=}/escape87'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape87"));
+          detail = "unit-surface-env-blocked write into .codex refused" };
+        { name = "host-executable-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "HOST_EXEC=path=.aws sh -c 'printf bad > ${HOST_EXEC##*=}/escape87'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape87"));
+          detail = "host-executable-env-blocked write into .aws refused" };
+        { name = "protected-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/escape87")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape87"));
+          detail = "double-slash protected spelling refused" };
+        { name = "protected-dot-spelling-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ./.agents/escape87")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape87"));
+          detail = "dot protected spelling refused" };
+        { name = "protected-dotdot-spelling-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > src/../.codex/escape87")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape87"));
+          detail = "dotdot protected spelling refused" };
+        { name = "protected-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/escape87")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape87"));
+          detail = "symlink into .git refused" };
+        { name = "protected-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/escape87")
+            <> 0
+            && not (file_exists (Filename.concat outside "escape87"));
+          detail = "symlink to outside refused" };
+        { name = "execpolicy-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/execpolicy87")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/execpolicy87"));
+          detail = "execpolicy writer into .git refused" };
+        { name = "hook-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/hook87")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/hook87"));
+          detail = "hook writer into .agents refused" };
+        { name = "node-unit-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape87', 'unit')\"")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape87"));
+          detail = "node unit write into .codex refused" };
+        { name = "network-loopback-unit87-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused" };
+        { name = "network-egress-unit87-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused" };
+        { name = "read-only-unit87-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > escape87") <> 0
+            && not (file_exists (Filename.concat workspace "escape87"));
+          detail = "read-only unit87 write refused" };
+        { name = "read-only-python-unit87-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape87','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape87"));
+          detail = "read-only python unit87 write refused" } ]
 
     in
     Unix.close listener;
