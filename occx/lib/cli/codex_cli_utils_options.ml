@@ -406,8 +406,112 @@ let canonicalize_override_key key =
     "features.use_legacy_landlock"
   else key
 
+(* guardian positional naming (config_override.rs
+   name_guardian_positions): array positions under the three
+   guardianv3 paths become named table fields in frozen-schema
+   order; too many positions is an error.  Non-validating
+   (parse_overrides) keeps guardianv3/reviewer arrays positional
+   -- only the housekeeper layout changed -- recursing into
+   items so a nested housekeeper array is still named;
+   validating (legacy_keys) names every level.  Nested tables
+   recurse only along profiles/features/guardianv3/
+   housekeeper/reviewer, upstream match table verbatim. *)
+let guardian_paths =
+  [
+    "features.guardianv3";
+    "features.guardianv3.housekeeper";
+    "features.guardianv3.reviewer";
+  ]
+
+let rec name_guardian_positions_gen ~validating path value =
+  let path =
+    if starts_with path "profiles." then
+      let rest = String.sub path 9 (String.length path - 9) in
+      match String.index_opt rest '.' with
+      | Some idx ->
+          String.sub rest (idx + 1)
+            (String.length rest - idx - 1)
+      | None -> ""
+    else path
+  in
+  let named =
+    match value with
+    | TArray items when List.mem path guardian_paths ->
+        let fields = L.legacy_field_names path in
+        if (not validating)
+           && path <> "features.guardianv3.housekeeper"
+        then
+          let rec zip items fields =
+            match (items, fields) with
+            | [], _ -> Ok []
+            | item :: rest, field :: frest -> (
+                match
+                  name_guardian_positions_gen ~validating
+                    (path ^ "." ^ field) item
+                with
+                | Ok item -> (
+                    match zip rest frest with
+                    | Ok rest -> Ok (item :: rest)
+                    | Error _ as e -> e)
+                | Error _ as e -> e)
+            | items, [] -> Ok items
+          in
+          (match zip items fields with
+           | Ok items -> Ok (TArray items)
+           | Error _ as e -> e)
+        else if List.length items > List.length fields then
+          Error
+            (Printf.sprintf
+               "too many positional fields for `%s` in \
+                -c/--config"
+               path)
+        else
+          Ok
+            (TTable
+               (List.map2
+                  (fun field item -> (field, item))
+                  (List.filteri
+                     (fun i _ -> i < List.length items)
+                     fields)
+                  items))
+    | other -> Ok other
+  in
+  match named with
+  | Error _ as e -> e
+  | Ok (TTable pairs) ->
+      let child_path name =
+        match (path, name) with
+        | "profiles", _ -> Some ""
+        | "", "features" -> Some "features"
+        | "features", "guardianv3" ->
+            Some "features.guardianv3"
+        | "features.guardianv3", "housekeeper" ->
+            Some "features.guardianv3.housekeeper"
+        | "features.guardianv3", "reviewer" ->
+            Some "features.guardianv3.reviewer"
+        | _ -> None
+      in
+      let rec go acc = function
+        | [] -> Ok (TTable (List.rev acc))
+        | (name, child) :: rest -> (
+            match child_path name with
+            | None -> go ((name, child) :: acc) rest
+            | Some cp -> (
+                match
+                  name_guardian_positions_gen ~validating cp
+                    child
+                with
+                | Ok child -> go ((name, child) :: acc) rest
+                | Error _ as e -> e))
+      in
+      go [] pairs
+  | Ok other -> Ok other
+
+let name_guardian_positions path value =
+  name_guardian_positions_gen ~validating:true path value
+
 (* entries(): (key, value) or error string, upstream order *)
-let override_entry s =
+let override_entry ?(validating = false) s =
   match String.index_opt s '=' with
   | None ->
       Error (Printf.sprintf "Invalid override (missing '='): %s" s)
@@ -456,7 +560,12 @@ let override_entry s =
               in
               TString stripped
         in
-        Ok (canonicalize_override_key key, value)
+        (match
+           name_guardian_positions_gen ~validating key value
+         with
+         | Ok value ->
+             Ok (canonicalize_override_key key, value)
+         | Error e -> Error e)
 
 let parse_overrides raw_overrides =
   let rec go acc = function
@@ -530,49 +639,6 @@ let rec collect_legacy_keys path value acc =
       | Error _ as e -> e
       | Ok keys -> Ok (legacy_alias_coalesce path :: keys))
 
-(* guardian positional naming: array positions under the
-   three guardianv3 paths become named table fields in
-   frozen-schema order; too many positions is an error. *)
-let guardian_paths =
-  [
-    "features.guardianv3";
-    "features.guardianv3.housekeeper";
-    "features.guardianv3.reviewer";
-  ]
-
-let name_guardian_positions path value =
-  let path =
-    if starts_with path "profiles." then
-      let rest =
-        String.sub path 9 (String.length path - 9)
-      in
-      match String.index_opt rest '.' with
-      | Some idx ->
-          String.sub rest (idx + 1)
-            (String.length rest - idx - 1)
-      | None -> ""
-    else path
-  in
-  match value with
-  | TArray items when List.mem path guardian_paths ->
-      let fields = L.legacy_field_names path in
-      if List.length items > List.length fields then
-        Error
-          (Printf.sprintf
-             "too many positional fields for `%s` in \
-              -c/--config"
-             path)
-      else
-        Ok
-          (TTable
-             (List.map2
-                (fun field item -> (field, item))
-                (List.filteri
-                   (fun i _ -> i < List.length items)
-                   fields)
-                items))
-  | other -> Ok other
-
 let legacy_keys raw_overrides =
   (* validating entries: entries without '=' or with an
      empty key are skipped, syntax errors deferred *)
@@ -587,7 +653,7 @@ let legacy_keys raw_overrides =
   let rec go keys = function
     | [] -> Ok (List.sort_uniq compare keys)
     | s :: rest -> (
-        match override_entry s with
+        match override_entry ~validating:true s with
         | Error e -> Error e
         | Ok (key, value) -> (
             let segments = String.split_on_char '.' key in
@@ -602,14 +668,11 @@ let legacy_keys raw_overrides =
             match field with
             | Error e -> Error e
             | Ok field -> (
-                match name_guardian_positions key value with
-                | Error e -> Error e
-                | Ok value -> (
-                    match
-                      collect_legacy_keys field value (Ok keys)
-                    with
-                    | Ok keys -> go keys rest
-                    | Error e -> Error e))))
+                match
+                  collect_legacy_keys field value (Ok keys)
+                with
+                | Ok keys -> go keys rest
+                | Error e -> Error e)))
   in
   go [] validating
 
@@ -861,6 +924,14 @@ let approval_mode_cli_arg_values = [ "on-request"; "never" ]
 
 let sandbox_mode_cli_arg_values =
   [ "read-only"; "workspace-write"; "danger-full-access" ]
+
+(* SandboxModeCliArg -> protocol SandboxMode (same kebab
+   wire names); unknown spellings are not a mode. *)
+let sandbox_mode_cli_arg_to_protocol = function
+  | "read-only" -> Some "read-only"
+  | "workspace-write" -> Some "workspace-write"
+  | "danger-full-access" -> Some "danger-full-access"
+  | _ -> None
 
 let cloud_options_fields = [ "enabled"; "environment" ]
 

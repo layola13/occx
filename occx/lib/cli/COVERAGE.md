@@ -12387,3 +12387,61 @@ found: none new (fail-open neighbours above all pass).
 selftest 3,356 checks, 0 failures (dune -j 2, isolated
 build dir + TMPDIR under ~/workspace/.tmp-cache/ut14-cli).
 ococ overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 15: adjacent utils/cli series (2026-12-27)
+
+Cli denominator 447 re-verified closed: 447/447 pinned,
+remaining 0, skip 0 (round 14; D-class Rust future layout
+and native Windows/macOS arms stated there, not hidden).
+This round opens the adjacent series the 447 never counted:
+utils/cli unit tests (flattened into the cli spec, previously
+only assertion-transcribed in the adjacent registry).
+Adjacent denominator 28, separate caliber, never mixed with
+the 447 and no cross-track sum: config_override 10,
+format_env_display 4, override_usage_tests 4,
+resume_command 7, sandbox_mode_cli_arg 1,
+shared_options_tests 2.  Pinned before: 0 executable.
+This round pins +28 executably in
+codex_cli_unit_utils_cli_probes (resident in selftest,
+negative neighbours + parameter differentials pinned):
+legacy labels masked/deduplicated with no dynamic name
+leaking, malformed override does not hide unknown field,
+guardian positions in frozen order, TOML scalar/bool/
+unquoted-string/array/inline-table, landlock canonicalised,
+root overrides prepended in precedence order, env display
+dash/sorted-masked, override-usage launch counts with
+dynamic names redacted and analytics opt-out suppressing
+every counter, alias coalescing to one canonical field,
+tui migration/model hints exact, resume command/hint
+name-over-id, id format, none, dash/space/quote quoting,
+picker hint, direct-id hint, hint requires id, sandbox
+cli-arg to protocol mode mapping with unknown spellings
+rejected fail-closed, worktree inheritance and subcommand
+override never clearing the choice.  Cumulative adjacent
+pinned: 28 of 28; remaining 0.  Lion classes: A pure
+semantics throughout; B/C/D none in cluster.  Skip count:
+0, zero silent skips.  Registered upstream body/test
+divergence (body wins, lion): format_env_display
+formats_env_vars_with_dollar_prefix and
+combines_env_pairs_and_vars expect a redacted form (and
+drop PATH) the upstream body at 52baeae does not produce;
+both cases pin body semantics (every var masked NAME=*****)
+and assert the stale expectation differs, executable-
+visible, never loosened.  Deviation found and fixed
+(fail-open class): parse_overrides never named guardian
+positional arrays -- only legacy_keys did, top level only --
+so a housekeeper positional override reached consumers as
+a bare array that inserted fields could reinterpret, the
+exact failure upstream naming guards.  entries() now runs
+name_guardian_positions for both arms: validating names
+every level, non-validating keeps guardianv3/reviewer
+positional and names the nested housekeeper, nested tables
+recurse along the upstream profiles/features/guardianv3/
+housekeeper/reviewer path table, too-many-positions errors
+in the naming arm instead of truncating.  Missing surface
+added: sandbox_mode_cli_arg_to_protocol.  selftest 3,384
+checks, 0 failures (dune -j 2, isolated build dir + TMPDIR
+under ~/workspace/.tmp-cache/ut15-cli; first run had one
+pre-existing pid_tracker bash-subshell race failure under
+8-track load, rerun green, unrelated to this change).
+ococ overlap: none found.  New-write share: 100%.

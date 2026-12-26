@@ -3739,5 +3739,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit tail residual probe: " ^ name) ok)
     (Codex_cli_unit_tail_residual_probes.probes ());
+  List.iter
+    (fun (name, ok) -> check ("unit utils cli probe: " ^ name) ok)
+    (Codex_cli_unit_utils_cli_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1
