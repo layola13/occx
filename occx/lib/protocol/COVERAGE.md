@@ -11848,3 +11848,71 @@ binary-entry gate; the run tree also carried the
 concurrent unit-transcription +38 over the round-86
 3,664 total, runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 2 (protocol line, denominator
+399 unchanged): name-by-name cross-check of the 399
+registry against semantics/probes modules found 51
+cases pinned by no module by name -- error_tests.rs
+33, exec_output_tests.rs 6 of 8 (2 were round 1),
+request_user_input_tests.rs 2,
+permission_profile_intersection_tests.rs 10.  All 51
+are transcribed in
+codex_error_intersection_unit_transcription_probes.ml
+(1,200 lines) with lion four-way classification: pure
+semantics (error wording/retry tables, exec-output
+legacy decoding, request-user-input wire defaults,
+first five intersection cases), mock IO
+(to_error_event http source as display+status;
+intersection symlink/resume/slash-tmp cases against
+real temp dirs/symlinks on Linux), blocked 1
+(macos_system_path_aliases_*, cfg target_os=macos
+seatbelt alias, registered not fake-converted),
+implementation detail 1
+(codex_err_debug_preserves_legacy_shape, pinned
+verbatim).  50 cases run in the selfcheck; no
+assertion weakened.  First run: error/exec/request
+41/41 pass; intersection 2/9 pass, 7 FAIL frozen as
+one fail-open cluster -- the Aux intersection engine
+was a simplified lexical form: optional-write and
+invalid deny-glob shapes accepted, explicit "/" read
+counted as full-disk read, symlinked write grants
+kept literal (escape through readable/writable
+symlinks, internal alias not canonicalized), skipped
+gitdir read dropped, shared :slash_tmp grant and its
+temp-provenance boundary dropped, metadata link
+targets writable after resume.  Fixes in production
+bodies only: Aux.has_root_access is Special-Root-only
+and has_denied_read_restrictions excludes inherited
+boundaries, has_write_narrowing_entries follows the
+upstream entry-shape table;
+Aux.intersect_permission_profiles now transcribes
+permission_profile_intersection.rs (normalize to
+physical paths, symlinked-restriction rejection,
+metadata-link literal reads, optional non-metadata
+rejection, invalid-glob rejection via the strict
+deny matcher, :tmpdir common-temp rule, shared
+:slash_tmp physical binding with provenance
+boundaries, metadata-source collection, per-path
+effective-access intersection with optional-metadata
+skip entries); Policy.can_write_local_path_with_cwd
+inherited arm now applies the protected-targets fold
+over the enforcement roots before is_path_writable
+(a dropped project's link target was writable).
+After fixes: round-2 checks 50/50.  ococ overlap
+registered only; nothing reused.  Remaining depth
+tail: per-case assertion depth inside the already
+named 348, plus the 1 macOS-blocked case awaiting a
+native host; no denominator change, no cross-track
+sum.
+
+Selftest (unit-test round 2): TMPDIR=
+~/workspace/.tmp-cache/protocol-unit2 dune build -j 2
+--build-dir ~/workspace/.tmp-cache/protocol-unit2/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol
+selfcheck: 3,783 ok, 0 FAIL, "all self-checks passed"
+(+53 over the 3,730 pre-round total: 50 transcribed
+cases + 3 count pins; runs CPU-starved by concurrent
+tracks, /tmp filled by other tracks mid-round so
+scratch follows TMPDIR).  Remaining primary body
+occurrences 0 (unchanged).

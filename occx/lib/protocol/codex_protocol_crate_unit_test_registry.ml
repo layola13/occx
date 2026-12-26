@@ -53,7 +53,16 @@
    the 399 denominator and not summed across tracks).
    Long-tail truncation: none for this crate; the
    remaining depth tail is per-case assertion depth
-   inside the 399, registered in COVERAGE.md. *)
+   inside the 399, registered in COVERAGE.md.
+   Unit-test round 2 (2026-12-26, protocol line): the
+   51 cases no semantics/probes module pinned by name
+   (error_tests 33, exec_output 6 of 8,
+   request_user_input 2, permission_profile_intersection
+   10) are now transcribed in
+   Codex_error_intersection_unit_transcription_probes:
+   50 run in the selfcheck, 1 blocked
+   (macos_system_path_aliases_*, cfg macOS, registered
+   not fake-converted).  Denominator unchanged 399. *)
 
 open Codex_upstream_unit_test_registry
 

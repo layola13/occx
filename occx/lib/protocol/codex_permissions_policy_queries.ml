@@ -53,6 +53,7 @@ module Models = Codex_models
 module Aux = Codex_protocol_auxiliary_types
 module Enforcement = Codex_permissions_enforcement
 module Config = Codex_config_types
+module Protected = Codex_permissions_protected_targets
 
 type entry = Models.file_system_sandbox_entry
 type policy = Models.file_system_sandbox_policy
@@ -915,28 +916,92 @@ let read_path_matcher (p : policy) ctx path =
     (fun matcher path -> is_read_denied_uri matcher ctx path)
     path
 
+(* Host fs_probe for the protected-targets fold (unit-test
+   round 2 wiring: can_write_local_path_with_cwd with an
+   inherited boundary must consult the enforcement plan
+   with metadata-link protection applied, upstream
+   permissions.rs; the bare Enforcement projection left a
+   dropped project's link target writable). *)
+let host_fs_probe : Protected.fs_probe =
+  let kind_of_error = function
+    | Unix.ENOENT -> "NotFound"
+    | Unix.ENOTDIR -> "NotADirectory"
+    | Unix.EACCES | Unix.EPERM -> "PermissionDenied"
+    | Unix.ELOOP -> "FilesystemLoop"
+    | Unix.ENAMETOOLONG -> "InvalidFilename"
+    | _ -> "Other"
+  in
+  { Protected.symlink_metadata =
+      (fun path ->
+        match Unix.lstat path with
+        | stats ->
+            Ok
+              ( stats.Unix.st_kind = Unix.S_LNK,
+                stats.Unix.st_kind = Unix.S_DIR )
+        | exception Unix.Unix_error (err, _, _) ->
+            Error (kind_of_error err));
+    Protected.read_link =
+      (fun path ->
+        match Unix.readlink path with
+        | target -> Ok target
+        | exception Unix.Unix_error (err, _, _) ->
+            Error (kind_of_error err));
+    Protected.canonicalize =
+      (fun path ->
+        match Enforcement.canonicalize_following_symlinks path with
+        | Ok canonical ->
+            if Sys.file_exists path || (try ignore (Unix.lstat path); true with _ -> false)
+            then Ok canonical
+            else Error "NotFound"
+        | Error _ -> Error "NotFound");
+    Protected.is_git_pointer_file =
+      is_git_pointer_file host_metadata_probe;
+    Protected.read_gitdir_pointer =
+      (fun path ->
+        match read_gitdir_pointer host_metadata_probe path with
+        | Ok target -> Ok target
+        | Error _ -> Error "Other");
+    Protected.normalize_system_aliases =
+      (fun path ->
+        match Enforcement.normalize_system_aliases path with
+        | Ok normalized -> Ok normalized
+        | Error _ -> Error "Other") }
+
+let host_is_linux =
+  match host_metadata_probe.probe_read_file "/proc/sys/kernel/ostype" with
+  | Ok contents -> String.trim contents = "Linux"
+  | Error _ -> false
+
 let can_write_local_path_with_cwd (p : policy) path cwd =
   let inherited =
-    List.exists
-      (fun (e : entry) -> inherited_metadata_source e <> None)
-      p.Models.fs_entries
+    List.filter_map inherited_metadata_source p.Models.fs_entries
   in
-  if inherited then
+  if inherited <> [] then
     match
       Enforcement.resolve_for_enforcement (ctx_of_cwd cwd) p
         Enforcement.Projection_native
     with
     | Error _ -> false
     | Ok resolved ->
-        List.exists
-          (fun (root : Enforcement.writable_root) ->
-            Aux.path_starts_with path root.Enforcement.wr_root
-            && not
-                 (List.exists
-                    (Aux.path_starts_with path)
-                    root.Enforcement.wr_read_only_subpaths))
-          resolved.Enforcement.rfp_writable_roots
-        && Aux.can_write_path (ctx_of_cwd cwd) p
+        let ctx = ctx_of_cwd cwd in
+        let metadata_roots =
+          Aux.resolved_entries ctx p
+          |> List.filter (fun (_, access) -> Models.access_can_write access)
+          |> List.map fst
+        in
+        let is_source root = List.mem root metadata_roots in
+        (match
+           Protected.protect_metadata_symlink_targets host_fs_probe
+             ~is_macos:(not host_is_linux) ~is_linux:host_is_linux
+             resolved.Enforcement.rfp_writable_roots
+             Protected.Other_projection is_source inherited
+         with
+         | Error _ -> false
+         | Ok roots ->
+             List.exists
+               (fun root -> writable_root_is_path_writable root path)
+               roots)
+        && Aux.can_write_path ctx p
              (Option.value (resolve_candidate_path path cwd) ~default:path)
   else
     match resolve_candidate_path path cwd with

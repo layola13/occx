@@ -1761,16 +1761,27 @@ let read_deny_matcher_matches matcher path =
   || List.exists (path_starts_with path) matcher.denied_roots
   || List.exists (fun pattern -> glob_match pattern path) matcher.deny_globs
 
+(* has_denied_read_restrictions / has_root_access
+   (permissions.rs): inherited-metadata boundaries are not
+   denied-read restrictions, and root access is the
+   Special Root entry only -- an explicit "/" path entry
+   is not full-disk access (unit-test round 2:
+   identical_unrestricted_and_disabled_profiles). *)
 let has_denied_read_restrictions (policy : Models.file_system_sandbox_policy) =
-  List.exists
-    (fun (e : Models.file_system_sandbox_entry) ->
-      e.entry_access = Models.Access_deny)
-    policy.fs_entries
+  policy.fs_kind = Models.Fs_kind_restricted
+  && List.exists
+       (fun (e : Models.file_system_sandbox_entry) ->
+         e.entry_access = Models.Access_deny
+         && Models.fs_entry_inherited_metadata_source e = None)
+       policy.fs_entries
 
-let has_root_access ctx policy predicate =
-  List.exists
-    (fun (root, access) -> root = "/" && predicate access)
-    (resolved_entries ctx policy)
+let has_root_access _ctx policy predicate =
+  policy.Models.fs_kind = Models.Fs_kind_restricted
+  && List.exists
+       (fun (e : Models.file_system_sandbox_entry) ->
+         e.entry_path = Models.Fs_special Models.Special_root
+         && predicate e.entry_access)
+       policy.fs_entries
 
 let has_full_disk_read_access ctx (policy : Models.file_system_sandbox_policy) =
   match policy.fs_kind with
@@ -1779,12 +1790,31 @@ let has_full_disk_read_access ctx (policy : Models.file_system_sandbox_policy) =
       has_root_access ctx policy Models.access_can_read
       && not (has_denied_read_restrictions policy)
 
-let has_write_narrowing_entries ctx (policy : Models.file_system_sandbox_policy) =
-  List.exists
-    (fun (root, access) ->
-      root <> "/" && not (Models.access_can_write access))
-    (resolved_entries ctx policy)
-  || has_denied_read_restrictions policy
+let has_write_narrowing_entries _ctx (policy : Models.file_system_sandbox_policy) =
+  let same_target_write_override (entry : Models.file_system_sandbox_entry) =
+    List.exists
+      (fun (candidate : Models.file_system_sandbox_entry) ->
+        Models.access_can_write candidate.entry_access
+        && Models.access_precedence candidate.entry_access
+           > Models.access_precedence entry.entry_access
+        && candidate.entry_path = entry.entry_path)
+      policy.fs_entries
+  in
+  policy.fs_kind = Models.Fs_kind_restricted
+  && List.exists
+       (fun (e : Models.file_system_sandbox_entry) ->
+         if Models.access_can_write e.entry_access then false
+         else
+           match e.entry_path with
+           | Models.Fs_path _ -> not (same_target_write_override e)
+           | Models.Fs_glob_pattern _ -> true
+           | Models.Fs_special value -> (
+               match value with
+               | Models.Special_root -> e.entry_access = Models.Access_deny
+               | Models.Special_inherited_metadata _ -> true
+               | Models.Special_minimal | Models.Special_unknown _ -> false
+               | _ -> not (same_target_write_override e)))
+       policy.fs_entries
 
 let has_full_disk_write_access ctx (policy : Models.file_system_sandbox_policy) =
   match policy.fs_kind with
@@ -2039,11 +2069,118 @@ let effective_access ctx policy path =
       else if can_read_path ctx policy path then Models.Access_read
       else Models.Access_deny
 
-(* Full intersection: external/platform-default/project-roots/glob
-   rejections with upstream wording; network AND; shared :minimal and
-   :tmpdir handling; deny union; per-path effective-access intersection
-   over the union of entry paths + protected metadata children of
-   writable roots; inherited-metadata boundaries preserved. *)
+(* Full intersection (permission_profile_intersection.rs,
+   unit-test round 2 transcription): normalize both
+   policies to physical paths (mutable symlink aliases
+   canonicalized, symlinked restrictions rejected,
+   metadata-link reads kept literal), reject optional
+   non-metadata permissions and invalid deny globs,
+   bind a shared :slash_tmp to its physical root while
+   keeping temp provenance boundaries, collect metadata
+   sources so dropping a project cannot seal siblings or
+   expose link targets, then per-path effective-access
+   intersection over entry paths + protected metadata
+   children of writable entries.  Unsupported shapes
+   fail closed with upstream wording. *)
+
+let intersection_is_symlink path =
+  match Unix.lstat path with
+  | stats -> stats.Unix.st_kind = Unix.S_LNK
+  | exception Unix.Unix_error _ -> false
+
+let intersection_path_exists path =
+  match Unix.lstat path with
+  | _ -> true
+  | exception Unix.Unix_error _ -> false
+
+let rec intersection_resolve_symlink_chain path hops =
+  if hops > 40 then Error "Too many levels of symbolic links"
+  else
+    match Unix.readlink path with
+    | target ->
+        let resolved =
+          if String.length target > 0 && target.[0] = '/' then target
+          else path_join (Filename.dirname path) target
+        in
+        intersection_resolve_symlink_chain (normalize_path resolved)
+          (hops + 1)
+    | exception Unix.Unix_error (Unix.EINVAL, _, _) -> Ok path
+    | exception Unix.Unix_error (Unix.ENOENT, _, _) -> Ok path
+    | exception Unix.Unix_error (err, _, _) ->
+        Error (Unix.error_message err)
+
+let intersection_canonicalize path =
+  if not (intersection_path_exists path) then
+    Error "No such file or directory"
+  else
+    let absolute = normalize_path path in
+    let parts =
+      String.split_on_char '/' absolute
+      |> List.filter (fun p -> p <> "")
+    in
+    let rec go prefix = function
+      | [] -> Ok (if prefix = "" then "/" else prefix)
+      | part :: rest -> (
+          let candidate = prefix ^ "/" ^ part in
+          match intersection_resolve_symlink_chain candidate 0 with
+          | Error e -> Error e
+          | Ok resolved -> go resolved rest)
+    in
+    go "" parts
+
+let intersection_ancestors path =
+  let rec go p =
+    p :: (match path_parent p with Some parent -> go parent | None -> [])
+  in
+  go (normalize_path path)
+
+let intersection_should_preserve_logical logical =
+  List.exists
+    (fun ancestor ->
+      intersection_is_symlink ancestor
+      &&
+      match path_parent ancestor with
+      | Some parent -> path_parent parent <> None
+      | None -> false)
+    (intersection_ancestors logical)
+
+let intersection_canonicalize_preserving path =
+  let logical = normalize_path path in
+  match intersection_canonicalize logical with
+  | Ok canonical
+    when intersection_should_preserve_logical logical
+         && canonical <> logical ->
+      Ok logical
+  | Ok canonical -> Ok canonical
+  | Error _ -> Ok logical
+
+let intersection_physical_path path =
+  let path = normalize_path path in
+  let rec go = function
+    | [] -> Error (Intersection_unsupported_path path)
+    | ancestor :: rest -> (
+        match intersection_canonicalize ancestor with
+        | Error _ -> go rest
+        | Ok physical ->
+            if ancestor = path then Ok physical
+            else if ancestor = "/" then
+              Ok
+                (path_join physical
+                   (String.sub path 1 (String.length path - 1)))
+            else
+              Ok
+                (path_join physical
+                   (String.sub path
+                      (String.length ancestor + 1)
+                      (String.length path - String.length ancestor - 1))))
+  in
+  go (intersection_ancestors path)
+
+let intersection_is_metadata_name path =
+  List.mem (path_basename path) protected_metadata_path_names_full
+
+let intersection_slash_tmp_root () = intersection_physical_path "/tmp"
+
 let intersect_permission_profiles ~cwd authority requested =
   let open Models in
   let ctx =
@@ -2066,11 +2203,13 @@ let intersect_permission_profiles ~cwd authority requested =
           | Ok () -> (
               match e.entry_path with
               | Fs_path path ->
-                  if String.length path > 0 && path.[0] = '/' then Ok ()
+                  let native = entry_path_native_string path in
+                  if String.length native > 0 && native.[0] = '/' then
+                    Ok ()
                   else
                     Error
                       (Intersection_unsupported_path
-                         ("path is not absolute: " ^ path))
+                         ("path is not absolute: " ^ native))
               | Fs_special (Special_project_roots _) ->
                   Error
                     (Intersection_unsupported_path
@@ -2082,20 +2221,18 @@ let intersect_permission_profiles ~cwd authority requested =
                           (String.length project_roots_glob_pattern_prefix)
                         = project_roots_glob_pattern_prefix ->
                   Error (Intersection_unsupported_path pattern)
-              | Fs_glob_pattern pattern
-                when e.entry_access <> Access_deny
-                     || Models.fs_entry_skips_missing e ->
-                  Error
-                    (Intersection_unsupported_path
-                       ("glob permissions: " ^ pattern))
               | _ -> Ok ()))
         (Ok ()) policy.fs_entries
     in
     match validate authority, validate requested with
     | Error e, _ | _, Error e -> Error e
     | Ok (), Ok () ->
-        let authority_policy = permission_profile_file_system_policy authority in
-        let requested_policy = permission_profile_file_system_policy requested in
+        let authority_policy0 =
+          permission_profile_file_system_policy authority
+        in
+        let requested_policy0 =
+          permission_profile_file_system_policy requested
+        in
         let network =
           if network_is_enabled (permission_profile_network_policy authority)
              && network_is_enabled (permission_profile_network_policy requested)
@@ -2104,31 +2241,23 @@ let intersect_permission_profiles ~cwd authority requested =
         in
         if authority = Permission_disabled && requested = Permission_disabled
         then Ok Permission_disabled
-        else if authority_policy = requested_policy then
-          Ok (permission_profile_from_runtime_permissions authority_policy network)
-        else if authority_policy.fs_kind = Fs_kind_unrestricted then
-          Ok (permission_profile_from_runtime_permissions requested_policy network)
-        else if requested_policy.fs_kind = Fs_kind_unrestricted then
-          Ok (permission_profile_from_runtime_permissions authority_policy network)
-        else if include_platform_defaults ctx authority_policy
-                || include_platform_defaults ctx requested_policy
-                || List.exists
-                     (fun (e : file_system_sandbox_entry) ->
-                       e.entry_path = Fs_special Special_minimal)
-                     (authority_policy.fs_entries @ requested_policy.fs_entries)
-                   && not
-                        (List.mem
-                           (fs_entry (Fs_special Special_minimal) Access_read)
-                           authority_policy.fs_entries
-                         && List.mem
-                              (fs_entry (Fs_special Special_minimal) Access_read)
-                              requested_policy.fs_entries)
-        then Error Intersection_platform_defaults
+        else if authority_policy0 = requested_policy0 then
+          Ok
+            (permission_profile_from_runtime_permissions authority_policy0
+               network)
+        else if authority_policy0.fs_kind = Fs_kind_unrestricted then
+          Ok
+            (permission_profile_from_runtime_permissions requested_policy0
+               network)
+        else if requested_policy0.fs_kind = Fs_kind_unrestricted then
+          Ok
+            (permission_profile_from_runtime_permissions authority_policy0
+               network)
         else
           let minimal = fs_entry (Fs_special Special_minimal) Access_read in
           let shared_defaults =
-            List.mem minimal authority_policy.fs_entries
-            && List.mem minimal requested_policy.fs_entries
+            List.mem minimal authority_policy0.fs_entries
+            && List.mem minimal requested_policy0.fs_entries
           in
           let boundaries = ref [] in
           let strip policy =
@@ -2144,160 +2273,620 @@ let intersect_permission_profiles ~cwd authority requested =
                     | None -> not (shared_defaults && e = minimal))
                   policy.fs_entries }
           in
-          let authority_policy = strip authority_policy in
-          let requested_policy = strip requested_policy in
-          let tmpdir_path = Fs_special Special_tmpdir in
-          let temp_entries policy =
-            List.filter
-              (fun (e : file_system_sandbox_entry) -> e.entry_path = tmpdir_path)
-              policy.fs_entries
+          let normalize_policy policy =
+            if include_platform_defaults ctx policy then
+              Error Intersection_platform_defaults
+            else
+              let rec go acc = function
+                | [] -> Ok { policy with fs_entries = List.rev acc }
+                | (e : file_system_sandbox_entry) :: rest -> (
+                    match e.entry_path with
+                    | Fs_path raw -> (
+                        let path = normalize_path (entry_path_native_string raw) in
+                        let metadata_link =
+                          if
+                            e.entry_access = Access_read
+                            && intersection_is_metadata_name path
+                            && intersection_is_symlink path
+                          then
+                            match path_parent path with
+                            | Some parent -> (
+                                match intersection_canonicalize parent with
+                                | Ok physical
+                                  when intersection_canonicalize_preserving
+                                         parent
+                                       = Ok physical ->
+                                    Some
+                                      (path_join physical
+                                         (path_basename path))
+                                | _ -> None)
+                            | None -> None
+                          else None
+                        in
+                        match metadata_link with
+                        | Some literal ->
+                            go
+                              ({ e with entry_path = Fs_path literal } :: acc)
+                              rest
+                        | None -> (
+                            let physical_result =
+                              if
+                                access_can_write e.entry_access
+                                || (e.entry_access = Access_read
+                                    && not (fs_entry_skips_missing e)
+                                    && intersection_path_exists path)
+                              then
+                                match intersection_canonicalize path with
+                                | Ok physical -> Ok physical
+                                | Error err ->
+                                    Error
+                                      (Intersection_unsupported_path
+                                         (path ^ ": " ^ err))
+                              else intersection_physical_path path
+                            in
+                            match physical_result with
+                            | Error err -> Error err
+                            | Ok physical ->
+                                let logical =
+                                  List.find_map
+                                    (fun ancestor ->
+                                      if
+                                        not
+                                          (intersection_path_exists ancestor)
+                                      then None
+                                      else
+                                        match
+                                          intersection_canonicalize_preserving
+                                            ancestor
+                                        with
+                                        | Error _ -> None
+                                        | Ok preserved ->
+                                            if ancestor = path then
+                                              Some preserved
+                                            else if ancestor = "/" then
+                                              Some
+                                                (path_join preserved
+                                                   (String.sub path 1
+                                                      (String.length path
+                                                       - 1)))
+                                            else
+                                              Some
+                                                (path_join preserved
+                                                   (String.sub path
+                                                      (String.length ancestor
+                                                       + 1)
+                                                      (String.length path
+                                                       - String.length
+                                                           ancestor
+                                                       - 1))))
+                                    (intersection_ancestors path)
+                                in
+                                if
+                                  (not (access_can_write e.entry_access))
+                                  && logical <> Some physical
+                                then
+                                  Error
+                                    (Intersection_unsupported_path
+                                       ("symlinked restriction: " ^ path))
+                                else
+                                  go
+                                    ({ e with entry_path = Fs_path physical }
+                                     :: acc)
+                                    rest))
+                    | Fs_glob_pattern pattern
+                      when e.entry_access <> Access_deny
+                           || fs_entry_skips_missing e ->
+                        Error
+                          (Intersection_unsupported_path
+                             ("glob permissions: " ^ pattern))
+                    | Fs_glob_pattern _ -> go (e :: acc) rest
+                    | Fs_special (Special_root | Special_tmpdir) ->
+                        go (e :: acc) rest
+                    | Fs_special Special_slash_tmp ->
+                        if access_can_write e.entry_access then
+                          go (e :: acc) rest
+                        else (
+                          match intersection_slash_tmp_root () with
+                          | Error err -> Error err
+                          | Ok root ->
+                              go
+                                ({ e with entry_path = Fs_path root } :: acc)
+                                rest)
+                    | Fs_special Special_minimal ->
+                        Error Intersection_platform_defaults
+                    | Fs_special _ ->
+                        Error
+                          (Intersection_unsupported_path
+                             "unsupported special permission path"))
+              in
+              go [] policy.fs_entries
           in
-          let common_temp =
-            match (temp_entries authority_policy, temp_entries requested_policy) with
-            | [ left ], [ right ]
-              when access_can_write left.entry_access
-                   && access_can_write right.entry_access
-                   && not (fs_entry_skips_missing left)
-                   && not (fs_entry_skips_missing right) ->
-                Ok (Some (fs_entry tmpdir_path left.entry_access))
-            | [], [] -> Ok None
-            | [ entry ], [] | [], [ entry ]
-              when access_can_write entry.entry_access
-                   && not (fs_entry_skips_missing entry) ->
-                Ok None
-            | _ ->
-                Error
-                  (Intersection_unsupported_path
-                     ":tmpdir restrictions require executor-local bindings")
-          in
-          (match common_temp with
-           | Error e -> Error e
-           | Ok common_temp ->
-               let strip_tmp policy =
-                 { policy with
-                   fs_entries =
-                     List.filter
-                       (fun (e : file_system_sandbox_entry) ->
-                         e.entry_path <> tmpdir_path)
-                       policy.fs_entries }
+          (match
+             ( normalize_policy (strip authority_policy0),
+               normalize_policy (strip requested_policy0) )
+           with
+           | Error e, _ | _, Error e -> Error e
+           | Ok authority_policy, Ok requested_policy ->
+               let tmpdir_path = Fs_special Special_tmpdir in
+               let temp_entries policy =
+                 List.filter
+                   (fun (e : file_system_sandbox_entry) ->
+                     e.entry_path = tmpdir_path)
+                   policy.fs_entries
                in
-               let authority_policy = strip_tmp authority_policy in
-               let requested_policy = strip_tmp requested_policy in
-               let denies =
-                 (authority_policy.fs_entries @ requested_policy.fs_entries)
-                 |> List.filter (fun e -> e.entry_access = Access_deny)
-                 |> List.sort_uniq compare
+               let common_temp =
+                 match
+                   (temp_entries authority_policy, temp_entries requested_policy)
+                 with
+                 | [ left ], [ right ]
+                   when access_can_write left.entry_access
+                        && access_can_write right.entry_access
+                        && not (fs_entry_skips_missing left)
+                        && not (fs_entry_skips_missing right) ->
+                     Ok (Some (fs_entry tmpdir_path left.entry_access))
+                 | [], [] -> Ok None
+                 | [ entry ], [] | [], [ entry ]
+                   when access_can_write entry.entry_access
+                        && not (fs_entry_skips_missing entry) ->
+                     Ok None
+                 | _ ->
+                     Error
+                       (Intersection_unsupported_path
+                          ":tmpdir restrictions require executor-local \
+                           bindings")
                in
-               let glob_depth =
-                 let depths =
-                   List.filter_map
-                     (fun policy ->
-                       if List.exists
+               (match common_temp with
+                | Error e -> Error e
+                | Ok common_temp ->
+                    let strip_tmp policy =
+                      { policy with
+                        fs_entries =
+                          List.filter
                             (fun (e : file_system_sandbox_entry) ->
-                              match e.entry_path with
-                              | Fs_glob_pattern _ -> true
-                              | _ -> false)
-                            policy.fs_entries
-                       then Some policy.glob_scan_max_depth
-                       else None)
-                     [ authority_policy; requested_policy ]
-                 in
-                 match depths with
-                 | [] -> None
-                 | [ d ] -> d
-                 | Some a :: Some b :: _ -> Some (max a b)
-                 | _ -> None
-               in
-               let paths =
-                 let entry_paths policy =
-                   resolved_entries ctx policy |> List.map fst
-                 in
-                 let base =
-                   entry_paths authority_policy @ entry_paths requested_policy
-                 in
-                 let metadata_children =
-                   List.concat_map
-                     (fun policy ->
-                       resolved_entries ctx policy
-                       |> List.filter (fun (_, a) -> access_can_write a)
-                       |> List.concat_map (fun (root, _) ->
-                              List.filter_map
-                                (fun name ->
-                                  let child = path_join root name in
-                                  if can_write_path ctx policy child then None
-                                  else Some child)
-                                protected_metadata_path_names_full))
-                     [ authority_policy; requested_policy ]
-                 in
-                 List.sort_uniq
-                   (fun a b ->
-                     match compare (path_depth a) (path_depth b) with
-                     | 0 -> String.compare a b
-                     | c -> c)
-                   (base @ metadata_children)
-               in
-               let intersection =
-                 ref
-                   { fs_kind = Fs_kind_restricted;
-                     glob_scan_max_depth = glob_depth;
-                     fs_entries = denies }
-               in
-               List.iter
-                 (fun path ->
-                   let left = effective_access ctx authority_policy path in
-                   let right = effective_access ctx requested_policy path in
-                   let access = intersect_access left right in
-                   let current = effective_access ctx !intersection path in
-                   let required_restriction =
-                     List.exists
-                       (fun policy ->
-                         List.exists
-                           (fun (e : file_system_sandbox_entry) ->
-                             (not (fs_entry_skips_missing e))
-                             && (not (access_can_write e.entry_access))
-                             && List.mem path
-                                  (match e.entry_path with
-                                   | Fs_path p -> [ normalize_path p ]
-                                   | Fs_special sp -> resolve_special_path ctx sp
-                                   | Fs_glob_pattern _ -> []))
-                           policy.fs_entries)
-                       [ authority_policy; requested_policy ]
-                   in
-                   if access = current && not required_restriction then ()
-                   else
-                     let entry_path =
-                       if path = "/" then Fs_special Special_root
-                       else Fs_path path
-                     in
-                     let entry = fs_entry entry_path access in
-                     if not (List.mem entry !intersection.fs_entries) then
-                       intersection :=
-                         { !intersection with
-                           fs_entries = !intersection.fs_entries @ [ entry ] })
-                 paths;
-               let entries = !intersection.fs_entries in
-               let entries =
-                 if shared_defaults then entries @ [ minimal ] else entries
-               in
-               let entries =
-                 match common_temp with
-                 | Some temp -> entries @ [ temp ]
-                 | None -> entries
-               in
-               let entries =
-                 entries
-                 @ List.map
-                     (fun source ->
-                       fs_entry
-                         (Fs_special
-                            (Special_inherited_metadata { source }))
-                         Access_deny)
-                     (List.sort_uniq String.compare !boundaries)
-               in
-               Ok
-                 (permission_profile_from_runtime_permissions
-                    { !intersection with fs_entries = entries }
-                    network))
+                              e.entry_path <> tmpdir_path)
+                            policy.fs_entries }
+                    in
+                    let authority_policy = strip_tmp authority_policy in
+                    let requested_policy = strip_tmp requested_policy in
+                    let deny_matcher policy =
+                      match
+                        prepare_read_deny_matcher_with_behavior
+                          Invalid_glob_return_error ctx policy
+                      with
+                      | Ok matcher -> Ok matcher
+                      | Error message ->
+                          Error (Intersection_unsupported_path message)
+                    in
+                    (match
+                       (deny_matcher authority_policy, deny_matcher requested_policy)
+                     with
+                     | Error e, _ | _, Error e -> Error e
+                     | Ok authority_denies, Ok requested_denies ->
+                         let slash_tmp =
+                           fs_entry (Fs_special Special_slash_tmp) Access_write
+                         in
+                         let shared_tmp =
+                           ( List.mem slash_tmp authority_policy.fs_entries,
+                             List.mem slash_tmp requested_policy.fs_entries )
+                         in
+                         let tmp_root =
+                           if fst shared_tmp || snd shared_tmp then
+                             match intersection_slash_tmp_root () with
+                             | Ok root -> Some root
+                             | Error _ -> None
+                           else None
+                         in
+                         let literal_tmp =
+                           Option.map
+                             (fun root -> fs_entry (Fs_path root) Access_write)
+                             tmp_root
+                         in
+                         let explicit_tmp = ref false in
+                         let unrestricted_reads =
+                           has_full_disk_read_access ctx authority_policy
+                           && has_full_disk_read_access ctx requested_policy
+                         in
+                         let paths = ref [] in
+                         let denies = ref [] in
+                         let glob_depth = ref None in
+                         let glob_depth_seen = ref false in
+                         let metadata_sources = ref [] in
+                         let entry_path (e : file_system_sandbox_entry) =
+                           match e.entry_path with
+                           | Fs_path path ->
+                               Some (normalize_path (entry_path_native_string path))
+                           | Fs_special Special_root -> Some "/"
+                           | Fs_special (Special_tmpdir | Special_slash_tmp) ->
+                               None
+                           | Fs_special _ -> None
+                           | Fs_glob_pattern _ -> None
+                         in
+                         let collect policy =
+                           let full_read =
+                             has_full_disk_read_access ctx policy
+                           in
+                           let policy =
+                             match literal_tmp with
+                             | Some literal ->
+                                 if List.mem literal policy.fs_entries then
+                                   explicit_tmp := true;
+                                 { policy with
+                                   fs_entries =
+                                     List.map
+                                       (fun e ->
+                                         if e = slash_tmp then literal else e)
+                                       policy.fs_entries }
+                             | None -> policy
+                           in
+                           let rec go = function
+                             | [] -> Ok policy
+                             | (e : file_system_sandbox_entry) :: rest ->
+                                 if
+                                   e.entry_access = Access_deny
+                                   && not (List.mem e !denies)
+                                 then denies := e :: !denies;
+                                 (match e.entry_path with
+                                  | Fs_glob_pattern _ ->
+                                      glob_depth :=
+                                        Some
+                                          (match !glob_depth with
+                                           | None when not !glob_depth_seen ->
+                                               policy.glob_scan_max_depth
+                                           | Some (Some previous) -> (
+                                               match policy.glob_scan_max_depth with
+                                               | Some depth ->
+                                                   Some (max previous depth)
+                                               | None -> None)
+                                           | _ -> None);
+                                      glob_depth_seen := true
+                                  | _ -> ());
+                                 (match entry_path e with
+                                  | None -> go rest
+                                  | Some path ->
+                                      if
+                                        access_can_write e.entry_access
+                                        && path_parent path <> None
+                                      then
+                                        List.iter
+                                          (fun name ->
+                                            let source = path_join path name in
+                                            if
+                                              not
+                                                (can_write_path ctx policy
+                                                   source)
+                                            then begin
+                                              if
+                                                not
+                                                  (List.mem source
+                                                     !metadata_sources)
+                                              then
+                                                metadata_sources :=
+                                                  source
+                                                  :: !metadata_sources;
+                                              paths := source :: !paths
+                                            end)
+                                          protected_metadata_path_names_full;
+                                      let read = e.entry_access = Access_read in
+                                      let metadata =
+                                        read
+                                        && intersection_is_metadata_name path
+                                      in
+                                      let source =
+                                        metadata
+                                        && (intersection_is_symlink path
+                                            || (fs_entry_skips_missing e
+                                                &&
+                                                match path_parent path with
+                                                | Some parent ->
+                                                    can_read_path ctx policy
+                                                      parent
+                                                | None -> false))
+                                      in
+                                      let inherited =
+                                        source || (metadata && full_read)
+                                        || (read && unrestricted_reads)
+                                      in
+                                      if source then begin
+                                        if
+                                          not
+                                            (List.mem path !metadata_sources)
+                                        then
+                                          metadata_sources :=
+                                            path :: !metadata_sources
+                                      end;
+                                      let optional_allowed =
+                                        inherited
+                                        || (read
+                                            && intersection_path_exists path
+                                            &&
+                                            match e.entry_path with
+                                            | Fs_path _ -> true
+                                            | _ -> false)
+                                        || (e.entry_access = Access_read
+                                            &&
+                                            match path_parent path with
+                                            | Some parent ->
+                                                intersection_is_metadata_name
+                                                  path
+                                                && List.exists
+                                                     (fun
+                                                        (w :
+                                                          file_system_sandbox_entry)
+                                                       ->
+                                                       access_can_write
+                                                         w.entry_access
+                                                       && entry_path w
+                                                          = Some parent)
+                                                     policy.fs_entries
+                                            | None -> false)
+                                      in
+                                      if
+                                        fs_entry_skips_missing e
+                                        && not optional_allowed
+                                      then
+                                        Error
+                                          (Intersection_unsupported_path
+                                             "non-metadata optional \
+                                              permissions")
+                                      else begin
+                                        paths := path :: !paths;
+                                        go rest
+                                      end)
+                           in
+                           go policy.fs_entries
+                         in
+                         (match
+                            (collect authority_policy, collect requested_policy)
+                          with
+                          | Error e, _ | _, Error e -> Error e
+                          | Ok authority_policy, Ok requested_policy ->
+                              let sorted_paths =
+                                List.sort_uniq
+                                  (fun a b ->
+                                    match compare (path_depth a) (path_depth b) with
+                                    | 0 -> String.compare a b
+                                    | c -> c)
+                                  !paths
+                              in
+                              let sorted_denies =
+                                List.sort
+                                  (fun a b -> compare a.entry_path b.entry_path)
+                                  !denies
+                              in
+                              let intersection =
+                                ref
+                                  { fs_kind = Fs_kind_restricted;
+                                    glob_scan_max_depth =
+                                      (match !glob_depth with
+                                       | Some depth -> depth
+                                       | None -> None);
+                                    fs_entries = sorted_denies }
+                              in
+                              let intersection_denies =
+                                match deny_matcher !intersection with
+                                | Ok matcher -> matcher
+                                | Error _ ->
+                                    { denied_roots = []; deny_globs = [];
+                                      invalid_pattern = true }
+                              in
+                              let effective policy matcher path =
+                                if read_deny_matcher_matches matcher path then
+                                  Access_deny
+                                else if can_write_path ctx policy path then
+                                  Access_write
+                                else if can_read_path ctx policy path then
+                                  Access_read
+                                else Access_deny
+                              in
+                              let retained_writes = ref [] in
+                              let failure = ref None in
+                              List.iter
+                                (fun path ->
+                                  if !failure = None then begin
+                                    let left =
+                                      effective authority_policy
+                                        authority_denies path
+                                    in
+                                    let right =
+                                      effective requested_policy
+                                        requested_denies path
+                                    in
+                                    let access = intersect_access left right in
+                                    let current =
+                                      effective !intersection
+                                        intersection_denies path
+                                    in
+                                    let optional_metadata =
+                                      List.exists
+                                        (fun policy ->
+                                          List.exists
+                                            (fun
+                                              (e : file_system_sandbox_entry) ->
+                                              fs_entry_skips_missing e
+                                              && entry_path e = Some path)
+                                            policy.fs_entries)
+                                        [ authority_policy; requested_policy ]
+                                    in
+                                    let required_restriction =
+                                      List.exists
+                                        (fun policy ->
+                                          List.exists
+                                            (fun
+                                              (e : file_system_sandbox_entry) ->
+                                              (not (fs_entry_skips_missing e))
+                                              && not
+                                                   (access_can_write
+                                                      e.entry_access)
+                                              && entry_path e = Some path)
+                                            policy.fs_entries)
+                                        [ authority_policy; requested_policy ]
+                                    in
+                                    let skip = ref false in
+                                    if List.mem path !metadata_sources then begin
+                                      (match path_parent path with
+                                       | Some parent
+                                         when List.mem parent
+                                                !retained_writes ->
+                                           ()
+                                       | _ ->
+                                           if
+                                             not
+                                               (List.mem path !boundaries)
+                                           then
+                                             boundaries :=
+                                               path :: !boundaries);
+                                      if
+                                        (not required_restriction)
+                                        && access_can_read current
+                                        && access = Access_read
+                                      then skip := true
+                                      else if
+                                        access = Access_read
+                                        && not unrestricted_reads
+                                        && intersection_is_symlink path
+                                      then
+                                        match intersection_canonicalize path with
+                                        | Error err ->
+                                            failure :=
+                                              Some
+                                                (Intersection_unsupported_path
+                                                   err)
+                                        | Ok target ->
+                                            if
+                                              (not
+                                                 (access_can_read
+                                                    (effective authority_policy
+                                                       authority_denies target)))
+                                              || not
+                                                   (access_can_read
+                                                      (effective
+                                                         requested_policy
+                                                         requested_denies
+                                                         target))
+                                            then
+                                              failure :=
+                                                Some
+                                                  (Intersection_unsupported_path
+                                                     ("metadata link escapes \
+                                                       readable roots: "
+                                                      ^ path))
+                                    end;
+                                    let keep_tmp =
+                                      shared_tmp = (true, true)
+                                      && access_can_write access
+                                      && tmp_root = Some path
+                                    in
+                                    if
+                                      (not !skip) && !failure = None
+                                      && not
+                                           (access = current && not keep_tmp
+                                            && not required_restriction
+                                            && ((not optional_metadata)
+                                                || access = Access_deny
+                                                || common_temp = None))
+                                    then begin
+                                      if
+                                        access_can_write access
+                                        && access <> current
+                                      then
+                                        retained_writes :=
+                                          path :: !retained_writes;
+                                      let entry_path_value =
+                                        if
+                                          path_parent path = None
+                                          && path_starts_with cwd path
+                                          && List.for_all
+                                               (fun policy ->
+                                                 List.exists
+                                                   (fun
+                                                     (e :
+                                                       file_system_sandbox_entry)
+                                                     ->
+                                                     e.entry_path
+                                                     = Fs_special Special_root)
+                                                   policy.fs_entries)
+                                               [ authority_policy;
+                                                 requested_policy ]
+                                        then Fs_special Special_root
+                                        else Fs_path path
+                                      in
+                                      let entry =
+                                        if
+                                          optional_metadata
+                                          && not required_restriction
+                                          && access = Access_read
+                                        then
+                                          fs_entry_skip_missing
+                                            entry_path_value access
+                                        else fs_entry entry_path_value access
+                                      in
+                                      if
+                                        not
+                                          (List.mem entry
+                                             !intersection.fs_entries)
+                                      then
+                                        intersection :=
+                                          { !intersection with
+                                            fs_entries =
+                                              !intersection.fs_entries
+                                              @ [ entry ] }
+                                    end
+                                  end)
+                                sorted_paths;
+                              (match !failure with
+                               | Some e -> Error e
+                               | None ->
+                                   let entries = !intersection.fs_entries in
+                                   let entries =
+                                     if
+                                       shared_tmp = (true, true)
+                                       &&
+                                       match (literal_tmp, tmp_root) with
+                                       | Some literal, Some root ->
+                                           root = "/tmp"
+                                           && List.mem literal entries
+                                       | _ -> false
+                                     then
+                                       match literal_tmp with
+                                       | Some literal ->
+                                           if !explicit_tmp then
+                                             entries @ [ slash_tmp ]
+                                           else
+                                             List.map
+                                               (fun e ->
+                                                 if e = literal then slash_tmp
+                                                 else e)
+                                               entries
+                                       | None -> entries
+                                     else entries
+                                   in
+                                   let entries =
+                                     if shared_defaults then
+                                       entries @ [ minimal ]
+                                     else entries
+                                   in
+                                   let entries =
+                                     match common_temp with
+                                     | Some temp -> entries @ [ temp ]
+                                     | None -> entries
+                                   in
+                                   let entries =
+                                     entries
+                                     @ List.map
+                                         (fun source ->
+                                           fs_entry
+                                             (Fs_special
+                                                (Special_inherited_metadata
+                                                   { source }))
+                                             Access_deny)
+                                         (List.sort_uniq String.compare
+                                            !boundaries)
+                                   in
+                                   Ok
+                                     (permission_profile_from_runtime_permissions
+                                        { !intersection with
+                                          fs_entries = entries }
+                                        network))))))
 
 (* items.rs / items/display.rs: TurnItem display text (subset with
    upstream wording for command/file-change/mcp summaries) *)

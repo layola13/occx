@@ -4099,6 +4099,23 @@ let () =
   check "unit transcription check count"
     (Codex_protocol.Codex_protocol_unit_transcription_probes.check_count
      = 36);
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcription round2: " ^ name) ok)
+    Codex_protocol.Codex_error_intersection_unit_transcription_probes
+    .checks;
+  check "unit transcription round2 transcribed case count"
+    (Codex_protocol.Codex_error_intersection_unit_transcription_probes
+     .transcribed_case_count
+     = 50);
+  check "unit transcription round2 blocked case count"
+    (Codex_protocol.Codex_error_intersection_unit_transcription_probes
+     .blocked_case_count
+     = 1);
+  check "unit transcription round2 check count"
+    (Codex_protocol.Codex_error_intersection_unit_transcription_probes
+     .check_count
+     = 50);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry
