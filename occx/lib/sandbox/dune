@@ -142,7 +142,8 @@
   codex_proxy_connection_lifecycle_boundary_semantics
   codex_proxy_tunnel_upstream_remote_boundary_semantics
   codex_proxy_state_attribution_secret_boundary_semantics
-  codex_proxy_managed_ca_blocked_response_boundary_semantics)
+  codex_proxy_managed_ca_blocked_response_boundary_semantics
+  codex_proxy_standalone_entry_execution_scope_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

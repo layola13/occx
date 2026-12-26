@@ -97,50 +97,125 @@ let parse_ipv4 text =
        | _ -> None)
   | _ -> None
 
+(* Rust Ipv6Addr parse: 8 hex groups, one "::" compression,
+   optional trailing embedded IPv4.  Round 82: the earlier copy
+   accepted any colon-bearing string as an IPv6 literal and
+   only two spellings of ::1 as loopback. *)
+let parse_ipv6_groups text =
+  let group part =
+    if part = "" || String.length part > 4 then None
+    else
+      let rec go i acc =
+        if i = String.length part then Some acc
+        else
+          let c = part.[i] in
+          let digit =
+            if c >= '0' && c <= '9' then Char.code c - Char.code '0'
+            else if c >= 'a' && c <= 'f' then
+              Char.code c - Char.code 'a' + 10
+            else if c >= 'A' && c <= 'F' then
+              Char.code c - Char.code 'A' + 10
+            else -1
+          in
+          if digit < 0 then None else go (i + 1) ((acc * 16) + digit)
+      in
+      go 0 0
+  in
+  let parse_side side =
+    if side = "" then Some []
+    else
+      let parts = String.split_on_char ':' side in
+      let rec go acc = function
+        | [] -> Some (List.rev acc)
+        | [ last ] when String.contains last '.' -> (
+            match parse_ipv4 last with
+            | Some (a, b, c, d) ->
+                Some (List.rev acc @ [ (a * 256) + b; (c * 256) + d ])
+            | None -> None)
+        | part :: rest -> (
+            match group part with
+            | Some value -> go (value :: acc) rest
+            | None -> None)
+      in
+      go [] parts
+  in
+  let rec find_double_colon i =
+    if i + 1 >= String.length text then None
+    else if text.[i] = ':' && text.[i + 1] = ':' then Some i
+    else find_double_colon (i + 1)
+  in
+  match find_double_colon 0 with
+  | Some index ->
+      let left = String.sub text 0 index in
+      let right =
+        String.sub text (index + 2) (String.length text - index - 2)
+      in
+      if String.contains right ':' && find_double_colon (index + 2) <> None
+      then None
+      else
+        (match (parse_side left, parse_side right) with
+         | Some l, Some r ->
+             let missing = 8 - List.length l - List.length r in
+             if missing < 1 then None
+             else Some (l @ List.init missing (fun _ -> 0) @ r)
+         | _ -> None)
+  | None -> (
+      match parse_side text with
+      | Some groups when List.length groups = 8 -> Some groups
+      | _ -> None)
+
 let is_loopback_ip ip =
   match parse_ipv4 ip with
   | Some (127, _, _, _) -> true
   | Some _ -> false
-  | None ->
-      let lower = String.lowercase_ascii ip in
-      lower = "::1" || lower = "0:0:0:0:0:0:0:1"
+  | None -> parse_ipv6_groups ip = Some [ 0; 0; 0; 0; 0; 0; 0; 1 ]
+
+(* Rust u16 FromStr: optional leading '+', then ASCII digits
+   only.  Round 82: int_of_string_opt also accepted 0x/0o/0b
+   and underscore spellings upstream rejects. *)
+let parse_port text =
+  let digits =
+    if String.length text > 0 && text.[0] = '+' then
+      String.sub text 1 (String.length text - 1)
+    else text
+  in
+  if digits = "" then None
+  else
+    let rec go i acc =
+      if i = String.length digits then Some acc
+      else if digits.[i] < '0' || digits.[i] > '9' then None
+      else
+        let acc = (acc * 10) + (Char.code digits.[i] - Char.code '0') in
+        if acc > 65535 then None else go (i + 1) acc
+    in
+    go 0 0
 
 (* Rust SocketAddr FromStr: "ip:port" or "[ipv6]:port". *)
 let parse_socket_addr value =
   let invalid = Error (Printf.sprintf "invalid socket address: %s" value) in
-  let split_port text =
-    match String.rindex_opt text ':' with
-    | None -> None
-    | Some index ->
-        let port_text =
-          String.sub text (index + 1) (String.length text - index - 1)
-        in
-        if port_text = "" then None
-        else
-          match int_of_string_opt port_text with
-          | Some port when port >= 0 && port <= 65535 ->
-              Some (String.sub text 0 index, port)
-          | _ -> None
-  in
   if String.length value > 0 && value.[0] = '[' then
     match String.index_opt value ']' with
     | Some close
-      when close + 1 < String.length value && value.[close + 1] = ':' ->
+      when close + 1 < String.length value && value.[close + 1] = ':' -> (
         let ip = String.sub value 1 (close - 1) in
         let port_text =
           String.sub value (close + 2) (String.length value - close - 2)
         in
-        (match int_of_string_opt port_text with
-         | Some port
-           when port >= 0 && port <= 65535 && String.contains ip ':' ->
-             Ok { addr_ip = ip; addr_port = port }
-         | _ -> invalid)
+        match (parse_ipv6_groups ip, parse_port port_text) with
+        | Some _, Some port -> Ok { addr_ip = ip; addr_port = port }
+        | _ -> invalid)
     | _ -> invalid
   else
-    match split_port value with
-    | Some (ip, port) when parse_ipv4 ip <> None ->
-        Ok { addr_ip = ip; addr_port = port }
-    | _ -> invalid
+    match String.rindex_opt value ':' with
+    | Some index -> (
+        let ip = String.sub value 0 index in
+        let port_text =
+          String.sub value (index + 1) (String.length value - index - 1)
+        in
+        match (parse_ipv4 ip, parse_port port_text) with
+        | Some _, Some port -> Ok { addr_ip = ip; addr_port = port }
+        | _ -> invalid)
+    | None -> invalid
 
 let parse_loopback_addr value =
   parse_socket_addr value >>= fun addr ->
@@ -483,14 +558,26 @@ let stage_readiness ~local_runtime path socks_enabled =
                 { staging_path; staging_armed = true }
               in
               let bytes = C.json_to_string status in
-              match
-                Unix.write_substring fd bytes 0 (String.length bytes)
-              with
-              | exception Unix.Unix_error (error, _, _) ->
+              (* write_all: a partial write must not publish a
+                 truncated readiness document (round 82). *)
+              let rec write_all offset =
+                if offset >= String.length bytes then Ok ()
+                else
+                  match
+                    Unix.write_substring fd bytes offset
+                      (String.length bytes - offset)
+                  with
+                  | 0 -> Error "failed to write whole buffer"
+                  | written -> write_all (offset + written)
+                  | exception Unix.Unix_error (error, _, _) ->
+                      Error (Unix.error_message error)
+              in
+              match write_all 0 with
+              | Error message ->
                   Unix.close fd;
                   drop_staging staging;
-                  Error (Unix.error_message error)
-              | _written -> (
+                  Error message
+              | Ok () -> (
                   match Unix.fsync fd with
                   | exception Unix.Unix_error (error, _, _) ->
                       Unix.close fd;
@@ -559,13 +646,19 @@ type 'stream peer_credentials = {
 }
 
 let connect_policy ~connect ~peer_cred path =
+  (* Upstream short-circuits: a relative path is refused with
+     the absolute/symlink wording before canonicalize runs
+     (round 82). *)
+  if not (is_absolute_path path) then
+    Error "callback path must be absolute without symlinks"
+  else
   let canonical =
     try Ok (Unix.realpath path)
     with Unix.Unix_error (error, _, _) ->
       Error (Unix.error_message error)
   in
   canonical >>= fun canonical ->
-  if not (is_absolute_path path && canonical = path) then
+  if canonical <> path then
     Error "callback path must be absolute without symlinks"
   else
     let metadata =

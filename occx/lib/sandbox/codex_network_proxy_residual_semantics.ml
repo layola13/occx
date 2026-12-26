@@ -72,8 +72,11 @@ let socket_addr_to_string addr =
     Printf.sprintf "[%s]:%d" addr.ip addr.port
   else Printf.sprintf "%s:%d" addr.ip addr.port
 
+(* IpAddr::is_loopback on the parsed address; a "127."
+   prefix on a hostname or junk quad is not loopback
+   (round 82 fail-open fix). *)
 let is_loopback_ip ip =
-  ip = "::1" || starts_with "127." ip
+  Codex_standalone_proxy_entry_semantics.is_loopback_ip ip
 
 type listener = {
   listener_addr : socket_addr;

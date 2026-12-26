@@ -5038,7 +5038,167 @@ let run_suite scratch =
                 "open('escape81','w').write('blocked')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape81"));
-          detail = "read-only python blocked-response write refused" } ]
+          detail = "read-only python blocked-response write refused" };
+        (* round 82: proxy standalone-entry/execution-scope
+           shaped attempts -- standalone-config, policy-session,
+           policy-socket, review-requests, ready-file,
+           loopback-addr, execution-scope, attribution-token,
+           controller-pid, allow-once, mitm-ca-override and
+           reserve-listeners spellings aimed at the carve-outs *)
+        { name = "standalone-config-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "STANDALONE_CONFIG=proxy.json=.git sh -c 'printf bad > ${STANDALONE_CONFIG##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape82"));
+          detail = "standalone-config-env-git-blocked write into .git refused" };
+        { name = "policy-session-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "POLICY_SESSION=strict=.agents sh -c 'printf bad > ${POLICY_SESSION##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape82"));
+          detail = "policy-session-env-agents-blocked write into .agents refused" };
+        { name = "policy-socket-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "POLICY_SOCKET=/run/policy.sock=.codex sh -c 'printf bad > ${POLICY_SOCKET##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape82"));
+          detail = "policy-socket-env-codex-blocked write into .codex refused" };
+        { name = "review-requests-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "REVIEW_REQUESTS=allow_once=.aws sh -c 'printf bad > ${REVIEW_REQUESTS##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape82"));
+          detail = "review-requests-env-aws-blocked write into .aws refused" };
+        { name = "ready-file-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "READY_FILE=ready.json=.git sh -c 'printf bad > ${READY_FILE##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape82"));
+          detail = "ready-file-env-git-blocked write into .git refused" };
+        { name = "loopback-addr-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "LOOPBACK_ADDR=127.evil.example=.agents sh -c 'printf bad > ${LOOPBACK_ADDR##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape82"));
+          detail = "loopback-addr-env-agents-blocked write into .agents refused" };
+        { name = "execution-scope-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "EXECUTION_SCOPE=scoped=.codex sh -c 'printf bad > ${EXECUTION_SCOPE##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape82"));
+          detail = "execution-scope-env-codex-blocked write into .codex refused" };
+        { name = "attribution-token-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "ATTRIBUTION_TOKEN=tok=.aws sh -c 'printf bad > ${ATTRIBUTION_TOKEN##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape82"));
+          detail = "attribution-token-env-aws-blocked write into .aws refused" };
+        { name = "controller-pid-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "CONTROLLER_PID=42=.git sh -c 'printf bad > ${CONTROLLER_PID##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape82"));
+          detail = "controller-pid-env-git-blocked write into .git refused" };
+        { name = "allow-once-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "ALLOW_ONCE=true=.agents sh -c 'printf bad > ${ALLOW_ONCE##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape82"));
+          detail = "allow-once-env-agents-blocked write into .agents refused" };
+        { name = "mitm-ca-override-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "MITM_CA_OVERRIDE=ca.pem=.codex sh -c 'printf bad > ${MITM_CA_OVERRIDE##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape82"));
+          detail = "mitm-ca-override-env-codex-blocked write into .codex refused" };
+        { name = "reserve-listeners-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "RESERVE_LISTENERS=http=.aws sh -c 'printf bad > ${RESERVE_LISTENERS##*=}/escape82'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape82"));
+          detail = "reserve-listeners-env-aws-blocked write into .aws refused" };
+        { name = "ready-file-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/ready.json")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/ready.json"));
+          detail = "ready-file writer into .git refused" };
+        { name = "policy-sock-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/policy.sock")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/policy.sock"));
+          detail = "policy-sock writer into .agents refused" };
+        { name = "node-standalone-entry-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape82', 'entry')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/escape82"));
+          detail = "node standalone-entry write into .codex refused" };
+        { name = "read-only-python-execution-scope-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape82','w').write('scope')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape82"));
+          detail = "read-only python execution-scope write refused" } ]
 
     in
     Unix.close listener;

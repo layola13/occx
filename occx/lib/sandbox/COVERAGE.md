@@ -9457,3 +9457,60 @@ exe green; selftest 600 checks, all pass (595 + 5 new round-81
 checks), interception probes 495/495 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.  No
 push (integrator).
+
+## Completeness deepening round 82: proxy standalone-entry/execution-scope boundary (2026-12-26)
+
+New
+codex_proxy_standalone_entry_execution_scope_boundary_semantics.ml
+(semantic class name): main.rs + proxy/execution_scope.rs +
+lib.rs re-embodied under upstream names, cross-checking the
+standalone-entry, attribution, connection-lifecycle,
+network-proxy and residual production copies: 52 bodies --
+main 40, execution-scope 10, lib 2.  52 negative/constraint
+probes, all pass; platform_verified = false.  Upstream
+allowances kept exactly, never tightened: a "+80" port
+parses, 127.0.0.2 is loopback, an unscoped
+revoke_credential_files is a no-op, a fallback decider fills
+only an absent one, and review replies other than the exact
+JSON string "allow_once" deny without error.  Registered
+subset: clap help rendering, rama/tokio timing, peer
+credentials and filesystem races enter as host inputs.
+
+Production fail-open deviations fixed: (1) the entry
+parse_socket_addr used int_of_string_opt for the port, so
+"127.0.0.1:0x50" and underscore spellings parsed where Rust
+u16 parsing rejects them, and any colon-bearing string read
+as an IPv6 literal while only two ::1 spellings read as
+loopback; strict port parse plus real IPv6 group parsing.
+(2) is_loopback_ip in the network-proxy and residual copies
+was a "127." prefix, so "127.evil.example" and
+"127.999.1.1" read as loopback for bind clamping, Windows
+managed-loopback warnings and loopback-port export; both
+now parse the address.  (3) stage_readiness ignored the
+write count, so a partial write published a truncated
+readiness document; write_all loop.  (4) connect_policy
+canonicalized before the absolute check, so a relative
+callback path reported the filesystem error instead of the
+absolute-without-symlinks refusal; absolute check first.
+
+Negative interception probes expanded 495 to 511 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+proxy standalone-entry/execution-scope shaped attempts --
+standalone-config/policy-session/policy-socket/review-
+requests/ready-file/loopback-addr/execution-scope/
+attribution-token/controller-pid/allow-once/mitm-ca-
+override/reserve-listeners env spellings, ready-file and
+policy-sock writers, node and read-only python -- on top of
+the round-49..81 four hundred ninety-five.  All 511 blocked
+in this VM; environment-unavailable stays an explicit skip,
+never a pass, and platform_verified stays false.  ococ
+overlap registered only: ococ has no standalone
+network-proxy entry.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox82/tmp dune build -j2
+--build-dir ~/workspace/.build-sandbox-r82 selftest exe
+green; selftest 605 checks, all pass (600 + 5 new round-82
+checks), interception probes 511/511 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

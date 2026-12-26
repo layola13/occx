@@ -224,8 +224,11 @@ let clamp_bind_warning ~name ~addr ~port ~override_setting_name =
      to override)"
     name addr port override_setting_name
 
+(* IpAddr::is_loopback on the parsed address; a "127."
+   prefix on a hostname or junk quad is not loopback
+   (round 82 fail-open fix). *)
 let is_loopback_ip ip =
-  ip = "127.0.0.1" || ip = "::1" || starts_with ip "127."
+  Codex_standalone_proxy_entry_semantics.is_loopback_ip ip
 
 (* clamp_bind_addrs: non-loopback binds clamp to 127.0.0.1 unless the
    override setting allows them. *)
