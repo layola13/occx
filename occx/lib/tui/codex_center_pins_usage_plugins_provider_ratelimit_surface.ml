@@ -253,7 +253,7 @@ let plugin_is_eligible_for_mentions ~installed ~enabled
 let plugin_mention_display_name ~interface_name ~name =
   match interface_name with
   | Some raw ->
-      let trimmed = String.trim raw in
+      let trimmed = Codex_markdown_table_render.trim_whitespace raw in
       if trimmed <> "" then trimmed else name
   | None -> name
 
@@ -261,7 +261,7 @@ let plugin_mention_description ~short_description
     ~marketplace_name =
   let nonempty_trimmed = function
     | Some raw ->
-        let trimmed = String.trim raw in
+        let trimmed = Codex_markdown_table_render.trim_whitespace raw in
         if trimmed <> "" then Some trimmed else None
     | None -> None
   in
@@ -356,7 +356,7 @@ let provider_form_change ~original ~value =
     original |> Option.value ~default:""
     |> String.map (fun c -> if c = '\n' then ' ' else c)
     |> String.split_on_char '\r' |> String.concat ""
-    |> String.trim
+    |> Codex_markdown_table_render.trim_whitespace
   in
   if value <> displayed then Some value else None
 

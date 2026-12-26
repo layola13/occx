@@ -5149,4 +5149,9 @@ let () =
     .app_event_composer_submission_worktree_browser_pin;
   check "app event occurrence census registry pins"
     Codex_app_event_occurrence_census_registry.census_pins_hold;
+  check "render style occurrence analytics spoken artifacts surface"
+    Codex_render_style_occurrence_analytics_palette_to_spoken_artifacts_surface
+    .render_style_analytics_spoken_artifacts_pin;
+  check "render style occurrence census registry pins"
+    Codex_render_style_occurrence_census_registry.census_pins_hold;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

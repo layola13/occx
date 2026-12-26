@@ -8659,3 +8659,57 @@ occurrence composer submission worktree browser surface;
 635 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Render-style occurrence round one, new census (tui line, 2026-12-26)
+
+Completeness deepening round seventy-four.  New caliber
+opened after the AppEvent occurrence census closed, kept
+as its own sequence and not spliced onto the closed
+inline-test, attribute, key-code or AppEvent curves:
+every textual occurrence matching regex
+(?<![A-Za-z0-9_])(Style|Span|Modifier|Color)::([A-Za-z_]+)
+in .rs files under upstream codex-rs/tui (src + tests) at
+52baeae, ordered by path components, then line, then
+column.  Denominator 1,348 occurrences in 218 files
+across 45 kind::head pairs (Color 459, Style 326,
+Modifier 289, Span 274).  Exclusions: method-chain
+styling (.fg/.bg/.add_modifier/.remove_modifier),
+Line/Paragraph/Layout/Constraint/Rect/Block/Alignment
+construction, and style values built without a named
+head; comment/string matches and same-named local enums
+count (textual caliber).  First chunk embodied
+occurrences 1..700 (src/analytics/activity_chart/
+palette.rs:79 Style::default ..
+src/history_cell/spoken_artifacts.rs:103
+Modifier::UNDERLINED; Color 251, Style 190, Modifier
+159, Span 100; Style::default 180, Color::Reset 62,
+Span::from 55) across 125 files in
+codex_render_style_occurrence_analytics_palette_to_
+spoken_artifacts_surface (830 lines), each entry carrying
+source, line, kind, head and trimmed source line, with
+the head ledger in
+codex_render_style_occurrence_census_registry.
+Embodied 700, residual 648 of 1,348; next occurrence
+src/history_cell/spoken_artifacts.rs:108 Span::styled.
+No cross-track sums.
+
+Production deviations fixed in
+Codex_center_pins_usage_plugins_provider_ratelimit_surface
+against app/plugin_mentions.rs lines 104/115/119 and
+app/provider/editor.rs line 110: plugin display name,
+description/marketplace fallback and the provider-form
+displayed-value comparison trimmed with OCaml String.trim
+(ASCII whitespace only) where upstream uses Rust
+str::trim (Unicode White_Space, via
+Codex_markdown_table_render.trim_whitespace), so an
+NBSP/ideographic-space-only plugin name or description
+rendered blank instead of falling back, Unicode padding
+survived in labels, and a provider form differing only
+by Unicode padding reported a spurious change.
+Negative probes pin each (empty-state / phantom-dirty
+journey).  Working spinner, approval overlay and
+bottom-pane semantics untouched.  selftest +2 checks
+(render style occurrence surface + census registry;
+637 checks ok).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
