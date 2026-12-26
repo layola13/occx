@@ -211,7 +211,7 @@ let () =
    | Spec.Namespace ns ->
        check_eq "v1 namespace" "multi_agent_v1" ns.Spec.name
    | _ -> check "v1 spawn shape" false);
-  (match Agents.create_spawn_agent_tool_v2 Agents.default_spawn_agent_tool_options with
+  (match Agents.create_spawn_agent_tool_v2 Agents.default_spawn_agent_tool_options None with
    | Spec.Function tool ->
        check_eq "v2 spawn name" "spawn_agent" tool.Spec.name;
        check "v2 spawn required"

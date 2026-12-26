@@ -3943,3 +3943,85 @@ test_selftest 72/72, codex_tools_selftest 2204/2204, all
 dune -j 2 (own build dir under .tmp-cache/tools-ut19).
 ococ overlap: none (opencode tool specs differ);
 registered only.
+
+## Unit-test surface twentieth round (tools, 2026-12-27)
+
+Denominator expands into the multi-agent spec tests:
+core/src/tools/handlers/multi_agents_spec_tests.rs (all
+10 named cases, 11 expansions; keeps_model_controls is a
+test_case pair): truly run in the new
+codex_multi_agent_spec_upstream_unit_test_selftest
+(107/107: upstream assertions verbatim plus resident
+probes).  The tools unit-test registry rises 783 -> 793
+named cases, pinned 793/793 in this denominator.  Still
+unregistered: spec_plan (84), multi_agents handler files,
+codex-mcp remainder and other crates.  Occurrence caliber
+unchanged (frozen, equivalent-deduction residual about
+14,714; long tail registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| spawn v2 task_name/message encrypted, fork_turns, model/reasoning/service_tier gating, output required | 1 | pure semantic, fail-open priority (override exposure) | 一致 after fixes |
+| catalog description override preserves guidance + usage hint, only description differs | 1 | pure semantic | 一致 after fixes |
+| spawn v1 namespace, legacy fork_context, agent_type schema, unencrypted message | 1 | pure semantic | 一致 after fixes |
+| keeps model controls when spawn metadata hidden (inline/context catalog) | 1 (2 expansions) | pure semantic, fail-open priority | 一致 after fixes |
+| hides model controls without override exposure | 1 | pure semantic, fail-open priority | 一致 after fixes |
+| send_message / followup_task target+encrypted message, no output schema | 2 | pure semantic | 一致 after fixes |
+| wait v2 timeout-only, summary output | 1 | pure semantic | 一致 after fixes |
+| list_agents path_prefix, agent fields, interrupted status enum | 2 | pure semantic | 一致 after fixes |
+
+Blocked this round: none (skip count 0).  Wiring gaps
+registered, not fake-connected (assembly/host): assembly
+supplies default_spawn_agent_tool_options and
+description_override None, so turn-context
+expose_spawn_agent_model_overrides, available_models,
+agent_type_description, usage hint and catalog
+description are not threaded; default is fail-closed
+(no model/reasoning/service_tier advertised).
+
+Fixes (tools partition only), root cluster: the
+multi-agent spec module was a stale partial
+transcription of multi_agents_spec.rs.
+1. FAIL-OPEN: create_spawn_agent_tool_v2 always
+   advertised model/reasoning_effort (and never
+   service_tier), ignoring override exposure and
+   hide_agent_type_model_reasoning; options now carry
+   available_models, expose_spawn_agent_model_overrides,
+   multi_agent_version and hide_model_catalog_in_context
+   with upstream defaults, and property removal follows
+   upstream order (agent_type, model/reasoning, then
+   service_tier only when overrides are exposed).
+2. message lacked encrypted=true on v2 spawn,
+   send_message and followup_task; target/message
+   descriptions were placeholder-grade.  All sibling
+   specs (send_input, resume, wait v1/v2, list, close,
+   interrupt, stop) now carry upstream descriptions,
+   parameters (wait v1 required targets, number
+   timeout_ms) and output schemas, previously absent
+   everywhere; spawn output narrows to task_name when
+   metadata is hidden.
+3. Spawn descriptions were one-line summaries; now the
+   upstream v1 delegation guidance and v2 task-name
+   text with available-models / catalog-guidance /
+   inherited-guidance / usage-hint composition and
+   description_override support (handler caller passes
+   None, registered above).  Collab input items schema
+   gained audio_url and upstream descriptions/required.
+
+Resident negative probes added: default options hide
+model/reasoning/service_tier/environment_ids and
+guidance; hidden metadata narrows output; environment_ids
+only when exposed with upstream description; v1 hide
+removes agent_type/model/reasoning and never adds
+service_tier; available models listed only when overrides
+exposed; send_input interrupt/items/output, wait v1
+required targets + number timeout, resume/close/interrupt
+output schemas.  Prior probes unchanged.
+
+Selftest: codex_multi_agent_spec_upstream_unit_test_
+selftest 107/107 plus the full tools selftest set, all
+dune -j 2 (own build dir _build-ut20-tools, TMPDIR
+~/workspace/.tmp-cache/ut20-tools); per-suite counts in
+the round report.  ococ overlap: opencode task tool
+differs (registered in codex_multi_agents.ml header);
+registered only, no replacement.

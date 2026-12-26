@@ -1427,7 +1427,7 @@ let v2_registry_handlers ~message_host ~spawn_host ~spawn_options
   in
   [
     make "spawn_agent"
-      (Multi.create_spawn_agent_tool_v2 spawn_options)
+      (Multi.create_spawn_agent_tool_v2 spawn_options None)
       (fun source payload -> handle_spawn_v2 spawn_host ~source payload);
     make "send_message" (Multi.create_send_message_tool ())
       (fun source payload ->

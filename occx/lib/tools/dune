@@ -657,3 +657,8 @@
  (name codex_tool_spec_upstream_unit_test_selftest)
  (modules codex_tool_spec_upstream_unit_test_selftest)
  (libraries codex_tools unix))
+
+(test
+ (name codex_multi_agent_spec_upstream_unit_test_selftest)
+ (modules codex_multi_agent_spec_upstream_unit_test_selftest)
+ (libraries codex_tools unix))

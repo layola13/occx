@@ -21,6 +21,37 @@ inner occurrences inside bodied verbatim spans
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
 
+Unit-test surface round 20 (2026-12-27, tools line):
+handlers/multi_agents_spec_tests.rs all 10 named cases
+(11 expansions) truly run in
+codex_multi_agent_spec_upstream_unit_test_selftest
+107/107 (upstream assertions + resident probes); tools
+unit-test registry 783 -> 793 named, pinned 793/793 in
+this denominator.  Fixes: multi_agents_spec.rs was a
+stale partial transcription -- SpawnAgentToolOptions now
+carries available_models / expose_spawn_agent_model_
+overrides / multi_agent_version / hide_model_catalog_in_
+context with upstream defaults, create_spawn_agent_tool_v2
+takes description_override, model/reasoning/service_tier
+are gated on override exposure (previously always
+advertised), message is encrypted on v2 spawn/send/
+followup, every spec carries its upstream output_schema
+(spawn v1/v2 incl. hidden-metadata narrowing, send_input,
+resume, wait v1/v2, list_agents status enum, close/
+interrupt previous_status), spawn descriptions are the
+upstream v1 delegation text and v2 task-name text with
+catalog/guidance/usage-hint composition, collab items,
+send_input interrupt, wait v1 required targets + number
+timeout and sibling descriptions are upstream-verbatim.
+Wiring gaps registered: assembly still supplies
+default_spawn_agent_tool_options and description_override
+None, so turn-context model overrides / available models /
+catalog description are not yet threaded (fail-closed:
+no model controls advertised by default).  Occurrence
+long tail frozen (equivalent-deduction residual about
+14,714).  Detail in DIFFERENTIAL_SCAN_VERDICTS.md
+round 20.
+
 Unit-test surface round 19 (2026-12-27, tools line):
 handlers/shell_spec_tests.rs all 4 named cases,
 request_user_input_spec_tests.rs all 5,
