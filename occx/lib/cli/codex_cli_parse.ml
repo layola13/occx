@@ -231,6 +231,8 @@ module Live_test_helper_layout_surface =
   Codex_cli_live_test_helper_layout_surface
 module Live_test_helper_bodies =
   Codex_cli_live_test_helper_bodies
+module Live_test_helper_bodies_extended =
+  Codex_cli_live_test_helper_bodies_extended
 
 type outcome = Codex_clap.outcome =
   | Parsed of Codex_clap.matches

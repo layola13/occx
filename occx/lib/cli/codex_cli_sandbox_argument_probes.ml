@@ -3668,5 +3668,88 @@ let probes () =
       && is_error_with [ "completion"; "bogus" ]
            "[possible values: bash, elvish, fish, \
             powershell, zsh]" );
-
+    (* round 86 probes, oracle 0.164.0-alpha.9 *)
+    ( "mcp add url missing and marketplace ref missing \
+       wording",
+      is_error_with [ "mcp"; "add"; "x"; "--url" ]
+        "error: a value is required for '--url <URL>' \
+         but none was supplied"
+      && is_error_with
+           [ "plugin"; "marketplace"; "add"; "x"; "--ref" ]
+           "error: a value is required for '--ref <REF>' \
+            but none was supplied" );
+    ( "marketplace sparse missing and features enable \
+       bogus wording",
+      is_error_with
+        [ "plugin"; "marketplace"; "add"; "x"; "--sparse" ]
+        "error: a value is required for \
+         '--sparse <PATH>' but none was supplied"
+      && is_error_with [ "features"; "enable"; "x"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "exec resume last duplicate and review uncommitted \
+       prompt conflict wording",
+      is_error_with
+        [ "exec"; "resume"; "--last"; "--last" ]
+        "error: the argument '--last' cannot be used \
+         multiple times"
+      && is_error_with [ "review"; "--uncommitted"; "extra" ]
+           "error: the argument '--uncommitted' cannot be \
+            used with '[PROMPT]'" );
+    ( "debug prompt input second positional and completion \
+       bogus wording",
+      is_error_with [ "debug"; "prompt-input"; "a"; "b" ]
+        "error: unexpected argument 'b' found"
+      && is_error_with [ "completion"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "doctor json duplicate and update bogus wording",
+      is_error_with [ "doctor"; "--json"; "--json" ]
+        "error: the argument '--json' cannot be used \
+         multiple times"
+      && is_error_with [ "update"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "agents bogus and unarchive second positional \
+       wording",
+      is_error_with [ "agents"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "unarchive"; "a"; "b" ]
+           "error: unexpected argument 'b' found" );
+    ( "fork last duplicate and mcp get json duplicate \
+       wording",
+      is_error_with [ "fork"; "--last"; "--last" ]
+        "error: the argument '--last' cannot be used \
+         multiple times"
+      && is_error_with
+           [ "mcp"; "get"; "x"; "--json"; "--json" ]
+           "error: the argument '--json' cannot be used \
+            multiple times" );
+    ( "plugin list marketplace missing and marketplace \
+       upgrade bogus wording",
+      is_error_with [ "plugin"; "list"; "--marketplace" ]
+        "error: a value is required for \
+         '--marketplace <MARKETPLACE>' but none was \
+         supplied"
+      && is_error_with
+           [ "plugin"; "marketplace"; "upgrade"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "login status bogus and exec fork all wording",
+      is_error_with [ "login"; "status"; "--bogus" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "exec"; "fork"; "--all" ]
+           "error: unexpected argument '--all' found" );
+    ( "queue message extra and app server listen extra \
+       wording",
+      is_error_with [ "queue"; "--message"; "hi"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with
+           [ "app-server"; "--listen"; "stdio://"; "extra" ]
+           "error: unrecognized subcommand 'extra'" );
+    ( "exec review base prompt conflict and mcp add env \
+       missing wording",
+      is_error_with
+        [ "exec"; "review"; "--base"; "main"; "extra" ]
+        "error: the argument '--base <BRANCH>' cannot be \
+         used with '[PROMPT]'"
+      && is_error_with [ "mcp"; "add"; "x"; "--env" ]
+           "error: a value is required for \
+            '--env <KEY=VALUE>' but none was supplied" );
   ]

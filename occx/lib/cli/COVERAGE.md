@@ -11540,3 +11540,86 @@ Reuse: no ococ code carried verbatim and no ococ
 overlap found to register (ococ has no codex
 live-test surface); helper semantics copied 1:1, no
 link to ocaml_opencode_lib.  New-write share: 100%.
+
+## Completeness deepening round 86: live-test helper bodies embodied, next face (2026-12-26)
+
+Remaining untranscribed cli surface was 0; round
+85 embodied 32 of the 141 live-test helpers.
+This round embodies the next 28 definitions over
+10 files in
+codex_cli_live_test_helper_bodies_extended (941
+lines, wired into codex_cli_parse and the cli
+selftest goldens; selftest 2,949 checks, 0
+failures, dune build -j 2, isolated build dir +
+TMPDIR under ~/workspace/.tmp-cache/r86-cli).
+Cumulative embodied 60 of 141; the remaining 81
+need a live server, a spawned binary, wiremock
+or a platform sandbox and stay surface-only, not
+faked; live replay of the 424 stays with the
+differential loop.  Embodied: the plugin_cli
+marketplace setup family (local, unconfigured,
+explicit-empty-products, without-manifest,
+malformed-manifest, implicit-system-roots,
+custom-under-implicit-root, missing-source,
+invalid-name), remove_installed_plugin_config,
+both marketplace failure predicates,
+write_local_curated_marketplace,
+expected_remote_installation, queue
+socket_test_home (non-macOS arm), doctor
+local_command (14 env removals, stdin null),
+seatbelt workspace_fixture / permission_profile
+(read-only root + workspace write + restricted
+entries, network restricted) /
+denied_glob_profile / assert_file_contents,
+sandbox unix_sock_body (DGRAM and STREAM
+socketpair round-trips actually executed),
+daybreak and exec-worktree started_thread (skip
+vs strict line parsing), both worktree git
+command builders, terminal-query feed (reply
+once across splits), cloud
+assert_user_config_unchanged and
+final_answer_events.  record_user_marketplace
+(config crate) is reproduced at the byte level
+for these shapes -- append or replace the
+marketplaces section preserving the rest --
+registered as config-track overlap, no link.
+Goldens execute the bodies in fresh temp dirs
+and pin exact config bytes, env order, profile
+entries and negative cases; three golden
+expectations were corrected against upstream
+semantics during the round (Rust lines() drops
+the final empty segment and the blank line
+inside a removed section is skipped with it,
+Rust trim includes newlines, feed split order).
+
+Parameter differential probes added to
+codex_cli_sandbox_argument_probes (22 probes),
+oracle-probed against 0.164.0-alpha.9 (parse
+errors only, no inference): mcp add url/env
+missing, marketplace add ref/sparse missing,
+features enable bogus, exec resume and fork
+--last duplicate, review --uncommitted and exec
+review --base prompt conflicts, debug
+prompt-input second positional, completion and
+update and agents and login-status bogus,
+doctor --json and mcp get --json duplicate,
+unarchive second positional, plugin list
+--marketplace missing, marketplace upgrade
+bogus, exec fork --all, queue message extra,
+app-server --listen stdio:// extra.  No true
+production deviation found in the pinned set.
+One ordering difference observed and registered,
+not pinned: app-server --listen with an invalid
+URL plus an extra positional reports the
+structural error first on the oracle (listen
+validation is runtime transport upstream),
+while occx validates the value during parsing
+(pre-existing pinned wording); with a valid URL
+both report the unrecognized subcommand.
+Remaining untranscribed cli surface: none known.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper semantics copied 1:1,
+no link to ocaml_opencode_lib.  New-write share:
+100%.
