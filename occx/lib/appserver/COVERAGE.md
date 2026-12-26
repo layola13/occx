@@ -8288,3 +8288,66 @@ one unrelated sigterm check flaked once and passed on rerun);
   upstream over-total rejection; full appserver selftest
   1524 checks, 0 failures (dune -j 2, TMPDIR/build-dir
   under ~/workspace/.tmp-cache/appserver73).
+
+## Deepening round 80 (appserver round79 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+...+80): re-scan
+  each arm on a native windows/macOS host, convert only
+  then.
+- Production wiring layer in
+  `codex_appserver_account_plugin_thread_production_wiring_semantics.ml`:
+  the account/plugin/mcp-oauth/windows-setup/thread arms
+  answered fail-open while their decision cores sat
+  unwired.  Fixed in
+  codex_appserver_account_marketplace_processors.ml:
+  plugin/read|install exactly-one marketplace with absolute
+  marketplacePath, required pluginName and strict
+  installAttemptId; plugin/skill/read requires
+  remotePluginId; plugin/uninstall strict pluginId;
+  gatewayOAuth read/login strict modelProvider/target/
+  deviceAuth; bedrock/setup tagged type/profile/region/
+  providerId decode before the region gate; gcp/setup
+  wrong-typed credentialFile rejects instead of reading as
+  the clear-override null; login/cancel, accountSession
+  list/add/switch, rateLimits/read, usage/read and
+  voiceSettings decode before the auth gate;
+  rateLimitResetCredit/consume wrong-typed creditId
+  rejects instead of redeeming an arbitrary credit;
+  sendAddCreditsNudgeEmail requires the creditType enum;
+  mcpServer/oauth/login strict registration/scopes/timeout;
+  windowsSandbox/setupStart strict mode/cwd with no
+  started acknowledgement on rejection; thread/sample
+  strict bools/metadata; thread/prediction/request decodes
+  then answers upstream method-not-found instead of a
+  fabricated payload; thread/guardianReview requires
+  toolCall and treats null rootEvidence as absent;
+  thread/prepareApprovedPlan requires markdown and runs
+  load, 1<<20 cap, then the attachmentPath absolute check.
+  Live account/plugin/mcp-oauth backends and guardian
+  execution stay behind these decisions.  ococ overlap (no
+  app-server account/plugin surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 11 new deepening80 checks incl. production and
+  negative probes (blocked registry, account decode,
+  plugin read/skill/uninstall, gateway/bedrock/gcp,
+  consume/nudge/voice/rateLimits before auth, session/
+  login-cancel/dismiss, mcp oauth/windows setup, sample,
+  prediction not-implemented, guardianReview toolCall/
+  rootEvidence, prepareApprovedPlan order); full appserver
+  selftest 1585 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver79).

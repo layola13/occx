@@ -34277,6 +34277,277 @@ for line in sys.stdin:
       && any79 "unknown field `extra`" cancel_unknown_field
       && any79 {|"result":{}|} cancel_ok));
 
+
+  (* deepening round 80 (dispatch round 79): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); account /
+     plugin / mcp-oauth / windows-setup / thread-sample-
+     prediction-guardian-plan production arms wired
+     fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_account_plugin_thread_production_wiring_semantics
+   in
+   let contains80 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any80 needle lines = List.exists (contains80 needle) lines in
+   check "deepening80 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 12);
+   check "negative probe account decode drops nothing"
+     ((match
+         M.rate_limit_consume_of_params
+           (J.Object
+              [ ("idempotencyKey", J.String "k"); ("creditId", J.Number "7") ])
+       with
+       | Error _ -> true
+       | Ok _ -> false)
+      && (match M.nudge_email_of_params (J.Object []) with
+          | Error _ -> true
+          | Ok _ -> false)
+      && M.nudge_email_of_params
+           (J.Object [ ("creditType", J.String "usage_limit") ])
+         = Ok "usage_limit"
+      && (match
+            M.bedrock_setup_of_params
+              (J.Object
+                 [ ("type", J.String "profile"); ("region", J.String "us-east-1") ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.gcp_setup_of_params
+              (J.Object
+                 [ ("projectId", J.String "p"); ("credentialFile", J.Number "1") ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.plugin_skill_read_of_params
+              (J.Object
+                 [ ("remoteMarketplaceName", J.String "m");
+                   ("skillName", J.String "s") ])
+          with
+          | Error _ -> true
+          | Ok _ -> false));
+   let home80 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest80-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home80 0o755 with Unix.Unix_error _ -> ());
+   let session80 =
+     S.create_session { S.default_config with codex_home = home80 }
+   in
+   ignore
+     (feed session80
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest80","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session80 {|{"method":"initialized"}|});
+   let rpc80 id method_ params =
+     feed session80
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let started80 = rpc80 2 "thread/start" {|{"cwd":"/tmp"}|} in
+   let tid80 =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started80
+     |> Option.value ~default:""
+   in
+   let plugin_read_wrong_path =
+     rpc80 3 "plugin/read"
+       {|{"marketplacePath":42,"remoteMarketplaceName":"m80","pluginName":"p"}|}
+   in
+   let plugin_read_relative =
+     rpc80 4 "plugin/read"
+       {|{"marketplacePath":"relative/mkt","pluginName":"p"}|}
+   in
+   let skill_no_remote_id =
+     rpc80 5 "plugin/skill/read"
+       {|{"remoteMarketplaceName":"m80","skillName":"s"}|}
+   in
+   let uninstall_wrong_type =
+     rpc80 6 "plugin/uninstall" {|{"pluginId":42}|}
+   in
+   check "negative probe plugin read/skill/uninstall strict decode"
+     (any80 "expected path" plugin_read_wrong_path
+      && any80 "AbsolutePathBuf" plugin_read_relative
+      && any80 "missing field `remotePluginId`" skill_no_remote_id
+      && any80 "expected a string" uninstall_wrong_type);
+   let gateway_read_wrong =
+     rpc80 7 "account/gatewayOAuth/read" {|{"modelProvider":42}|}
+   in
+   let gateway_login_wrong_bool =
+     rpc80 8 "account/gatewayOAuth/login" {|{"deviceAuth":"yes"}|}
+   in
+   let bedrock_bad_provider =
+     rpc80 9 "account/bedrock/setup"
+       {|{"type":"environment","region":"us-east-1","providerId":"bogus80"}|}
+   in
+   let bedrock_no_profile =
+     rpc80 10 "account/bedrock/setup"
+       {|{"type":"profile","region":"us-east-1"}|}
+   in
+   let gcp_wrong_credential =
+     rpc80 11 "account/gcp/setup"
+       {|{"projectId":"p80","credentialFile":42}|}
+   in
+   check "negative probe gateway/bedrock/gcp strict decode"
+     (any80 "expected a string" gateway_read_wrong
+      && any80 "expected a boolean" gateway_login_wrong_bool
+      && any80 "unknown variant `bogus80`" bedrock_bad_provider
+      && any80 "missing field `profile`" bedrock_no_profile
+      && any80 "expected a string" gcp_wrong_credential);
+   let consume_wrong_credit =
+     rpc80 12 "account/rateLimitResetCredit/consume"
+       {|{"idempotencyKey":"k80","creditId":42}|}
+   in
+   let nudge_missing = rpc80 13 "account/sendAddCreditsNudgeEmail" {|{}|} in
+   let nudge_bad_variant =
+     rpc80 14 "account/sendAddCreditsNudgeEmail"
+       {|{"creditType":"everything"}|}
+   in
+   let voice_write_wrong =
+     rpc80 15 "account/voiceSettings/write" {|{"voice":42}|}
+   in
+   let rate_limits_wrong_bool =
+     rpc80 16 "account/rateLimits/read" {|{"supportsLunaReserve":"yes"}|}
+   in
+   check "negative probe consume/nudge/voice/rateLimits decode before auth"
+     (any80 "expected a string" consume_wrong_credit
+      && any80 "missing field `creditType`" nudge_missing
+      && any80 "unknown variant `everything`" nudge_bad_variant
+      && any80 "expected a string" voice_write_wrong
+      && not (any80 "ChatGPT authentication required" voice_write_wrong)
+      && any80 "expected a boolean" rate_limits_wrong_bool);
+   let session_list_wrong =
+     rpc80 17 "accountSession/list" {|{"refreshWorkspaceMetadata":"yes"}|}
+   in
+   let session_switch_wrong =
+     rpc80 18 "accountSession/switch"
+       {|{"sessionId":"s","accountId":"a","allowBrowserLogin":1}|}
+   in
+   let login_cancel_wrong =
+     rpc80 19 "account/login/cancel" {|{"loginId":42}|}
+   in
+   let dismiss_wrong =
+     rpc80 20 "account/organizationMessages/dismiss"
+       {|{"scopeId":"s","messageId":42}|}
+   in
+   check "negative probe session/login-cancel/dismiss strict decode"
+     (any80 "expected a boolean" session_list_wrong
+      && any80 "expected a boolean" session_switch_wrong
+      && any80 "expected a string" login_cancel_wrong
+      && any80 "expected a string" dismiss_wrong);
+   let mcp_oauth_bad_scopes =
+     rpc80 21 "mcpServer/oauth/login" {|{"name":"x80","scopes":["ok",42]}|}
+   in
+   let mcp_oauth_bad_registration =
+     rpc80 22 "mcpServer/oauth/login"
+       {|{"name":"x80","clientRegistration":"bogus80"}|}
+   in
+   let windows_bad_mode =
+     rpc80 23 "windowsSandbox/setupStart" {|{"mode":"bogus80"}|}
+   in
+   let windows_relative_cwd =
+     rpc80 24 "windowsSandbox/setupStart"
+       {|{"mode":"elevated","cwd":"relative/dir"}|}
+   in
+   check "negative probe mcp oauth / windows setup strict decode"
+     (any80 "expected a string" mcp_oauth_bad_scopes
+      && any80 "unknown variant `bogus80`" mcp_oauth_bad_registration
+      && any80 "unknown variant `bogus80`" windows_bad_mode
+      && any80 "AbsolutePathBuf" windows_relative_cwd
+      && not (any80 "started" windows_relative_cwd));
+   let sample_wrong_bool =
+     rpc80 25 "thread/sample"
+       (Printf.sprintf
+          {|{"threadId":"%s","expectedTurnId":"t","prompt":"p","stream":"yes"}|}
+          tid80)
+   in
+   let sample_bad_metadata =
+     rpc80 26 "thread/sample"
+       (Printf.sprintf
+          {|{"threadId":"%s","expectedTurnId":"t","prompt":"p","responsesapiClientMetadata":{"k":42}}|}
+          tid80)
+   in
+   check "negative probe thread/sample strict decode"
+     (any80 "expected a boolean" sample_wrong_bool
+      && any80 "expected a string" sample_bad_metadata);
+   let prediction_missing_source =
+     rpc80 27 "thread/prediction/request"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid80)
+   in
+   let prediction_ok_shape =
+     rpc80 28 "thread/prediction/request"
+       (Printf.sprintf {|{"threadId":"%s","sourceTurnId":"turn80"}|} tid80)
+   in
+   check "negative probe prediction decode then not implemented"
+     (any80 "missing field `sourceTurnId`" prediction_missing_source
+      && any80 "thread/prediction/request is not implemented yet"
+           prediction_ok_shape
+      && any80 "-32601" prediction_ok_shape
+      && not (any80 {|"prediction":|} prediction_ok_shape));
+   let guardian_no_tool_call =
+     rpc80 29 "thread/guardianReview"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid80)
+   in
+   let guardian_null_evidence =
+     rpc80 30 "thread/guardianReview"
+       (Printf.sprintf
+          {|{"threadId":"%s","toolCall":{"type":"function_call","name":"f80","arguments":"{}","call_id":"c80"},"rootEvidence":null}|}
+          tid80)
+   in
+   let guardian_bad_evidence =
+     rpc80 31 "thread/guardianReview"
+       (Printf.sprintf
+          {|{"threadId":"%s","toolCall":{"type":"function_call","name":"f80","arguments":"{}","call_id":"c80"},"rootEvidence":{"messages":[],"missingUserInstructions":false,"missingAssistantContext":false,"extra":1}}|}
+          tid80)
+   in
+   check "negative probe guardianReview toolCall/rootEvidence decode"
+     (any80 "missing field `toolCall`" guardian_no_tool_call
+      && any80 "Guardian review failed" guardian_null_evidence
+      && not (any80 "does not support rootEvidence" guardian_null_evidence)
+      && any80 "unknown field `extra`" guardian_bad_evidence);
+   let plan_no_markdown =
+     rpc80 32 "thread/prepareApprovedPlan"
+       (Printf.sprintf {|{"threadId":"%s","attachmentPath":"relative/p"}|}
+          tid80)
+   in
+   let plan_relative_after_load =
+     rpc80 33 "thread/prepareApprovedPlan"
+       (Printf.sprintf
+          {|{"threadId":"%s","markdown":"# plan","attachmentPath":"relative/p"}|}
+          tid80)
+   in
+   let plan_unknown_thread_first =
+     rpc80 34 "thread/prepareApprovedPlan"
+       {|{"threadId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","markdown":"# plan","attachmentPath":"relative/p"}|}
+   in
+   check "negative probe prepareApprovedPlan decode/load order"
+     (any80 "missing field `markdown`" plan_no_markdown
+      && any80 "must be absolute" plan_relative_after_load
+      && any80 "thread not found" plan_unknown_thread_first
+      && not (any80 "must be absolute" plan_unknown_thread_first)));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

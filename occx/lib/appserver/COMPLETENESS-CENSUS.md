@@ -1666,3 +1666,36 @@ real differences).  Live git marketplace upgrade, remote
 share service, connector metadata, remote-control transport,
 migration execution and native windows/macOS arms stay
 behind these decisions.
+Deepening round 80 (blocked-arm re-audit + account / plugin /
+mcp-oauth / windows-setup / thread sample-prediction-guardian-
+plan production wiring; appserver round79 dispatch):
+re-audited the 14 blocked entries per arm against upstream
+cfg provenance; all stay blocked (13 windows / 1 macOS), none
+fake-converted, rescan criteria unchanged in the verdict
+registry (basis deepening66+...+80).  Next wiring layer: the
+account/plugin/mcp-oauth/windows-setup/thread arms in
+`codex_appserver_account_plugin_thread_production_wiring_semantics.ml`
+-- plugin read/install exactly-one marketplace with absolute
+path and required pluginName (installAttemptId strict),
+skill/read required remotePluginId, uninstall strict id;
+gatewayOAuth read/login strict modelProvider/target/deviceAuth,
+bedrock tagged setup with providerId, gcp credentialFile
+wrong-type no longer clearing the override; login cancel,
+accountSession list/add/switch, rateLimits/usage/voice
+decode before the auth gate, consume wrong-typed creditId
+rejecting instead of redeeming an arbitrary credit, nudge
+required creditType enum; mcp oauth registration/scopes/
+timeout strict, windows setup mode/cwd strict with no
+started acknowledgement on rejection; thread/sample strict
+bools/metadata, prediction decode then upstream
+method-not-found instead of a fabricated payload,
+guardianReview required toolCall with null rootEvidence
+absent, prepareApprovedPlan required markdown with
+load-then-cap-then-absolute order.  Wired fail-closed in
+codex_appserver_account_marketplace_processors.ml with
+resident negative probes.  Generic-note modules stay 0, all
+300 inventory modules stay Partial, census verdicts
+unchanged 3,405 consistent / 14 blocked (0 conversions, 0
+real differences).  Live account/plugin/mcp-oauth backends,
+guardian execution and native windows/macOS arms stay
+behind these decisions.

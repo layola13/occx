@@ -57,6 +57,8 @@ module Review_feedback_wiring =
   Codex_appserver_review_feedback_memory_production_wiring_semantics
 module Catalog_wiring =
   Codex_appserver_marketplace_share_remote_migration_production_wiring_semantics
+module Account_wiring =
+  Codex_appserver_account_plugin_thread_production_wiring_semantics
 
 (* ---------- shared helpers ---------- *)
 
@@ -2116,18 +2118,16 @@ let dispatch env state wire params : dispatch_result =
                       J.Array [] );
                   ])))
   | "plugin/read" -> (
-      match plugin_exactly_one_marketplace params ~method_:"plugin/read" with
-      | Error _ as e -> no_notify e
-      | Ok (`Remote name) ->
+      (* strict decode first (deepening80) *)
+      match Account_wiring.plugin_read_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (`Remote name, _plugin_name) ->
           no_notify
             (invalid
                (Printf.sprintf
                   "remote plugin read is not enabled for marketplace %s"
                   name))
-      | Ok (`Local marketplace_path) -> (
-          match str params "pluginName" with
-          | None -> no_notify (missing "pluginName")
-          | Some plugin_name -> (
+      | Ok (`Local marketplace_path, plugin_name) -> (
               match read_plugin_manifest marketplace_path plugin_name with
               | Some (_, manifest) ->
                   no_notify
@@ -2143,23 +2143,23 @@ let dispatch env state wire params : dispatch_result =
                     (invalid
                        (Printf.sprintf
                           "plugin `%s` not found in marketplace %s"
-                          plugin_name marketplace_path)))))
+                          plugin_name marketplace_path))))
   | "plugin/skill/read" -> (
-      match str params "skillName" with
-      | Some name when not (nonblank name) ->
-          no_notify
-            (invalid "invalid remote plugin skill name: cannot be empty")
-      | None -> no_notify (missing "skillName")
-      | Some _ -> (
-          match str params "remoteMarketplaceName" with
-          | Some name ->
-              no_notify
-                (invalid
-                   (Printf.sprintf
-                      "remote plugin skill read is not enabled for \
-                       marketplace %s"
-                      name))
-          | None -> no_notify (missing "remoteMarketplaceName")))
+      (* strict decode first (deepening80): remotePluginId is
+         required upstream and was previously ignored *)
+      match Account_wiring.plugin_skill_read_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (remote_marketplace_name, _remote_plugin_id, skill_name) ->
+          if not (nonblank skill_name) then
+            no_notify
+              (invalid "invalid remote plugin skill name: cannot be empty")
+          else
+            no_notify
+              (invalid
+                 (Printf.sprintf
+                    "remote plugin skill read is not enabled for \
+                     marketplace %s"
+                    remote_marketplace_name)))
   | "plugin/share/save" -> (
       (* plugins.rs plugin_share_save_response order: Plugins and
          PluginSharing features both default on, so the gates
@@ -2294,16 +2294,12 @@ let dispatch env state wire params : dispatch_result =
                                  missing_ids) );
                         ])))
   | "plugin/install" -> (
-      match
-        plugin_exactly_one_marketplace params ~method_:"plugin/install"
-      with
-      | Error _ as e -> no_notify e
-      | Ok (`Remote _) ->
+      (* strict decode first (deepening80) *)
+      match Account_wiring.plugin_install_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (`Remote _, _plugin_name) ->
           no_notify (invalid "remote plugin install failed")
-      | Ok (`Local marketplace_path) -> (
-          match str params "pluginName" with
-          | None -> no_notify (missing "pluginName")
-          | Some plugin_name -> (
+      | Ok (`Local marketplace_path, plugin_name) -> (
               match read_plugin_manifest marketplace_path plugin_name with
               | Some _ ->
                   Hashtbl.replace state.installed_plugins plugin_name ();
@@ -2319,14 +2315,14 @@ let dispatch env state wire params : dispatch_result =
                     (invalid
                        (Printf.sprintf "failed to install plugin: plugin \
                                          `%s` not found"
-                          plugin_name)))))
+                          plugin_name))))
   | "plugin/uninstall" -> (
       (* plugins.rs plugin_uninstall_response: an id that is
          neither a parseable <plugin>@<marketplace> key nor a
          valid remote plugin id is rejected up front. *)
-      match str params "pluginId" with
-      | None -> no_notify (missing "pluginId")
-      | Some plugin_id -> (
+      match Account_wiring.plugin_uninstall_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok plugin_id -> (
           match
             Codex_appserver_plugin_app_catalog_sync_semantics
             .uninstall_route plugin_id
@@ -2466,28 +2462,34 @@ let dispatch env state wire params : dispatch_result =
                     action))
           else no_notify empty)
   (* ----- gateway OAuth ----- *)
-  | "account/gatewayOAuth/read" ->
-      no_notify
-        (ok
-           (J.Object
-              [
-                ( "providerId",
-                  J.String
-                    (Option.value (str params "modelProvider")
-                       ~default:"openai") );
-                ("providerName", J.String "OpenAI");
-                ("required", J.Bool false);
-                ("supportsDeviceAuth", J.Bool false);
-                ("status", J.Null);
-                ("error", J.Null);
-              ]))
-  | "account/gatewayOAuth/login" ->
+  | "account/gatewayOAuth/read" -> (
+      (* strict decode first (deepening80) *)
+      match Account_wiring.gateway_read_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok model_provider ->
+          no_notify
+            (ok
+               (J.Object
+                  [
+                    ( "providerId",
+                      J.String
+                        (Option.value model_provider ~default:"openai") );
+                    ("providerName", J.String "OpenAI");
+                    ("required", J.Bool false);
+                    ("supportsDeviceAuth", J.Bool false);
+                    ("status", J.Null);
+                    ("error", J.Null);
+                  ])))
+  | "account/gatewayOAuth/login" -> (
       (* read_and_cancel_without_gateway_oauth (deepening51): with
          no gateway_oauth configured in config.toml or
          requirements.toml the selected provider does not use
          gateway OAuth and login rejects instead of succeeding
          with a null prompt; device authorization additionally
          requires a configured device endpoint. *)
+      match Account_wiring.gateway_login_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (_model_provider, _target, device_auth) ->
       let config_text =
         Option.value
           (read_file_opt (Filename.concat env.codex_home "config.toml"))
@@ -2503,14 +2505,14 @@ let dispatch env state wire params : dispatch_result =
              Codex_appserver_gateway_model_analytics_semantics
              .no_gateway_login_error)
       else if
-        bool params "deviceAuth" = Some true
+        device_auth
         && not (contains_sub config_text "device_authorization_url")
       then
         no_notify
           (invalid "The gateway does not support device authorization")
       else
         no_notify
-          (ok (J.Object [ ("prompt", J.Null) ]))
+          (ok (J.Object [ ("prompt", J.Null) ])))
   | "account/gatewayOAuth/cancel" ->
       state.gateway_login_active <- false;
       no_notify empty
@@ -2565,11 +2567,13 @@ let dispatch env state wire params : dispatch_result =
           else no_notify remote_control_unavailable)
   (* ----- MCP OAuth ----- *)
   | "mcpServer/oauth/login" -> (
-      match str params "name" with
-      | None -> no_notify (missing "name")
-      | Some name -> (
+      (* strict decode first (deepening80) *)
+      match Account_wiring.mcp_oauth_login_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (name, environment_id, _thread_id, _registration, _scopes,
+            _timeout_secs) -> (
           let key =
-            mcp_server_key ~name ~environment_id:(str params "environmentId")
+            mcp_server_key ~name ~environment_id
           in
           match
             List.find_opt (fun (n, _, _) -> n = name || n = key)
@@ -2602,20 +2606,13 @@ let dispatch env state wire params : dispatch_result =
   | "windowsSandbox/setupStart" -> (
       (* Linux host: upstream acknowledges started:true, then the
          setup task fails off-Windows and reports
-         windowsSandbox/setupCompleted{success:false}.  The cwd
-         is an AbsolutePathBuf deserialized without a guard base
-         (base check before home expansion), so a relative or
-         ~/... cwd is rejected before acknowledgement. *)
-      match str params "mode" with
-      | Some ("elevated" | "unelevated")
-        when (match str params "cwd" with
-              | None -> false
-              | Some cwd -> cwd = "" || cwd.[0] <> '/') ->
-          no_notify
-            (invalid
-               "Invalid request: AbsolutePathBuf deserialized \
-                without a base path")
-      | Some ("elevated" | "unelevated" as mode) ->
+         windowsSandbox/setupCompleted{success:false}.  Strict
+         decode first (deepening80): mode enum and cwd
+         AbsolutePathBuf (relative or ~/... rejects before
+         acknowledgement). *)
+      match Account_wiring.windows_setup_start_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (mode, _cwd) ->
           with_notify
             (ok (J.Object [ ("started", J.Bool true) ]))
             [
@@ -2629,57 +2626,50 @@ let dispatch env state wire params : dispatch_result =
                         "windows sandbox setup is only available on \
                          Windows" );
                   ] );
-            ]
-      | Some other ->
-          no_notify
-            (invalid
-               (Printf.sprintf "invalid Windows sandbox setup mode: %s"
-                  other))
-      | None -> no_notify (missing "mode"))
+            ])
   (* ----- account: bedrock / gcp ----- *)
   | "account/bedrock/discover" -> no_notify (ok (bedrock_discover_json ()))
   | "account/bedrock/setup" -> (
-      let region = Option.map String.trim (str params "region") in
-      match (str params "type", region) with
-      | _, None -> no_notify (missing "region")
-      | _, Some region when not (is_supported_bedrock_region region) ->
-          no_notify
-            (invalid
-               (Printf.sprintf "Amazon Bedrock does not support region `%s`"
-                  region))
-      | Some "profile", Some _ -> (
-          match str params "profile" with
-          | Some profile when String.trim profile = "" ->
-              no_notify (invalid "AWS profile name must not be empty.")
-          | None -> no_notify (missing "profile")
-          | Some profile ->
-              if
-                List.exists
-                  (fun (name, _) -> name = String.trim profile)
-                  (discover_aws_profiles ())
-              then no_notify empty
-              else
-                no_notify
-                  (invalid
-                     (Printf.sprintf
-                        "failed to load credentials for AWS profile `%s`: \
-                         profile not found"
-                        (String.trim profile))))
-      | Some "environment", Some _ ->
-          let has_credentials =
-            Option.is_some (non_empty_env "AWS_BEARER_TOKEN_BEDROCK")
-            || (Option.is_some (non_empty_env "AWS_ACCESS_KEY_ID")
-                && Option.is_some (non_empty_env "AWS_SECRET_ACCESS_KEY"))
-          in
-          if has_credentials then no_notify empty
-          else
+      (* strict tagged decode first (deepening80), then the
+         region support gate *)
+      match Account_wiring.bedrock_setup_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (kind, profile, region_raw, _provider_id) ->
+          let region = String.trim region_raw in
+          if not (is_supported_bedrock_region region) then
             no_notify
               (invalid
-                 "No AWS credentials found. Please Configure AWS \
-                  credentials or complete AWS sign-in, then try again.")
-      | Some other, Some _ ->
-          no_notify (invalid (Printf.sprintf "unknown variant `%s`" other))
-      | None, Some _ -> no_notify (missing "type"))
+                 (Printf.sprintf
+                    "Amazon Bedrock does not support region `%s`" region))
+          else if kind = "profile" then
+            let profile = Option.value profile ~default:"" in
+            if String.trim profile = "" then
+              no_notify (invalid "AWS profile name must not be empty.")
+            else if
+              List.exists
+                (fun (name, _) -> name = String.trim profile)
+                (discover_aws_profiles ())
+            then no_notify empty
+            else
+              no_notify
+                (invalid
+                   (Printf.sprintf
+                      "failed to load credentials for AWS profile `%s`: \
+                       profile not found"
+                      (String.trim profile)))
+          else
+            let has_credentials =
+              Option.is_some (non_empty_env "AWS_BEARER_TOKEN_BEDROCK")
+              || (Option.is_some (non_empty_env "AWS_ACCESS_KEY_ID")
+                  && Option.is_some
+                       (non_empty_env "AWS_SECRET_ACCESS_KEY"))
+            in
+            if has_credentials then no_notify empty
+            else
+              no_notify
+                (invalid
+                   "No AWS credentials found. Please Configure AWS \
+                    credentials or complete AWS sign-in, then try again."))
   | "account/bedrock/checkGovCloudRequirements" ->
       (* Non-Bedrock provider (default openai) is exact upstream:
          {isGovCloud:false, shouldWarn:false}. *)
@@ -2697,26 +2687,31 @@ let dispatch env state wire params : dispatch_result =
                 ("shouldWarn", J.Bool is_gov);
               ]))
   | "account/gcp/setup" -> (
-      match str params "projectId" with
-      | None -> no_notify (missing "projectId")
-      | Some project_id when not (nonblank project_id) ->
-          no_notify (invalid "GCP project id must not be empty.")
-      | Some _ -> (
-          match str params "credentialFile" with
-          | Some path when not (Filename.is_relative path = false) ->
-              no_notify
-                (invalid
-                   "GCP credential file must be an absolute host path")
-          | Some path when not (Sys.file_exists path) ->
-              no_notify
-                (invalid
-                   (Printf.sprintf "GCP credential file not found: %s" path))
-          | _ -> no_notify empty))
+      (* strict decode first (deepening80): a wrong-typed
+         credentialFile must not read as the clear-override
+         null path *)
+      match Account_wiring.gcp_setup_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (project_id, _location, credential_file) ->
+          if not (nonblank project_id) then
+            no_notify (invalid "GCP project id must not be empty.")
+          else
+            match credential_file with
+            | Some path when Filename.is_relative path ->
+                no_notify
+                  (invalid
+                     "GCP credential file must be an absolute host path")
+            | Some path when not (Sys.file_exists path) ->
+                no_notify
+                  (invalid
+                     (Printf.sprintf
+                        "GCP credential file not found: %s" path))
+            | _ -> no_notify empty)
   (* ----- account: login cancel / sessions ----- *)
   | "account/login/cancel" -> (
-      match str params "loginId" with
-      | None -> no_notify (missing "loginId")
-      | Some login_id ->
+      match Account_wiring.login_cancel_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok login_id ->
           if not (is_uuid_shape login_id) then
             no_notify
               (invalid (Printf.sprintf "invalid login id: %s" login_id))
@@ -2728,24 +2723,29 @@ let dispatch env state wire params : dispatch_result =
           else
             no_notify
               (ok (J.Object [ ("status", J.String "notFound") ])))
-  | "accountSession/list" ->
-      no_notify
-        (ok
-           (J.Object
-              [
-                ("supportsChatgptAccountSwitching", J.Bool false);
-                ("activeSessionId", J.Null);
-                ("sessions", J.Array []);
-              ]))
-  | "accountSession/add" ->
-      no_notify
-        (invalid
-           "ChatGPT account switching is not available for this account")
+  | "accountSession/list" -> (
+      match Account_wiring.account_session_list_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok _refresh ->
+          no_notify
+            (ok
+               (J.Object
+                  [
+                    ("supportsChatgptAccountSwitching", J.Bool false);
+                    ("activeSessionId", J.Null);
+                    ("sessions", J.Array []);
+                  ])))
+  | "accountSession/add" -> (
+      match Account_wiring.account_session_add_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok _switch_to_added ->
+          no_notify
+            (invalid
+               "ChatGPT account switching is not available for this account"))
   | "accountSession/switch" -> (
-      match (str params "sessionId", str params "accountId") with
-      | None, _ -> no_notify (missing "sessionId")
-      | _, None -> no_notify (missing "accountId")
-      | Some session_id, Some _ ->
+      match Account_wiring.account_session_switch_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (session_id, _account_id, _allow_browser_login) ->
           no_notify
             (invalid
                (Printf.sprintf "account session not found: %s" session_id)))
@@ -2755,33 +2755,41 @@ let dispatch env state wire params : dispatch_result =
          failure path (security_setup.rs). *)
       no_notify (ok (J.Object [ ("notice", J.Null) ]))
   | "account/rateLimits/read" -> (
+      (* strict decode before the auth gate (deepening80) *)
+      match Account_wiring.rate_limits_read_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok _decoded -> (
       match require_chatgpt env ~what:"read rate limits" with
       | Error _ as e -> no_notify e
       | Ok () ->
           no_notify
             (internal
-               "failed to fetch codex rate limits: no snapshots returned"))
+               "failed to fetch codex rate limits: no snapshots returned")))
   | "account/rateLimitResetCredit/consume" -> (
-      (* rate_limit_resets.rs (deepening62): empty
-         idempotencyKey/creditId reject -32600 naming the
-         field before the backend/auth gate. *)
-      match
-        Codex_appserver_account_mcp_runtime_decision_semantics
-        .consume_validation_error
-          ~idempotency_key:(str params "idempotencyKey")
-          ~credit_id:(str params "creditId")
-      with
-      | Some message -> no_notify (invalid message)
-      | None -> (
-      match str params "idempotencyKey" with
-      | None -> no_notify (missing "idempotencyKey")
-      | Some _ -> (
-          match require_chatgpt env ~what:"read rate limits" with
-          | Error _ as e -> no_notify e
-          | Ok () ->
-              no_notify
-                (ok (J.Object [ ("outcome", J.String "noCredit") ])))))
+      (* strict decode first (deepening80): a wrong-typed
+         creditId rejects instead of redeeming an arbitrary
+         credit; then empty idempotencyKey/creditId reject
+         naming the field before the backend/auth gate
+         (deepening62). *)
+      match Account_wiring.rate_limit_consume_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (idempotency_key, credit_id) -> (
+          match
+            Codex_appserver_account_mcp_runtime_decision_semantics
+            .consume_validation_error
+              ~idempotency_key:(Some idempotency_key) ~credit_id
+          with
+          | Some message -> no_notify (invalid message)
+          | None -> (
+              match require_chatgpt env ~what:"read rate limits" with
+              | Error _ as e -> no_notify e
+              | Ok () ->
+                  no_notify
+                    (ok (J.Object [ ("outcome", J.String "noCredit") ])))))
   | "account/usage/read" -> (
+      match Account_wiring.usage_read_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok _thread_id -> (
       match require_chatgpt env ~what:"read token usage" with
       | Error _ as e -> no_notify e
       | Ok () ->
@@ -2800,23 +2808,35 @@ let dispatch env state wire params : dispatch_result =
                         ] );
                     ("dailyUsageBuckets", J.Null);
                     ("threadUsage", J.Null);
-                  ])))
+                  ]))))
   | "account/voiceSettings/read" | "account/voiceSettings/write" -> (
-      match auth_kind env.codex_home with
-      | Chatgpt_auth ->
-          if wire = "account/voiceSettings/write" then
-            match str params "voice" with
-            | None -> no_notify (missing "voice")
-            | Some _ -> no_notify empty
-          else
-            no_notify
-              (ok
-                 (J.Object
-                    [ ("selected", J.Null); ("voices", J.Array []) ]))
-      | _ ->
-          no_notify
-            (invalid
-               "ChatGPT authentication required for voice settings"))
+      (* strict decode before the auth gate (deepening80) *)
+      let decoded =
+        if wire = "account/voiceSettings/write" then
+          Result.map
+            (fun _voice -> ())
+            (Account_wiring.voice_settings_write_of_params params)
+        else
+          Result.map
+            (fun _spoken_language -> ())
+            (Account_wiring.voice_settings_read_of_params params)
+      in
+      match decoded with
+      | Error message -> no_notify (invalid message)
+      | Ok () -> (
+          match auth_kind env.codex_home with
+          | Chatgpt_auth ->
+              if wire = "account/voiceSettings/write" then
+                no_notify empty
+              else
+                no_notify
+                  (ok
+                     (J.Object
+                        [ ("selected", J.Null); ("voices", J.Array []) ]))
+          | _ ->
+              no_notify
+                (invalid
+                   "ChatGPT authentication required for voice settings")))
   | "account/workspaceMessages/read" -> (
       match require_chatgpt env ~what:"read workspace messages" with
       | Error _ as e -> no_notify e
@@ -2830,16 +2850,20 @@ let dispatch env state wire params : dispatch_result =
                     ("messages", J.Array []);
                   ])))
   | "account/organizationMessages/dismiss" -> (
-      match (str params "scopeId", str params "messageId") with
-      | None, _ -> no_notify (missing "scopeId")
-      | _, None -> no_notify (missing "messageId")
-      | Some _, Some _ -> no_notify empty)
+      match Account_wiring.dismiss_message_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (_scope_id, _message_id) -> no_notify empty)
   | "account/sendAddCreditsNudgeEmail" -> (
-      match require_chatgpt env ~what:"notify workspace owner" with
-      | Error _ as e -> no_notify e
-      | Ok () ->
-          no_notify
-            (ok (J.Object [ ("status", J.String "sent") ])))
+      (* strict decode before the auth gate (deepening80):
+         creditType is a required enum, never ignored *)
+      match Account_wiring.nudge_email_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok _credit_type -> (
+          match require_chatgpt env ~what:"notify workspace owner" with
+          | Error _ as e -> no_notify e
+          | Ok () ->
+              no_notify
+                (ok (J.Object [ ("status", J.String "sent") ]))))
   (* ----- external agent migration ----- *)
   | "externalAgentConfig/detect" -> (
       match Catalog_wiring.external_detect_of_params params with
@@ -2916,14 +2940,16 @@ let dispatch env state wire params : dispatch_result =
               ]))
   (* ----- thread sample / prediction / guardian / plan ----- *)
   | "thread/sample" -> (
-      (* thread_sample.rs validation wording verbatim *)
-      match (str params "threadId", str params "expectedTurnId", str params "prompt") with
-      | None, _, _ -> no_notify (missing "threadId")
-      | Some thread_id, expected, prompt ->
+      (* strict decode first (deepening80), then the
+         thread_sample.rs validation wording verbatim *)
+      match Account_wiring.thread_sample_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok decoded ->
+          let thread_id = decoded.Account_wiring.thread_id in
           if
             not
-              (Option.fold ~none:false ~some:nonblank expected
-              && Option.fold ~none:false ~some:nonblank prompt)
+              (nonblank decoded.Account_wiring.expected_turn_id
+              && nonblank decoded.Account_wiring.prompt)
           then
             no_notify
               (invalid
@@ -2947,31 +2973,27 @@ let dispatch env state wire params : dispatch_result =
           Hashtbl.replace state.sample_cancels request_id ();
           no_notify empty)
   | "thread/prediction/request" -> (
-      match str params "threadId" with
-      | None -> no_notify (missing "threadId")
-      | Some thread_id ->
-          if not (env.thread_exists thread_id) then
-            no_notify
-              (invalid (Printf.sprintf "thread not found: %s" thread_id))
-          else
-            no_notify
-              (ok
-                 (J.Object
-                    [
-                      ("prediction", J.Null);
-                      ("threadId", J.String thread_id);
-                    ])))
+      (* strict decode first (deepening80); upstream then
+         answers method-not-found, never a fabricated
+         prediction payload *)
+      match Account_wiring.thread_prediction_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (_thread_id, _source_turn_id) ->
+          no_notify
+            (Error
+               (R.method_not_found
+                  Account_wiring.prediction_not_implemented_error)))
   | "thread/guardianReview" -> (
-      (* turn_processor.rs thread_guardian_review: load_thread first,
-         then the Guardian V3 rootEvidence rejection; other review
-         failures wrap as internal_error "Guardian review failed". *)
-      match str params "threadId" with
-      | None -> no_notify (missing "threadId")
-      | Some thread_id ->
+      (* strict decode first (deepening80): toolCall required,
+         null rootEvidence is absent; then load_thread, then
+         the Guardian V3 rootEvidence rejection *)
+      match Account_wiring.guardian_review_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (thread_id, root_evidence) ->
           if not (env.thread_exists thread_id) then
             no_notify
               (invalid (Printf.sprintf "thread not found: %s" thread_id))
-          else if Option.is_some (J.find "rootEvidence" params) then
+          else if Option.is_some root_evidence then
             no_notify
               (invalid
                  "Guardian V3 recorded review does not support rootEvidence")
@@ -2979,23 +3001,37 @@ let dispatch env state wire params : dispatch_result =
             no_notify
               (internal "Guardian review failed: no guardian session"))
   | "thread/prepareApprovedPlan" -> (
-      match str params "attachmentPath" with
-      | Some path when Filename.is_relative path ->
-          no_notify
-            (invalid "`attachmentPath` must be absolute on the app server")
-      | _ -> (
-          match str params "threadId" with
-          | None -> no_notify (missing "threadId")
-          | Some thread_id ->
-              if not (env.thread_exists thread_id) then
-                no_notify
-                  (invalid
-                     (Printf.sprintf "thread not found: %s" thread_id))
-              else
-                no_notify
-                  (invalid
-                     "failed to prepare the approved plan: no approved \
-                      plan")) )
+      (* strict decode first (deepening80); upstream order is
+         load_thread, markdown 1<<20 cap, then the
+         attachmentPath absolute check *)
+      match Account_wiring.prepare_approved_plan_of_params params with
+      | Error message -> no_notify (invalid message)
+      | Ok (thread_id, markdown, attachment_path) ->
+          if not (env.thread_exists thread_id) then
+            no_notify
+              (invalid
+                 (Printf.sprintf "thread not found: %s" thread_id))
+          else if
+            String.length markdown
+            > Account_wiring.max_user_input_text_chars
+          then
+            no_notify
+              (invalid
+                 (Account_wiring.markdown_too_large_error
+                    (String.length markdown)))
+          else if
+            match attachment_path with
+            | Some path -> Filename.is_relative path
+            | None -> false
+          then
+            no_notify
+              (invalid
+                 "`attachmentPath` must be absolute on the app server")
+          else
+            no_notify
+              (invalid
+                 "failed to prepare the approved plan: no approved \
+                  plan"))
   | "account/login/start" -> login_start env state params
   | "feedback/upload" -> feedback_upload env state params
   | _ -> None
