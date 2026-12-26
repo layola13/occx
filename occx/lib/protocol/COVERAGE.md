@@ -10638,3 +10638,75 @@ deviations above plus the binary-entry gate; one run died
 on a full /tmp tmpfs before TMPDIR was set for the exe,
 runs CPU-starved by concurrent tracks). Remaining primary
 body occurrences 0 (unchanged).
+
+Round 72 (extension-item negative probes; primary
+occurrence already 0, unchanged): 26 new adversarial
+probes in the new sibling file
+codex_extension_item_negative_probes.ml over the
+extension-item wire (ext/items/src/lib.rs ExtensionItem
+internally tagged by kind, image_generation.rs
+ImageGenerationItem / GeneratedImageRef /
+ImageGenerationFailure / ImageGenerationInputImage,
+sleep.rs SleepItem, web_search.rs WebSearchItem /
+WebSearchAction), each triggered valid and adversarial
+through the main path (Payloads.extension_item_of_json,
+the TurnItem Extension arm) plus the extension_item_gate
+sub-path re-exported from the binary protocol entry;
+wiring registry 6 points, every registered point has a
+caller. Round 54 closed the snake_case
+image_generation_end event, a different wire; no earlier
+round covered this envelope. First run: 3,248 ok / 24
+FAIL (23 probes + binary-entry gate; the count pin and
+3 probes passed), all real deviations verified against
+upstream ext/items: the envelope and payload decoders
+never returned Error for a known kind -- missing /
+wrong-typed id, status, query and durationMs were
+fabricated empty / zero (a negative durationMs passed),
+wrong-typed Option fields (revisedPrompt,
+transparentBackground, savedPath, savedPathUri,
+savedPathDisplay, generationId, action fields) cleared
+to None, a forged failure was swallowed by opt_map, an
+invalid savedPathUri cleared, malformed inputImages
+elements were dropped and their path / sha256 provenance
+fabricated, a malformed web action degraded to Other
+(serde(other) covers only an unknown tag string),
+non-string queries elements were dropped, duplicate
+known fields (including the kind / type tags and a lone
+duplicated fileId / result) first-spelling-won, duplicate
+imageMetadata keys were kept instead of map last-wins,
+and serialization omitted None transparentBackground /
+failure / action / results / action fields where upstream
+Option without skip_serializing_if emits null. All now
+strict serde-form semantics in codex_event_payloads.ml
+(valid fixtures unchanged). Controls pin upstream
+defaults and degradations: no deny_unknown_fields
+anywhere on this wire (unknown and duplicate-unknown
+fields ignored), Option fields absent or null, the
+untagged flattened GeneratedImageRef tries File first
+(transitional fileId + result keeps the file reference;
+a null / wrong-typed / duplicated fileId beside a valid
+result falls through to Inline, and vice versa),
+imageMetadata is DefaultOnError (malformed shapes
+default to an empty map), an unknown WebSearchAction
+type degrades to Other ignoring its payload, results
+elements stay opaque Values, the serde(skip)
+imagegenRequestId is ignored on input and never
+emitted, and serialization skips savedPath /
+savedPathDisplay / empty inputImages / empty
+imageMetadata with wire roundtrip. Registered
+divergence, not probed as upstream-accept: durationMs
+above i64 max errors (int64 storage); the round-54
+image_generation_end strict wrappers keep their
+required-but-nullable resetsAt / pathUri form. ococ
+overlap registered only; nothing reused.
+
+Selftest round 72: TMPDIR=~/workspace/.tmp-cache/protocol72
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol72/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe; full protocol selfcheck:
+3,272 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,244 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,248 ok / 24 FAIL, exactly the
+deviations above plus the binary-entry gate; runs
+CPU-starved by concurrent tracks). Remaining primary
+body occurrences 0 (unchanged).

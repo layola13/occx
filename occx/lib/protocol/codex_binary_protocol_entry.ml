@@ -2150,3 +2150,7 @@ let update_plan_gate_entry =
 (* Request-user-input constraint gate (round 71 wiring). *)
 let request_user_input_gate_entry =
   Codex_request_user_input_negative_probes.request_user_input_gate
+
+(* Extension-item constraint gate (round 72 wiring). *)
+let extension_item_gate_entry =
+  Codex_extension_item_negative_probes.extension_item_gate

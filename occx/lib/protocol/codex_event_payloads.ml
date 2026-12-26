@@ -1982,11 +1982,25 @@ let generated_image_ref_fields = function
   | Generated_image_file { file_id } -> [ ("fileId", J.some (J.String file_id)) ]
   | Generated_image_inline { result } -> [ ("result", J.some (J.String result)) ]
 
+(* Strict untagged form (round 72): File is tried first, so
+   a single string fileId wins over any result spelling
+   (transitional rollouts); a null / wrong-typed / duplicated
+   fileId falls through to a single string result, and vice
+   versa. Neither arm matching is an error, never a
+   fabricated empty inline image. *)
 let generated_image_ref_of_json j =
-  match (J.opt_string j "fileId", J.opt_string j "result") with
-  | Some file_id, _ -> Ok (Generated_image_file { file_id })
-  | None, Some result -> Ok (Generated_image_inline { result })
-  | None, None -> Error "generated_image_ref: missing fileId/result"
+  let occurrences key =
+    match j with
+    | J.Object fields ->
+        List.filter_map (fun (k, v) -> if k = key then Some v else None) fields
+    | _ -> []
+  in
+  match occurrences "fileId" with
+  | [ J.String file_id ] -> Ok (Generated_image_file { file_id })
+  | _ -> (
+      match occurrences "result" with
+      | [ J.String result ] -> Ok (Generated_image_inline { result })
+      | _ -> Error "generated_image_ref: missing fileId/result")
 
 type image_generation_failure =
   | Image_failure_usage_limit_exceeded of {
@@ -2004,14 +2018,21 @@ let image_generation_failure_to_json = function
             J.some (match resets_at with None -> J.Null | Some i -> J.int64 i) );
         ]
 
+(* Strict serde form (round 72): internally tagged, limitId
+   is a required string, resetsAt an Option<i64>
+   (absent-or-null is None, wrong type errors), duplicate
+   known fields error. *)
 let image_generation_failure_of_json j =
-  match J.opt_string j "type" with
-  | Some "usageLimitExceeded" ->
-      Ok
-        (Image_failure_usage_limit_exceeded
-           { limit_id = str_or j "limitId"; resets_at = J.opt_int64 j "resetsAt" })
-  | Some other -> Error (Printf.sprintf "unknown image generation failure: %s" other)
-  | None -> Error "image_generation_failure: missing type"
+  let ctx = "ImageGenerationFailure" in
+  let* () = no_duplicate_fields_early_r ctx j [ "type"; "limitId"; "resetsAt" ] in
+  let* tag = req_string_r ctx j "type" in
+  match tag with
+  | "usageLimitExceeded" ->
+      let* limit_id = req_string_r ctx j "limitId" in
+      let* resets_at = default_opt_int64_r ctx j "resetsAt" in
+      Ok (Image_failure_usage_limit_exceeded { limit_id; resets_at })
+  | other ->
+      Error (Printf.sprintf "unknown image generation failure: %s" other)
 
 type image_generation_input_image = {
   igii_path : legacy_app_path_string;
@@ -2031,19 +2052,26 @@ let image_generation_input_image_to_json i =
       ("sha256", J.some (J.String i.igii_sha256));
     ]
 
+(* Strict serde form (round 72): path / sha256 are required
+   strings (provenance is never fabricated), pathUri an
+   Option<EnvironmentPathUri> (absent-or-null is None, an
+   invalid or wrong-typed spelling errors instead of
+   clearing), duplicate known fields error. *)
 let image_generation_input_image_of_json j =
-  Ok
-    {
-      igii_path = str_or j "path";
-      igii_path_uri =
-        (match J.opt_string j "pathUri" with
-         | Some s -> (
-             match environment_path_uri_of_string s with
-             | Ok u -> Some u
-             | Error _ -> None)
-         | None -> None);
-      igii_sha256 = str_or j "sha256";
-    }
+  let ctx = "ImageGenerationInputImage" in
+  let* () = no_duplicate_fields_early_r ctx j [ "path"; "pathUri"; "sha256" ] in
+  let* igii_path = req_string_r ctx j "path" in
+  let* path_uri = default_opt_string_r ctx j "pathUri" in
+  let* igii_path_uri =
+    match path_uri with
+    | None -> Ok None
+    | Some spelling -> (
+        match environment_path_uri_of_string spelling with
+        | Ok u -> Ok (Some u)
+        | Error _ -> Error (ctx ^ ".pathUri: invalid path uri"))
+  in
+  let* igii_sha256 = req_string_r ctx j "sha256" in
+  Ok { igii_path; igii_path_uri; igii_sha256 }
 
 (* deserialize_saved_image_path: absolute spelling only *)
 let saved_image_path_is_absolute s =
@@ -2080,8 +2108,16 @@ let ext_image_generation_item_fields i =
   ]
   @ generated_image_ref_fields i.eig_image
   @ [
-      ("transparentBackground", J.opt J.bool i.eig_transparent_background);
-      ("failure", J.opt image_generation_failure_to_json i.eig_failure);
+      ( "transparentBackground",
+        J.some
+          (match i.eig_transparent_background with
+           | None -> J.Null
+           | Some b -> J.Bool b) );
+      ( "failure",
+        J.some
+          (match i.eig_failure with
+           | None -> J.Null
+           | Some f -> image_generation_failure_to_json f) );
       opt_str_field "savedPath" i.eig_saved_path;
       ( "savedPathUri",
         J.some
@@ -2102,42 +2138,95 @@ let ext_image_generation_item_fields i =
         else Some (J.Object i.eig_image_metadata) );
     ]
 
+(* Strict serde form (round 72): id / status required
+   strings, Option fields absent-or-null are None and a
+   wrong type errors (never clears), failure / inputImages
+   elements propagate their strict errors (never dropped),
+   savedPath keeps the absolute-spelling check, savedPathUri
+   must parse, duplicate known fields error. The flattened
+   GeneratedImageRef spellings and the serde(skip)
+   imagegenRequestId are not outer fields: the former follow
+   untagged arm-try, the latter is ignored unknown input and
+   never re-emitted. imageMetadata is DefaultOnError: a
+   malformed shape defaults to an empty map and duplicate
+   map keys are last-wins. *)
 let ext_image_generation_item_of_json j =
-  match generated_image_ref_of_json j with
-  | Error e -> Error e
-  | Ok eig_image ->
-      let saved_path = J.opt_string j "savedPath" in
-      (match saved_path with
-       | Some p when not (saved_image_path_is_absolute p) ->
-           Error "expected an absolute saved image path"
-       | _ ->
-           Ok
-             {
-               eig_id = str_or j "id";
-               eig_status = str_or j "status";
-               eig_revised_prompt = J.opt_string j "revisedPrompt";
-               eig_image;
-               eig_transparent_background = J.opt_bool j "transparentBackground";
-               eig_failure =
-                 opt_map image_generation_failure_of_json j "failure";
-               eig_saved_path = saved_path;
-               eig_saved_path_uri =
-                (match J.opt_string j "savedPathUri" with
-                 | Some s -> (
-                     match environment_path_uri_of_string s with
-                     | Ok u -> Some u
-                     | Error _ -> None)
-                 | None -> None);
-               eig_saved_path_display = J.opt_string j "savedPathDisplay";
-               eig_input_images =
-                 list_map image_generation_input_image_of_json j "inputImages";
-               eig_imagegen_request_id = None;
-               eig_generation_id = J.opt_string j "generationId";
-               eig_image_metadata =
-                 (match J.find "imageMetadata" j with
-                  | Some (J.Object fields) -> fields
-                  | _ -> []);
-             })
+  let ctx = "ImageGenerationItem" in
+  let* () =
+    no_duplicate_fields_early_r ctx j
+      [ "kind"; "id"; "status"; "revisedPrompt"; "transparentBackground";
+        "failure"; "savedPath"; "savedPathUri"; "savedPathDisplay";
+        "inputImages"; "generationId"; "imageMetadata" ]
+  in
+  let* eig_id = req_string_r ctx j "id" in
+  let* eig_status = req_string_r ctx j "status" in
+  let* eig_revised_prompt = default_opt_string_r ctx j "revisedPrompt" in
+  let* eig_image = generated_image_ref_of_json j in
+  let* eig_transparent_background =
+    match J.find "transparentBackground" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Bool b) -> Ok (Some b)
+    | Some _ -> Error (ctx ^ ".transparentBackground: expected bool")
+  in
+  let* eig_failure =
+    match J.find "failure" j with
+    | None | Some J.Null -> Ok None
+    | Some v -> (
+        match image_generation_failure_of_json v with
+        | Ok f -> Ok (Some f)
+        | Error e -> Error e)
+  in
+  let* eig_saved_path = default_opt_string_r ctx j "savedPath" in
+  let* () =
+    match eig_saved_path with
+    | Some path when not (saved_image_path_is_absolute path) ->
+        Error "expected an absolute saved image path"
+    | _ -> Ok ()
+  in
+  let* saved_path_uri = default_opt_string_r ctx j "savedPathUri" in
+  let* eig_saved_path_uri =
+    match saved_path_uri with
+    | None -> Ok None
+    | Some spelling -> (
+        match environment_path_uri_of_string spelling with
+        | Ok u -> Ok (Some u)
+        | Error _ -> Error (ctx ^ ".savedPathUri: invalid path uri"))
+  in
+  let* eig_saved_path_display = default_opt_string_r ctx j "savedPathDisplay" in
+  let* eig_input_images =
+    match J.find "inputImages" j with
+    | None -> Ok []
+    | Some (J.Array xs) -> map_result image_generation_input_image_of_json xs
+    | Some _ -> Error (ctx ^ ".inputImages: expected array")
+  in
+  let* eig_generation_id = default_opt_string_r ctx j "generationId" in
+  let eig_image_metadata =
+    match J.find "imageMetadata" j with
+    | Some (J.Object fields) ->
+        List.fold_left
+          (fun acc (k, v) ->
+            if List.mem_assoc k acc then
+              List.map (fun (k', v') -> if k' = k then (k, v) else (k', v')) acc
+            else acc @ [ (k, v) ])
+          [] fields
+    | _ -> []
+  in
+  Ok
+    {
+      eig_id;
+      eig_status;
+      eig_revised_prompt;
+      eig_image;
+      eig_transparent_background;
+      eig_failure;
+      eig_saved_path;
+      eig_saved_path_uri;
+      eig_saved_path_display;
+      eig_input_images;
+      eig_imagegen_request_id = None;
+      eig_generation_id;
+      eig_image_metadata;
+    }
 
 type ext_sleep_item = { sleep_id : string; sleep_duration_ms : int64 }
 
@@ -2147,44 +2236,77 @@ type ext_web_search_action =
   | Ext_find_in_page of { url : string option; pattern : string option }
   | Ext_other (* serde(other) *)
 
+(* Option fields carry no skip_serializing_if upstream, so
+   None serializes as null (round 72). *)
 let ext_web_search_action_to_json = function
   | Ext_search { query; queries } ->
       J.obj
         [
           ("type", J.some (J.String "search"));
-          opt_str_field "query" query;
+          ( "query",
+            J.some (match query with None -> J.Null | Some s -> J.String s) );
           ( "queries",
-            J.opt (fun xs -> J.Array (List.map (fun s -> J.String s) xs)) queries );
+            J.some
+              (match queries with
+               | None -> J.Null
+               | Some xs -> J.Array (List.map (fun s -> J.String s) xs)) );
         ]
   | Ext_open_page { url } ->
-      J.obj [ ("type", J.some (J.String "openPage")); opt_str_field "url" url ]
+      J.obj
+        [
+          ("type", J.some (J.String "openPage"));
+          ("url", J.some (match url with None -> J.Null | Some s -> J.String s));
+        ]
   | Ext_find_in_page { url; pattern } ->
       J.obj
         [
           ("type", J.some (J.String "findInPage"));
-          opt_str_field "url" url;
-          opt_str_field "pattern" pattern;
+          ("url", J.some (match url with None -> J.Null | Some s -> J.String s));
+          ( "pattern",
+            J.some (match pattern with None -> J.Null | Some s -> J.String s) );
         ]
   | Ext_other -> J.obj [ ("type", J.some (J.String "other")) ]
 
+(* Strict serde form (round 72): internally tagged by type;
+   a missing / wrong-typed / duplicated tag errors, known
+   variants validate their Option fields (wrong types and
+   duplicate known fields error, non-string queries elements
+   are never dropped), and only an unknown tag string
+   degrades to Other via serde(other), ignoring its payload. *)
 let ext_web_search_action_of_json j =
-  match J.opt_string j "type" with
-  | Some "search" ->
-      Ok
-        (Ext_search
-           {
-             query = J.opt_string j "query";
-             queries =
-               (match J.opt_array j "queries" with
-                | None -> None
-                | Some xs -> Some (List.filter_map J.as_string xs));
-           })
-  | Some "openPage" -> Ok (Ext_open_page { url = J.opt_string j "url" })
-  | Some "findInPage" ->
-      Ok
-        (Ext_find_in_page
-           { url = J.opt_string j "url"; pattern = J.opt_string j "pattern" })
-  | _ -> Ok Ext_other
+  let ctx = "WebSearchAction" in
+  let* () = no_duplicate_fields_early_r ctx j [ "type" ] in
+  let* tag = req_string_r ctx j "type" in
+  match tag with
+  | "search" ->
+      let* () = no_duplicate_fields_early_r ctx j [ "query"; "queries" ] in
+      let* query = default_opt_string_r ctx j "query" in
+      let* queries =
+        match J.find "queries" j with
+        | None | Some J.Null -> Ok None
+        | Some (J.Array xs) -> (
+            match
+              map_result
+                (function
+                  | J.String s -> Ok s
+                  | _ -> Error (ctx ^ ".queries: expected string array"))
+                xs
+            with
+            | Ok ys -> Ok (Some ys)
+            | Error e -> Error e)
+        | Some _ -> Error (ctx ^ ".queries: expected array")
+      in
+      Ok (Ext_search { query; queries })
+  | "openPage" ->
+      let* () = no_duplicate_fields_early_r ctx j [ "url" ] in
+      let* url = default_opt_string_r ctx j "url" in
+      Ok (Ext_open_page { url })
+  | "findInPage" ->
+      let* () = no_duplicate_fields_early_r ctx j [ "url"; "pattern" ] in
+      let* url = default_opt_string_r ctx j "url" in
+      let* pattern = default_opt_string_r ctx j "pattern" in
+      Ok (Ext_find_in_page { url; pattern })
+  | _unknown_future_tag -> Ok Ext_other
 
 type ext_web_search_item = {
   ews_id : string;
@@ -2222,31 +2344,70 @@ let extension_item_to_json = function
           ("kind", J.some (J.String "web.search"));
           ("id", J.some (J.String i.ews_id));
           ("query", J.some (J.String i.ews_query));
-          ("action", J.opt ext_web_search_action_to_json i.ews_action);
-          ("results", J.opt (fun xs -> J.Array xs) i.ews_results);
+          ( "action",
+            J.some
+              (match i.ews_action with
+               | None -> J.Null
+               | Some a -> ext_web_search_action_to_json a) );
+          ( "results",
+            J.some
+              (match i.ews_results with
+               | None -> J.Null
+               | Some xs -> J.Array xs) );
         ]
 
+(* Strict serde form (round 72): internally tagged by kind
+   (missing / wrong-typed / duplicated / unknown kind
+   errors); SleepItem id is a required string and
+   durationMs a required u64; WebSearchItem id / query are
+   required strings, action an Option (a malformed action
+   errors instead of degrading to Other), results an
+   Option<Vec<Value>> (absent-or-null is None, a non-array
+   errors, elements stay opaque). Unknown fields are
+   ignored everywhere (no deny_unknown_fields). *)
 let extension_item_of_json j =
-  match J.opt_string j "kind" with
-  | Some "image_gen.generation" -> (
+  let ctx = "ExtensionItem" in
+  let* () = no_duplicate_fields_early_r ctx j [ "kind" ] in
+  let* kind = req_string_r ctx j "kind" in
+  match kind with
+  | "image_gen.generation" -> (
       match ext_image_generation_item_of_json j with
       | Ok i -> Ok (Extension_image_generation i)
       | Error e -> Error e)
-  | Some "clock.sleep" ->
-      Ok
-        (Extension_sleep
-           { sleep_id = str_or j "id"; sleep_duration_ms = J.int64_or j "durationMs" 0L })
-  | Some "web.search" ->
-      Ok
-        (Extension_web_search
-           {
-             ews_id = str_or j "id";
-             ews_query = str_or j "query";
-             ews_action = opt_map ext_web_search_action_of_json j "action";
-             ews_results = J.opt_array j "results";
-           })
-  | Some other -> Error (Printf.sprintf "unknown extension item kind: %s" other)
-  | None -> Error "extension_item: missing kind"
+  | "clock.sleep" ->
+      let ctx = "SleepItem" in
+      let* () = no_duplicate_fields_early_r ctx j [ "id"; "durationMs" ] in
+      let* sleep_id = req_string_r ctx j "id" in
+      let* duration = req_field_r ctx j "durationMs" in
+      let* sleep_duration_ms =
+        match J.as_int64 duration with
+        | Some i when i >= 0L -> Ok i
+        | _ -> Error (ctx ^ ".durationMs: expected u64")
+      in
+      Ok (Extension_sleep { sleep_id; sleep_duration_ms })
+  | "web.search" ->
+      let ctx = "WebSearchItem" in
+      let* () =
+        no_duplicate_fields_early_r ctx j [ "id"; "query"; "action"; "results" ]
+      in
+      let* ews_id = req_string_r ctx j "id" in
+      let* ews_query = req_string_r ctx j "query" in
+      let* ews_action =
+        match J.find "action" j with
+        | None | Some J.Null -> Ok None
+        | Some v -> (
+            match ext_web_search_action_of_json v with
+            | Ok a -> Ok (Some a)
+            | Error e -> Error e)
+      in
+      let* ews_results =
+        match J.find "results" j with
+        | None | Some J.Null -> Ok None
+        | Some (J.Array xs) -> Ok (Some xs)
+        | Some _ -> Error (ctx ^ ".results: expected array")
+      in
+      Ok (Extension_web_search { ews_id; ews_query; ews_action; ews_results })
+  | other -> Error (Printf.sprintf "unknown extension item kind: %s" other)
 
 (* ---------- Exec / patch (protocol.rs) -------------------------------- *)
 

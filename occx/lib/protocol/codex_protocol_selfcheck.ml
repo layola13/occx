@@ -3803,6 +3803,21 @@ let () =
   check "request user input negative probe count"
     (Codex_protocol.Codex_request_user_input_negative_probes.check_count
      = 26);
+  List.iter
+    (fun (name, ok) ->
+      check ("extension item negative probe: " ^ name) ok)
+    Codex_protocol.Codex_extension_item_negative_probes.checks;
+  check "extension item negative probe count"
+    (Codex_protocol.Codex_extension_item_negative_probes.check_count
+     = 26);
+  check "binary entry extension item gate intercepts missing durationMs"
+    (match
+       Entry.extension_item_gate_entry
+         (J.Object
+            [ ("kind", J.String "clock.sleep"); ("id", J.String "sleep-1") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry request user input gate intercepts missing isBlocking"
     (match
        Entry.request_user_input_gate_entry
