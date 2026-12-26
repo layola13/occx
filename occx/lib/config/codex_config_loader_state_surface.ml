@@ -837,10 +837,13 @@ let validate_thread_unload_delay config =
   | Some _ ->
       err "thread_unload_delay_secs must be a nonnegative integer"
 
+(* A TOML datetime deserializes as its string spelling
+   (round 79), single and list-element alike; the comma
+   check applies to the single spelling. *)
 let forced_chatgpt_workspaces config =
   match get "forced_chatgpt_workspace_id" config with
   | None -> Ok []
-  | Some (T.String s) ->
+  | Some (T.String s) | Some (T.Datetime (s, _)) ->
       if String.contains s ',' then
         err
           "forced_chatgpt_workspace_id must be a single workspace ID \
@@ -850,13 +853,13 @@ let forced_chatgpt_workspaces config =
            \"123e4567-e89b-42d3-a456-426614174001\"]` instead."
       else Ok [ s ]
   | Some (T.Array items) ->
-      if List.for_all (function T.String _ -> true | _ -> false) items then
-        Ok
-          (List.filter_map
-             (function T.String s -> Some s | _ -> None)
-             items)
-      else
-        err "forced_chatgpt_workspace_id must be a TOML list of strings" 
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | (T.String s | T.Datetime (s, _)) :: rest -> go (s :: acc) rest
+        | _ :: _ ->
+            err "forced_chatgpt_workspace_id must be a TOML list of strings"
+      in
+      go [] items
   | Some _ -> err "forced_chatgpt_workspace_id must be a string or list"
 
 let validate_bedrock_auth_command config =

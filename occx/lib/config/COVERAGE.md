@@ -10688,3 +10688,88 @@ that did not opt into duplicate_in keep first-wins duplicate
 behaviour pending their own pins; the requirements-validator
 "for `path`" wording convention is kept as is; schemars
 shapes stay with the schema track.
+
+## Completeness deepening round 79 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147,
+requirements 160, loader 92, misc 135, cloud 59,
+model-provider 47); remaining unregistered 0, blocked 0.
+Three new config_test check names (357 total).  One new
+semantic file (codex_config_nested_config_toml.ml, 571
+lines).
+
+Cluster: config/src/config_toml.rs ForcedChatgptWorkspaceIds /
+OrchestratorToml / CloudToml / FeatureToggleToml /
+RolloutTraceToml / AutoReviewToml / ProjectConfig /
+GoalsToml / GhostSnapshotToml / CodeModeToml / ResponsesToml
+plus protocol/src/config_types.rs TrustLevel typed serde
+surface (previously only the generic field-check table, the
+hand-rolled decode_projects extractor and the loader-state
+forced_chatgpt_workspaces extraction).  Exact pins in three
+new checks (~140 assertion arms: empty tables decode to the
+derived defaults and encode back to empty tables; full
+tables incl. nested feature toggles, u32/usize/u64/i64/
+NonZero widths at their edges, datetime string spellings;
+unknown keys ignored repeated and ill-typed (schemars-only
+deny, AutoReviewToml not even that); duplicated known fields
+at every struct incl. ghost_snapshot alias + canonical in
+both orders; non-table struct wording for all ten structs;
+integer range/sign/nonzero/float wordings; CircuitBreakAction
+/ ResponseProcessMode / TrustLevel derive-enum wordings incl.
+datetime spellings; ghost aliases decode canonical with
+negative i64 accepted; ForcedChatgptWorkspaceIds single /
+empty / datetime / list-with-comma-element / empty-list,
+comma guidance for string and datetime spellings, untagged
+Repr wording for integer/table/boolean/mixed-list; encode
+declaration order with None skipping and canonical ghost
+keys, decode/encode round-trips, into_vec, is_trusted /
+is_untrusted, TrustLevel Display, derived Debug for every
+struct and both workspace-id variants; wiring through
+Ty.decode for the valid full cluster document, per-field
+path + message pins, duplicated trust_level, duplicated
+project path last-wins with every sighting decoded,
+duplicated cluster root fields before the second value
+decodes with ill-typed-first precedence, the datetime comma
+rejection, and loader-state extraction of datetime
+spellings).
+
+Production fixes from the deepened pins: decode_projects
+kept the first sighting of a duplicated trust_level
+(first-wins silent), reported a non-string trust_level as
+"wanted string or table" instead of the TrustLevel derive
+wording (datetime spellings likewise), and kept the first
+sighting of a duplicated project path instead of the
+HashMap last-wins with every sighting decoded; the
+FWorkspaceIds check let a comma-bearing datetime spelling
+through the custom comma-separated rejection; duplicated
+cluster fields at the ConfigToml root (orchestrator / cloud /
+rollout_trace / auto_review / goals / ghost_snapshot /
+code_mode / responses / projects /
+forced_chatgpt_workspace_id) were checked twice and
+extracted first-wins instead of duplicate-field; and the
+loader-state forced_chatgpt_workspaces extraction rejected
+TOML datetimes that deserialize as their string spelling
+(single and list elements).  The typed decode/encode/Debug/
+Default/into_vec/is_trusted/Display bodies had no exact
+bodies; all added in the new file with upstream semantics,
+reusing the Codex_config_toml_types trust_level /
+project_config types and the round-76 CircuitBreakAction /
+ResponseProcessMode bodies.
+
+ococ overlap registration (registration only, no linking):
+ococ has no nested config-TOML struct surface.  Nothing
+verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 357, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: ProjectConfig and
+ForcedChatgptWorkspaceIds derive no Default upstream and
+none is invented here; duplicated ConfigToml root fields
+outside this cluster keep their existing checked-twice /
+first-wins extraction behaviour pending their own pins;
+schemars shapes stay with the schema track.

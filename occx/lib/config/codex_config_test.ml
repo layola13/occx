@@ -22250,5 +22250,633 @@ all "inv" (fun src -> err src = gateway_err)
              && req.Req.allowed_web_search_modes = Some [ "live" ]
          | Error _ -> false));
 
+  check "round79 nested config structs decode wording"
+    (let module N = Codex_config.Codex_config_nested_config_toml in
+     let table entries = T.Table entries in
+     (* empty tables decode to the derived defaults *)
+     N.decode_feature_toggle (table []) = Ok N.default_feature_toggle
+     && N.decode_orchestrator (table []) = Ok N.default_orchestrator
+     && N.decode_cloud (table []) = Ok N.default_cloud
+     && N.decode_rollout_trace (table []) = Ok N.default_rollout_trace
+     && N.decode_auto_review (table []) = Ok N.default_auto_review
+     && N.decode_goals (table []) = Ok N.default_goals
+     && N.decode_ghost_snapshot (table []) = Ok N.default_ghost_snapshot
+     && N.decode_code_mode (table []) = Ok N.default_code_mode
+     && N.decode_responses (table []) = Ok N.default_responses
+     && N.decode_project_config (table [])
+        = Ok { N.trust_level = None }
+     (* full tables *)
+     && N.decode_orchestrator
+          (table
+             [
+               ("skills", table [ ("enabled", T.Boolean true) ]);
+               ("mcp", table [ ("enabled", T.Boolean false) ]);
+             ])
+        = Ok
+            {
+              N.orch_skills = Some { N.ft_enabled = Some true };
+              orch_mcp = Some { N.ft_enabled = Some false };
+            }
+     && N.decode_cloud
+          (table [ ("skills", table [ ("enabled", T.Boolean true) ]) ])
+        = Ok
+            {
+              N.cloud_skills = Some { N.ft_enabled = Some true };
+            }
+     && N.decode_rollout_trace
+          (table
+             [
+               ("max_payload_bytes", T.Integer 0L);
+               ("max_bytes", T.Integer 9223372036854775807L);
+             ])
+        = Ok
+            {
+              N.rt_max_payload_bytes = Some 0L;
+              rt_max_bytes = Some 9223372036854775807L;
+            }
+     && N.decode_auto_review
+          (table
+             [
+               ("timeout_ms", T.Integer 0L);
+               ("circuit_break_action", T.String "strict");
+               ("policy", T.Datetime ("2026-01-02", T.Local_date));
+               ( "experimental_conversation_history_prompt",
+                 T.String "p" );
+               ( "conversation_history_max_output_tokens",
+                 T.Integer 1L );
+             ])
+        = Ok
+            {
+              N.ar_timeout_ms = Some 0L;
+              ar_circuit_break_action =
+                Some
+                  Codex_config.Codex_config_policy_realtime_enums_toml
+                  .Circuit_strict;
+              ar_policy = Some "2026-01-02";
+              ar_experimental_conversation_history_prompt = Some "p";
+              ar_conversation_history_max_output_tokens = Some 1L;
+            }
+     && N.decode_goals
+          (table [ ("max_goal_token_budget", T.Integer 5L) ])
+        = Ok { N.goals_max_goal_token_budget = Some 5L }
+     && N.decode_code_mode
+          (table [ ("heartbeat_interval_s", T.Integer 4294967295L) ])
+        = Ok { N.cm_heartbeat_interval_s = Some 4294967295L }
+     && N.decode_responses
+          (table [ ("process_mode", T.String "after_complete_response") ])
+        = Ok
+            {
+              N.resp_process_mode =
+                Some
+                  Codex_config.Codex_config_policy_realtime_enums_toml
+                  .After_complete_response;
+            }
+     (* unknown keys ignored, repeated and ill-typed included
+        (schemars-only deny; AutoReviewToml not even that) *)
+     && N.decode_goals
+          (table
+             [
+               ("bogus", T.Integer 1L);
+               ("bogus", T.String "x");
+               ("max_goal_token_budget", T.Integer 5L);
+             ])
+        = Ok { N.goals_max_goal_token_budget = Some 5L }
+     && N.decode_auto_review (table [ ("bogus", T.Boolean true) ])
+        = Ok N.default_auto_review
+     && N.decode_orchestrator
+          (table [ ("skills", table [ ("bogus", T.Integer 1L) ]) ])
+        = Ok
+            {
+              N.default_orchestrator with
+              orch_skills = Some N.default_feature_toggle;
+            }
+     (* duplicate known fields, before the second value decodes;
+        an ill-typed first sighting errors first *)
+     && N.decode_feature_toggle
+          (table
+             [ ("enabled", T.Boolean true); ("enabled", T.Integer 7L) ])
+        = Error "duplicate field `enabled`"
+     && N.decode_feature_toggle
+          (table
+             [ ("enabled", T.Integer 7L); ("enabled", T.Boolean true) ])
+        = Error "invalid type: integer `7`, expected a boolean"
+     && N.decode_orchestrator
+          (table [ ("mcp", table []); ("mcp", T.Integer 7L) ])
+        = Error "duplicate field `mcp`"
+     && N.decode_rollout_trace
+          (table
+             [
+               ("max_bytes", T.Integer 1L);
+               ("max_bytes", T.Integer 2L);
+             ])
+        = Error "duplicate field `max_bytes`"
+     && N.decode_project_config
+          (table
+             [
+               ("trust_level", T.String "trusted");
+               ("trust_level", T.String "untrusted");
+             ])
+        = Error "duplicate field `trust_level`"
+     (* non-table shapes carry the struct wording *)
+     && N.decode_feature_toggle (T.Boolean true)
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             FeatureToggleToml"
+     && N.decode_orchestrator (T.Array [])
+        = Error "invalid type: sequence, expected struct OrchestratorToml"
+     && N.decode_cloud (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct CloudToml"
+     && N.decode_rollout_trace (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected struct RolloutTraceToml"
+     && N.decode_auto_review (T.Float 1.5)
+        = Error
+            "invalid type: floating point `1.5`, expected struct \
+             AutoReviewToml"
+     && N.decode_project_config (T.String "trusted")
+        = Error
+            "invalid type: string \"trusted\", expected struct \
+             ProjectConfig"
+     && N.decode_goals (T.Boolean false)
+        = Error
+            "invalid type: boolean `false`, expected struct GoalsToml"
+     && N.decode_ghost_snapshot (T.Array [])
+        = Error
+            "invalid type: sequence, expected struct GhostSnapshotToml"
+     && N.decode_code_mode (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct CodeModeToml"
+     && N.decode_responses (T.Integer 2L)
+        = Error
+            "invalid type: integer `2`, expected struct ResponsesToml"
+     && N.decode_orchestrator (table [ ("skills", T.Boolean true) ])
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             FeatureToggleToml"
+     (* integer widths: range, sign, nonzero, no float coercion *)
+     && N.decode_code_mode
+          (table [ ("heartbeat_interval_s", T.Integer 4294967296L) ])
+        = Error
+            "invalid value: integer `4294967296`, expected u32"
+     && N.decode_auto_review
+          (table [ ("timeout_ms", T.Integer (-1L)) ])
+        = Error "invalid value: integer `-1`, expected u32"
+     && N.decode_rollout_trace
+          (table [ ("max_payload_bytes", T.Integer (-1L)) ])
+        = Error "invalid value: integer `-1`, expected usize"
+     && N.decode_rollout_trace
+          (table [ ("max_bytes", T.Integer (-2L)) ])
+        = Error "invalid value: integer `-2`, expected u64"
+     && N.decode_rollout_trace
+          (table [ ("max_bytes", T.Float 1.5) ])
+        = Error "invalid type: floating point `1.5`, expected u64"
+     && N.decode_goals (table [ ("max_goal_token_budget", T.Integer 0L) ])
+        = Error
+            "invalid value: integer `0`, expected a nonzero u64"
+     && N.decode_goals
+          (table [ ("max_goal_token_budget", T.Integer (-3L)) ])
+        = Error
+            "invalid value: integer `-3`, expected a nonzero u64"
+     && N.decode_goals
+          (table [ ("max_goal_token_budget", T.String "5") ])
+        = Error
+            "invalid type: string \"5\", expected a nonzero u64"
+     && N.decode_auto_review
+          (table
+             [ ("conversation_history_max_output_tokens", T.Integer 0L) ])
+        = Error
+            "invalid value: integer `0`, expected a nonzero usize"
+     && N.decode_auto_review
+          (table [ ("policy", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a string"
+     (* enum fields: derive wording, datetime spelling *)
+     && N.decode_auto_review
+          (table [ ("circuit_break_action", T.Integer 1L) ])
+        = Error
+            "invalid type: integer `1`, expected enum \
+             CircuitBreakAction"
+     && N.decode_responses
+          (table
+             [
+               ( "process_mode",
+                 T.Datetime ("2026-01-02", T.Local_date) );
+             ])
+        = Error
+            "unknown variant `2026-01-02`, expected `streaming` or \
+             `after_complete_response`"
+     && N.decode_trust_level (T.String "trusted") = Ok N.Trusted
+     && N.decode_trust_level (T.String "untrusted") = Ok N.Untrusted
+     && N.decode_trust_level (T.String "Trusted")
+        = Error
+            "unknown variant `Trusted`, expected `trusted` or \
+             `untrusted`"
+     && N.decode_trust_level (T.Datetime ("2026-01-02", T.Local_date))
+        = Error
+            "unknown variant `2026-01-02`, expected `trusted` or \
+             `untrusted`"
+     && N.decode_trust_level (T.Integer 2L)
+        = Error "invalid type: integer `2`, expected enum TrustLevel"
+     && N.decode_trust_level (T.Table [])
+        = Error "invalid type: map, expected enum TrustLevel"
+     (* ghost_snapshot aliases decode canonical, duplicate either
+        order, negative i64 accepted *)
+     && N.decode_ghost_snapshot
+          (table
+             [
+               ("ignore_untracked_files_over_bytes", T.Integer (-5L));
+               ("large_untracked_dir_warning_threshold", T.Integer 9L);
+               ("disable_warnings", T.Boolean true);
+             ])
+        = Ok
+            {
+              N.gs_ignore_large_untracked_files = Some (-5L);
+              gs_ignore_large_untracked_dirs = Some 9L;
+              gs_disable_warnings = Some true;
+            }
+     && N.decode_ghost_snapshot
+          (table
+             [
+               ("ignore_untracked_files_over_bytes", T.Integer 1L);
+               ("ignore_large_untracked_files", T.Integer 2L);
+             ])
+        = Error "duplicate field `ignore_large_untracked_files`"
+     && N.decode_ghost_snapshot
+          (table
+             [
+               ("ignore_large_untracked_dirs", T.Integer 1L);
+               ("large_untracked_dir_warning_threshold", T.Integer 2L);
+             ])
+        = Error "duplicate field `ignore_large_untracked_dirs`"
+     && N.decode_ghost_snapshot
+          (table
+             [
+               ("ignore_untracked_files_over_bytes", T.String "x");
+             ])
+        = Error "invalid type: string \"x\", expected i64"
+     (* ForcedChatgptWorkspaceIds untagged + custom comma rule *)
+     && N.decode_forced_chatgpt_workspace_ids (T.String "abc")
+        = Ok (N.Single_workspace "abc")
+     && N.decode_forced_chatgpt_workspace_ids (T.String "")
+        = Ok (N.Single_workspace "")
+     && N.decode_forced_chatgpt_workspace_ids
+          (T.Datetime ("2026-01-02", T.Local_date))
+        = Ok (N.Single_workspace "2026-01-02")
+     && N.decode_forced_chatgpt_workspace_ids
+          (T.Array [ T.String "a,b"; T.Datetime ("2026-01-02", T.Local_date) ])
+        = Ok (N.Multiple_workspaces [ "a,b"; "2026-01-02" ])
+     && N.decode_forced_chatgpt_workspace_ids (T.Array [])
+        = Ok (N.Multiple_workspaces [])
+     && (match N.decode_forced_chatgpt_workspace_ids (T.String "a,b") with
+         | Error message -> message = N.comma_guidance
+         | Ok _ -> false)
+     && (match
+           N.decode_forced_chatgpt_workspace_ids
+             (T.Datetime ("a,b", T.Local_date))
+         with
+         | Error message -> message = N.comma_guidance
+         | Ok _ -> false)
+     && N.decode_forced_chatgpt_workspace_ids (T.Integer 1L)
+        = Error "data did not match any variant of untagged enum Repr"
+     && N.decode_forced_chatgpt_workspace_ids
+          (T.Array [ T.String "a"; T.Integer 1L ])
+        = Error "data did not match any variant of untagged enum Repr"
+     && N.decode_forced_chatgpt_workspace_ids (T.Table [])
+        = Error "data did not match any variant of untagged enum Repr"
+     && N.decode_forced_chatgpt_workspace_ids (T.Boolean true)
+        = Error "data did not match any variant of untagged enum Repr");
+
+  check "round79 nested config structs encode debug defaults"
+    (let module N = Codex_config.Codex_config_nested_config_toml in
+     let table entries = T.Table entries in
+     (* defaults encode to empty tables; None fields skip *)
+     N.encode_feature_toggle N.default_feature_toggle = table []
+     && N.encode_orchestrator N.default_orchestrator = table []
+     && N.encode_cloud N.default_cloud = table []
+     && N.encode_rollout_trace N.default_rollout_trace = table []
+     && N.encode_auto_review N.default_auto_review = table []
+     && N.encode_goals N.default_goals = table []
+     && N.encode_ghost_snapshot N.default_ghost_snapshot = table []
+     && N.encode_code_mode N.default_code_mode = table []
+     && N.encode_responses N.default_responses = table []
+     && N.encode_project_config { N.trust_level = None } = table []
+     (* present fields encode in declaration order, canonical
+        ghost keys, enum spellings *)
+     && N.encode_orchestrator
+          {
+            N.orch_skills = Some { N.ft_enabled = Some true };
+            orch_mcp = Some N.default_feature_toggle;
+          }
+        = table
+            [
+              ("skills", table [ ("enabled", T.Boolean true) ]);
+              ("mcp", table []);
+            ]
+     && N.encode_auto_review
+          {
+            N.default_auto_review with
+            ar_timeout_ms = Some 90000L;
+            ar_policy = Some "p";
+          }
+        = table
+            [ ("timeout_ms", T.Integer 90000L); ("policy", T.String "p") ]
+     && N.encode_ghost_snapshot
+          {
+            N.default_ghost_snapshot with
+            gs_ignore_large_untracked_files = Some (-5L);
+          }
+        = table [ ("ignore_large_untracked_files", T.Integer (-5L)) ]
+     && N.encode_project_config { N.trust_level = Some N.Trusted }
+        = table [ ("trust_level", T.String "trusted") ]
+     && N.encode_responses
+          {
+            N.resp_process_mode =
+              Some
+                Codex_config.Codex_config_policy_realtime_enums_toml
+                .Streaming;
+          }
+        = table [ ("process_mode", T.String "streaming") ]
+     && N.encode_forced_chatgpt_workspace_ids
+          (N.Single_workspace "abc")
+        = T.String "abc"
+     && N.encode_forced_chatgpt_workspace_ids
+          (N.Multiple_workspaces [ "a"; "b" ])
+        = T.Array [ T.String "a"; T.String "b" ]
+     (* decode/encode round-trips *)
+     && List.for_all
+          (fun value ->
+            match N.decode_ghost_snapshot value with
+            | Ok decoded -> N.encode_ghost_snapshot decoded = value
+            | Error _ -> false)
+          [
+            table [];
+            table
+              [
+                ("ignore_large_untracked_files", T.Integer 1L);
+                ("disable_warnings", T.Boolean false);
+              ];
+          ]
+     && (match
+           N.decode_forced_chatgpt_workspace_ids
+             (N.encode_forced_chatgpt_workspace_ids
+                (N.Multiple_workspaces [ "x" ]))
+         with
+         | Ok (N.Multiple_workspaces [ "x" ]) -> true
+         | _ -> false)
+     (* into_vec / is_trusted / Display *)
+     && N.forced_chatgpt_workspace_ids_into_vec
+          (N.Single_workspace "a")
+        = [ "a" ]
+     && N.forced_chatgpt_workspace_ids_into_vec
+          (N.Multiple_workspaces [ "a"; "b" ])
+        = [ "a"; "b" ]
+     && N.project_is_trusted { N.trust_level = Some N.Trusted }
+     && not (N.project_is_trusted { N.trust_level = Some N.Untrusted })
+     && not (N.project_is_trusted { N.trust_level = None })
+     && N.project_is_untrusted { N.trust_level = Some N.Untrusted }
+     && not (N.project_is_untrusted { N.trust_level = None })
+     && N.trust_level_display N.Trusted = "trusted"
+     && N.trust_level_display N.Untrusted = "untrusted"
+     && N.trust_level_of_string "bogus" = None
+     (* derived Debug *)
+     && N.feature_toggle_debug { N.ft_enabled = Some true }
+        = "FeatureToggleToml { enabled: Some(true) }"
+     && N.orchestrator_debug N.default_orchestrator
+        = "OrchestratorToml { skills: None, mcp: None }"
+     && N.cloud_debug
+          { N.cloud_skills = Some { N.ft_enabled = None } }
+        = "CloudToml { skills: Some(FeatureToggleToml { enabled: \
+           None }) }"
+     && N.rollout_trace_debug
+          { N.rt_max_payload_bytes = Some 1L; rt_max_bytes = None }
+        = "RolloutTraceToml { max_payload_bytes: Some(1), max_bytes: \
+           None }"
+     && N.auto_review_debug N.default_auto_review
+        = "AutoReviewToml { timeout_ms: None, circuit_break_action: \
+           None, policy: None, \
+           experimental_conversation_history_prompt: None, \
+           conversation_history_max_output_tokens: None }"
+     && N.project_config_debug { N.trust_level = Some N.Untrusted }
+        = "ProjectConfig { trust_level: Some(Untrusted) }"
+     && N.goals_debug { N.goals_max_goal_token_budget = Some 5L }
+        = "GoalsToml { max_goal_token_budget: Some(5) }"
+     && N.ghost_snapshot_debug N.default_ghost_snapshot
+        = "GhostSnapshotToml { ignore_large_untracked_files: None, \
+           ignore_large_untracked_dirs: None, disable_warnings: None }"
+     && N.code_mode_debug { N.cm_heartbeat_interval_s = Some 0L }
+        = "CodeModeToml { heartbeat_interval_s: Some(0) }"
+     && N.responses_debug N.default_responses
+        = "ResponsesToml { process_mode: None }"
+     && N.forced_chatgpt_workspace_ids_debug (N.Single_workspace "a")
+        = "Single(\"a\")"
+     && N.forced_chatgpt_workspace_ids_debug
+          (N.Multiple_workspaces [ "a"; "b" ])
+        = "Multiple([\"a\", \"b\"])"
+     && N.trust_level_debug N.Trusted = "Trusted");
+
+  check "round79 nested config structs wiring"
+    (let module Surface =
+       Codex_config.Codex_config_loader_state_surface
+     in
+     let valid src =
+       match T.parse src with
+       | Ok v -> ( match Ty.decode v with Ok _ -> true | Error _ -> false)
+       | Error _ -> false
+     in
+     let invalid src path message =
+       match T.parse src with
+       | Ok v -> (
+           match Ty.decode v with
+           | Error e -> e.Ty.path = path && e.Ty.message = message
+           | Ok _ -> false)
+       | Error _ -> false
+     in
+     valid
+       "[orchestrator.skills]\nenabled = true\n[cloud.skills]\n\
+        enabled = false\n[rollout_trace]\nmax_bytes = 10\n\
+        [auto_review]\ntimeout_ms = 0\n[goals]\n\
+        max_goal_token_budget = 5\n[ghost_snapshot]\n\
+        ignore_untracked_files_over_bytes = -5\n[code_mode]\n\
+        heartbeat_interval_s = 0\n[responses]\n\
+        process_mode = 'streaming'\n"
+     && valid "[projects.'/tmp/x']\ntrust_level = 'trusted'\n"
+     && valid "forced_chatgpt_workspace_id = 2026-01-02\n"
+     && valid "forced_chatgpt_workspace_id = [2026-01-02, 'a,b']\n"
+     && invalid "[goals]\nmax_goal_token_budget = 0\n"
+          [ "goals"; "max_goal_token_budget" ]
+          "invalid value: integer `0`, expected a nonzero u64"
+     && invalid "[code_mode]\nheartbeat_interval_s = -1\n"
+          [ "code_mode"; "heartbeat_interval_s" ]
+          "invalid value: integer `-1`, expected u32"
+     && invalid "[rollout_trace]\nmax_payload_bytes = -1\n"
+          [ "rollout_trace"; "max_payload_bytes" ]
+          "invalid value: integer `-1`, expected usize"
+     && invalid "[orchestrator.skills]\nenabled = 7\n"
+          [ "orchestrator"; "skills"; "enabled" ]
+          "invalid type: integer `7`, expected a boolean"
+     && invalid "[projects.'/tmp/x']\ntrust_level = 2\n"
+          [ "projects"; "/tmp/x"; "trust_level" ]
+          "invalid type: integer `2`, expected enum TrustLevel"
+     && invalid "[projects.'/tmp/x']\ntrust_level = 2026-01-02\n"
+          [ "projects"; "/tmp/x"; "trust_level" ]
+          "unknown variant `2026-01-02`, expected `trusted` or \
+           `untrusted`"
+     && invalid "[projects.'/tmp/x']\ntrust_level = 'maybe'\n"
+          [ "projects"; "/tmp/x"; "trust_level" ]
+          "unknown variant `maybe`, expected `trusted` or `untrusted`"
+     (* duplicated trust_level is not first-wins *)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "projects",
+                    T.Table
+                      [
+                        ( "/tmp/x",
+                          T.Table
+                            [
+                              ("trust_level", T.String "trusted");
+                              ("trust_level", T.String "untrusted");
+                            ] );
+                      ] );
+                ])
+         with
+         | Error e ->
+             e.Ty.path = [ "projects"; "/tmp/x" ]
+             && e.Ty.message = "duplicate field `trust_level`"
+         | Ok _ -> false)
+     (* duplicated project path: every sighting decodes, last wins *)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "projects",
+                    T.Table
+                      [
+                        ( "/tmp/x",
+                          T.Table
+                            [ ("trust_level", T.String "trusted") ] );
+                        ( "/tmp/x",
+                          T.Table
+                            [ ("trust_level", T.String "untrusted") ] );
+                      ] );
+                ])
+         with
+         | Ok cfg ->
+             cfg.Ty.projects
+             = [ ("/tmp/x", { Ty.trust_level = Some Ty.Untrusted }) ]
+         | Error _ -> false)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "projects",
+                    T.Table
+                      [
+                        ( "/tmp/x",
+                          T.Table
+                            [ ("trust_level", T.String "bogus") ] );
+                        ( "/tmp/x",
+                          T.Table
+                            [ ("trust_level", T.String "trusted") ] );
+                      ] );
+                ])
+         with
+         | Error e ->
+             e.Ty.path = [ "projects"; "/tmp/x"; "trust_level" ]
+         | Ok _ -> false)
+     (* duplicated cluster root fields are duplicate-field, before
+        the second value decodes; ill-typed first errors first *)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "goals",
+                    T.Table [ ("max_goal_token_budget", T.Integer 5L) ] );
+                  ("goals", T.Integer 7L);
+                ])
+         with
+         | Error e ->
+             e.Ty.path = [] && e.Ty.message = "duplicate field `goals`"
+         | Ok _ -> false)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ("goals", T.Integer 7L);
+                  ( "goals",
+                    T.Table [ ("max_goal_token_budget", T.Integer 5L) ] );
+                ])
+         with
+         | Error e ->
+             e.Ty.path = [ "goals" ]
+             && e.Ty.message
+                = "invalid type: integer `7`, expected struct GoalsToml"
+         | Ok _ -> false)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ("forced_chatgpt_workspace_id", T.String "a");
+                  ("forced_chatgpt_workspace_id", T.String "b");
+                ])
+         with
+         | Error e ->
+             e.Ty.path = []
+             && e.Ty.message
+                = "duplicate field `forced_chatgpt_workspace_id`"
+         | Ok _ -> false)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ("projects", T.Table []);
+                  ("projects", T.Table []);
+                ])
+         with
+         | Error e -> e.Ty.message = "duplicate field `projects`"
+         | Ok _ -> false)
+     (* datetime comma spelling hits the custom rejection *)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "forced_chatgpt_workspace_id",
+                    T.Datetime ("a,b", T.Local_date) );
+                ])
+         with
+         | Error e ->
+             e.Ty.path = [ "forced_chatgpt_workspace_id" ]
+             && String.length e.Ty.message > 0
+             && e.Ty.message.[0] = 'f'
+         | Ok _ -> false)
+     (* loader-state extraction accepts datetime spellings *)
+     && Surface.forced_chatgpt_workspaces
+          (T.Table
+             [
+               ( "forced_chatgpt_workspace_id",
+                 T.Datetime ("2026-01-02", T.Local_date) );
+             ])
+        = Ok [ "2026-01-02" ]
+     && Surface.forced_chatgpt_workspaces
+          (T.Table
+             [
+               ( "forced_chatgpt_workspace_id",
+                 T.Array
+                   [ T.Datetime ("2026-01-02", T.Local_date);
+                     T.String "a,b" ] );
+             ])
+        = Ok [ "2026-01-02"; "a,b" ]
+     && (match
+           Surface.forced_chatgpt_workspaces
+             (T.Table
+                [
+                  ( "forced_chatgpt_workspace_id",
+                    T.Datetime ("a,b", T.Local_date) );
+                ])
+         with
+         | Error _ -> true
+         | Ok _ -> false));
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

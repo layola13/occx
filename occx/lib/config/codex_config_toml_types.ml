@@ -2144,26 +2144,52 @@ let decode_history root =
       Ok (Some { persistence; max_bytes })
   | Some v -> invalid_type [ "history" ] v "struct History"
 
+(* projects is HashMap<String, ProjectConfig> (round 79):
+   every sighting of a project path decodes in document order
+   and the last wins; inside ProjectConfig a duplicated
+   trust_level is a duplicate-field error before its second
+   value decodes (previously first-wins silent), a non-string
+   trust_level is the TrustLevel derive wording (previously
+   "wanted string or table") and a datetime spelling is an
+   unknown variant.  Unknown ProjectConfig keys are ignored
+   (schemars-only deny upstream). *)
 let decode_projects root =
   match T.get "projects" root with
   | None -> Ok []
   | Some (T.Table ps) ->
-      let rec go acc = function
-        | [] -> Ok (List.rev acc)
-        | (path, T.Table pc) :: rest -> (
-            match List.assoc_opt "trust_level" pc with
-            | None -> go ((path, { trust_level = None }) :: acc) rest
-            | Some (T.String s) -> (
-                match trust_level_of_string s with
-                | Some t ->
-                    go ((path, { trust_level = Some t }) :: acc) rest
-                | None ->
-                    unknown_variant
+      let decode_project path entries =
+        let rec go seen trust_level = function
+          | [] -> Ok { trust_level }
+          | ("trust_level", v) :: rest ->
+              if seen then
+                err [ "projects"; path ] "duplicate field `trust_level`"
+              else (
+                match v with
+                | T.String s | T.Datetime (s, _) -> (
+                    match trust_level_of_string s with
+                    | Some t -> go true (Some t) rest
+                    | None ->
+                        unknown_variant
+                          [ "projects"; path; "trust_level" ]
+                          s [ "trusted"; "untrusted" ])
+                | _ ->
+                    invalid_type
                       [ "projects"; path; "trust_level" ]
-                      s [ "trusted"; "untrusted" ])
-            | Some _ ->
-                err [ "projects"; path; "trust_level" ]
-                  "wanted string or table")
+                      v "enum TrustLevel")
+          | _ :: rest -> go seen trust_level rest
+        in
+        go false None entries
+      in
+      let rec go acc = function
+        | [] -> Ok acc
+        | (path, T.Table pc) :: rest -> (
+            match decode_project path pc with
+            | Ok project ->
+                go
+                  (List.filter (fun (p, _) -> p <> path) acc
+                  @ [ (path, project) ])
+                  rest
+            | Error _ as e -> e)
         | (path, v) :: _ ->
             invalid_type [ "projects"; path ] v "struct ProjectConfig"
       in
@@ -3317,10 +3343,13 @@ and check_value path check value =
             [ "none"; "gateway"; "statsig"; "otlp-http"; "otlp-grpc" ]
       | _ -> err path "expected map with a single key")
   | FOtelExporter, v -> invalid_type path v "enum OtelExporterKind"
-  | FWorkspaceIds, T.String value when String.contains value ',' ->
+  | FWorkspaceIds, (T.String value | T.Datetime (value, _))
+    when String.contains value ',' ->
       (* ForcedChatgptWorkspaceIds custom Deserialize: a single
          comma-bearing string is rejected with guidance, a list
-         element containing a comma is not (fix round 13). *)
+         element containing a comma is not (fix round 13); a
+         datetime deserializes as its string spelling, so the
+         comma check applies to it too (round 79). *)
       err path
         "forced_chatgpt_workspace_id must be a single workspace ID \
          string or a TOML list of strings; comma-separated strings \
@@ -5011,9 +5040,42 @@ let validate_field root (key, value) =
       | Some check -> check_value [ key ] check value
       | None -> Ok ())
 
+(* Duplicated cluster fields at the ConfigToml root (round 79:
+   the nested config-TOML structs plus projects /
+   forced_chatgpt_workspace_id) are duplicate-field errors
+   before the second value decodes, as serde's generated
+   visitor does; previously both sightings were checked and
+   extraction kept the first.  An ill-typed first sighting
+   errors first.  Other root fields keep their existing
+   behaviour pending their own pins. *)
+let nested_config_root_fields =
+  [
+    "orchestrator";
+    "cloud";
+    "rollout_trace";
+    "auto_review";
+    "goals";
+    "ghost_snapshot";
+    "code_mode";
+    "responses";
+    "projects";
+    "forced_chatgpt_workspace_id";
+  ]
+
 let validate_fields_in_document_order root entries =
-  check_map_values [] entries (fun key value ->
-      validate_field root (key, value))
+  let rec go seen = function
+    | [] -> Ok ()
+    | (key, value) :: rest ->
+        if
+          List.mem key nested_config_root_fields
+          && List.mem key seen
+        then err [] (Printf.sprintf "duplicate field `%s`" key)
+        else (
+          match validate_field root (key, value) with
+          | Ok () -> go (key :: seen) rest
+          | Error _ as e -> e)
+  in
+  go [] entries
 
 
 let decode root =
