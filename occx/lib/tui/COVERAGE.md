@@ -10464,3 +10464,74 @@ pushed.
 selftest 2390 checks ok (2307 baseline + 81 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface twentieth expansion (tui line, 2026-12-27)
+
+Onboarding trust/auth + config cluster after keymap
+setup + chords: onboarding auth 16 + trust_directory
+10 + onboarding_screen 8 + welcome 3 + bedrock 4 +
+gateway 3 + gcp 1 + activation_key 1 +
+headless_chatgpt_login 3 = 49, plus
+app/config_persistence 21 +
+config_panel/config_panel_tests 16 +
+app/config_panel_tests 8 = 45; total 94 of 7,407,
+classified in
+codex_unit_test_onboarding_config_census: pure
+semantic 28, mock IO 46 (app-server/tempdir/
+config-file/paused-clock harness), snapshot golden
+20, platform blocked 0 (no windows/macOS cfg test
+arm in this chunk; windows sandbox hint and gcp
+windows command arm are data branches, nothing
+skip-counted, nothing fake-cleared).  Census alone
+does not reduce the residual.  Executable semantic
+pins this round: 94 in
+codex_unit_test_onboarding_config_checks, fail-open
+first: directory trust never granted by release/
+repeat/fragmented terminal response or buffered
+Enter (digit fragment only highlights, Enter still
+required), restricted acceptance/cancellation never
+persists trust and persistence failure keeps the
+step in progress with the error visible, forced
+ChatGPT login disables API-key entry and save,
+stale device-code attempts never update state or
+error, held Enter needs a fresh confirmation to
+save a prefilled key, AWS secrets masked (focused
+reveals last char only), gateway creation only
+highlights until explicit selection, cloud
+requirements and the live application network
+policy survive config reloads/rebuilds, an
+overridden disabled guardian applies no auto-review
+companions, resume keeps only explicit launch/
+profile model overrides, and a config editor
+handoff blocks panel input until acknowledged.
+Snapshot entries pinned on state/wording only
+(lion D); golden format stays frozen, not
+fake-cleared.  Registered executable 1,813 ->
+1,907 (mapped 94, blocked 0), residual 5,594 ->
+5,500; no cross-track sums.  New production state
+machine codex_onboarding_trust_config_state,
+reusing auth surface options/cancel/suppress rules
+and onboarding auth/trust keys/welcome constants
+rather than duplicating them.  One true difference
+caught against reused production code and fixed:
+has_chatgpt_account omitted PersonalAccessToken, so
+an existing non-OAuth ChatGPT login counted as not
+signed in; assertions not weakened.  First selftest
+runs froze 4 failures in sequence (narrow-link pin
+harness filter, trust disclosure not wrapped at
+picker width, gateway paste CRLF/tab sanitization,
+leaving-ultra ephemeral plan effort), each
+root-fixed in production or pin harness, then
+green.  Journey criteria: empty/error states via
+empty API-key/project entry, trust/gateway/gcp/
+config save error wording pins; overlay gate via
+stable panel height across groups, editor handoff
+blocking and refresh-without-rebuild pins; spinner
+via device-code animation-suppression and welcome
+fixed-stage pins, PTY frame pins remain the
+first-expansion set, none re-counted.  ococ overlap
+registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+selftest 2486 checks ok (2390 baseline + 94 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir).

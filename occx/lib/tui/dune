@@ -677,7 +677,10 @@
   codex_unit_test_resume_picker_startup_draft_checks
   codex_keymap_setup_chords_state
   codex_unit_test_keymap_setup_chords_census
-  codex_unit_test_keymap_setup_chords_checks))
+  codex_unit_test_keymap_setup_chords_checks
+  codex_onboarding_trust_config_state
+  codex_unit_test_onboarding_config_census
+  codex_unit_test_onboarding_config_checks))
 
 (executable
  (name codex_tui_selftest)

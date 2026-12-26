@@ -1718,3 +1718,115 @@ let keymap_setup_chords_registry_pin =
   && keymap_setup_chords_blocked_tests = 1
   && registered_total_after_keymap_setup_chords = 1_813
   && residual_after_keymap_setup_chords = 5_594
+
+(* ---- twentieth expansion: onboarding trust/auth +
+   config persistence/panel (tui line, 2026-12-27) ----
+   Census chunk = onboarding 49 (auth 16, trust 10,
+   screen 8, welcome 3, bedrock 4, gateway 3, gcp 1,
+   activation 1, headless 3) + config 45
+   (config_persistence 21, config_panel tests 16,
+   app config_panel tests 8) = 94, classified in
+   codex_unit_test_onboarding_config_census: pure
+   semantic 28, mock IO 46 (app-server/tempdir/
+   config-file/paused-clock harness), snapshot
+   golden 20, platform blocked 0 (no windows/macOS
+   cfg test arm in this chunk, nothing skip-counted).
+   Census alone does not reduce the residual.
+   Executable pins: 94 in
+   codex_unit_test_onboarding_config_checks,
+   fail-open first: trust never granted by release/
+   repeat/fragmented response/buffered Enter,
+   restricted acceptance never persists trust,
+   forced ChatGPT disables API-key entry and save,
+   stale device-code attempts inert, AWS secrets
+   masked (focused reveals last char only), cloud
+   requirements and live network policy survive
+   reloads, overridden guardian applies no
+   companions, editor handoff blocks panel input.
+   Snapshot entries pinned on state/wording only.
+   Registered executable 1,813 -> 1,907 (mapped 94,
+   blocked 0), residual 5,594 -> 5,500; no
+   cross-track sums.  New production state machine
+   codex_onboarding_trust_config_state, reusing auth
+   surface options/cancel/suppress rules and
+   onboarding auth/trust keys/welcome constants.
+   True difference caught and fixed in reused
+   production code: has_chatgpt_account omitted
+   PersonalAccessToken (existing non-OAuth login
+   counted as not signed in); assertions not
+   weakened.  ococ overlap registered only. *)
+
+let onboarding_config_clusters =
+  [ { upstream_file = "src/onboarding/auth.rs";
+      upstream_tests = 16; verdict = True_diff_fixed;
+      occx_check = "unit onboarding config";
+      note = "forced-login gate; PAT signed-in fix" };
+    { upstream_file = "src/onboarding/trust_directory.rs";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "fragment/release never grant trust" };
+    { upstream_file = "src/onboarding/onboarding_screen.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "buffered enter drained; restricted no persist" };
+    { upstream_file = "src/onboarding/welcome.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "fixed animation stage row" };
+    { upstream_file = "src/onboarding/bedrock_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "govcloud ack; secret masking" };
+    { upstream_file = "src/onboarding/gateway_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "create highlights, select is explicit" };
+    { upstream_file = "src/onboarding/gcp_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "gating; relative credential path rejected" };
+    { upstream_file =
+        "src/onboarding/auth/activation_key_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "held enter needs fresh confirmation" };
+    { upstream_file =
+        "src/onboarding/auth/headless_chatgpt_login.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "stale device-code attempt inert" };
+    { upstream_file = "src/app/config_persistence.rs";
+      upstream_tests = 21; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "reload preserves requirements/policy/live" };
+    { upstream_file =
+        "src/config_panel/config_panel_tests.rs";
+      upstream_tests = 16; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "search/handoff/dependency gates" };
+    { upstream_file = "src/app/config_panel_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit onboarding config";
+      note = "offline live save; timer generations" } ]
+
+let onboarding_config_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    onboarding_config_clusters
+
+let onboarding_config_blocked_tests = 0
+
+let registered_total_after_onboarding_config =
+  registered_total_after_keymap_setup_chords
+  + onboarding_config_mapped_tests
+  - onboarding_config_blocked_tests
+
+let residual_after_onboarding_config =
+  upstream_denominator
+  - registered_total_after_onboarding_config
+
+let onboarding_config_registry_pin =
+  onboarding_config_mapped_tests = 94
+  && List.length onboarding_config_clusters = 12
+  && onboarding_config_blocked_tests = 0
+  && registered_total_after_onboarding_config = 1_907
+  && residual_after_onboarding_config = 5_500

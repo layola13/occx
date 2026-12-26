@@ -5383,4 +5383,11 @@ let () =
     Codex_unit_test_keymap_setup_chords_checks.all_pins;
   check "unit test verdicts keymap setup chords registry"
     Codex_unit_test_verdicts.keymap_setup_chords_registry_pin;
+  check "unit onboarding config census registry"
+    Codex_unit_test_onboarding_config_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit onboarding config " ^ name) ok)
+    Codex_unit_test_onboarding_config_checks.all_pins;
+  check "unit test verdicts onboarding config registry"
+    Codex_unit_test_verdicts.onboarding_config_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

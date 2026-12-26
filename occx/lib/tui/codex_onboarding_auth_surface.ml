@@ -95,7 +95,9 @@ type login_status =
   | Auth_mode of auth_mode
 
 let has_chatgpt_account = function
-  | Auth_chatgpt | Auth_chatgpt_auth_tokens -> true
+  | Auth_chatgpt | Auth_chatgpt_auth_tokens
+  | Auth_personal_access_token ->
+      true
   | _ -> false
 
 type auth_mode_widget = {
