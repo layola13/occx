@@ -125,7 +125,7 @@
   codex_config_model_provider_toml
   codex_config_secrets_local_store
   codex_config_absolute_path)
- (libraries unix str))
+ (libraries unix str threads))
 
 (test
  (name codex_config_test)
@@ -212,3 +212,8 @@
  (name codex_config_http_identity_unit_surface_test)
  (modules codex_config_http_identity_unit_surface_test)
  (libraries codex_config unix str))
+
+(test
+ (name codex_config_outbound_proxy_unit_surface_test)
+ (modules codex_config_outbound_proxy_unit_surface_test)
+ (libraries codex_config unix str threads))

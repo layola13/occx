@@ -12051,3 +12051,107 @@ Long tail, honestly: the remaining http-client test
 surface (proxy/pool/transport/TLS/custom-CA, ~127 fns)
 stays unopened as a series; root consumers do not yet
 call the factory cookie bodies from this line.
+
+## Unit-test transcription round 10: outbound proxy route (2026-12-26)
+
+Scope note: the 640-case registry and the features (53),
+home/keyring/secrets (28), path-crates (57), utils (46),
+string/template (38), remaining-utils (58), plugin-archive
+(25), install-context/diagnostics/headers-helper (20) and
+http-identity (22) series stay as their own calibers.  This
+round opens the next http-client slice claimed by this
+partition: outbound_proxy_tests (23 fns, incl. two macOS-cfg
+and two windows/macos-cfg async fns),
+outbound_proxy_redirect_coverage_tests (6) and
+outbound_proxy/windows_tests (1), transcribed in
+codex_config_outbound_proxy_unit_surface_test.ml: 30/30
+registered, 30 checks executed, 0 failures.  The rest of
+http-client (pool census 24+4, transport 15, TLS/custom-CA,
+network policy 6, client/builder/request 8, windows proxy
+auth) is not in this series and is not claimed here.
+Lion four-class: pure semantic (env casing/masking, route
+resolution order, PAC/WinHTTP tokens, NO_PROXY/bypass,
+cache key/TTL/bounds, factory equality), mock IO (real
+loopback TCP listeners through the production pool
+execution state machine -- proxy absolute-form, redirect
+re-resolution, credential strip/retain, final-outcome
+logging; single-flight cache over a real mutex/thread;
+injected env/system decisions), blocked sub-arms only
+(real CFNetwork/WinHTTP host observation -- the macOS
+decision bodies run over injected settings facts; tokio
+permit/executor identity -- cached-before-permit and
+locked-cache yielding pinned as resolution decisions over
+the real cache lock; reqwest as wire oracle -- the exact
+request line/headers/body it produces are pinned),
+implementation detail (cache-key digest spelling pinned
+to the upstream sha256 construction, log field layout
+beyond the upstream-asserted substrings/absences).
+Negative probes resident, fail-open first: an empty
+uppercase proxy var masks the lowercase one, ReqwestDefault
+never touches env or the system resolver, an invalid
+origin fails closed to Direct without resolving, invalid
+proxy URLs (empty host, non-u16 port, non-http scheme)
+are build errors before any socket, credentials never
+cross origins or survive a route change, redirect/failure
+logs and transport errors never carry the target URL or
+its secrets, unsupported PAC schemes never stop the scan,
+a bare suffix never matches a subdomain, hex/underscore
+ports never host-match.
+
+Failure cluster frozen before fixing: the first build
+failed on the missing production bodies (factory cookie
+store identity/equality, the mutex system-proxy cache and
+its global priming/try-lock, async cached-before-permit
+resolution, pool request logging and default-header
+installation, redirect_next_request, transport error
+classification from pool errors), and reading the upstream
+assertions against the existing bodies showed the semantic
+deviations behind them.  One root per cluster, fixed in
+production, no assertion weakened:
+(1) proxy_env_value let an empty uppercase value fall
+through to the lowercase one; upstream masks it
+(env.var(upper).or_else(lower).filter(non-empty)).
+(2) configure_builder_decision accepted any string
+containing "://" as a proxy URL ("://invalid" included);
+now reqwest Proxy::all acceptance (http/https, non-empty
+host, u16 port) and empty no_proxy collapses to None.
+(3) RequestOrigin::parse treated a non-numeric port as
+part of the host and used the scheme default; now the
+origin is None and routing fails closed to Direct.
+(4) NO_PROXY entries stripped only one bracket per side
+and parsed ports with OCaml int syntax ("0x1bb" matched
+443); now trim_matches brackets and Rust u16 parsing.
+(5) The factory carried only a cookies-present bool, so
+clone sharing and value equality had no body; it now
+carries the shared store cell and compares configured
+cookies (plus policy/fallback/protection/network-policy
+key).  reusable_default_proxy now takes env plus the OS
+lookup thunk, which must not run on the complete/partial
+arms.  (6) The system-proxy cache was pure list functions
+only; it now has the mutex body (single-flight miss,
+try-lock async fast path, global priming) and the config
+library links threads.  (7) Pool execution logged nothing
+and could not classify its errors for the transport;
+it now emits the final-outcome log (summary form on
+manual-mode failure, never the target URL), carries
+is_connect/is_timeout/status facts, installs builder
+default headers, and maps to TransportError with the
+request URL stripped (without_url).  redirect_next_request
+(Location join, 301/302/303 rewrite, 307/308 replay
+requirement) is a production body instead of a callback
+the caller had to invent.
+
+ococ overlap registration (registration only, no
+linking): ococ has no outbound proxy routing, system/PAC
+resolution, NO_PROXY matching or route-aware pool.
+Nothing verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir): see round report.  Remaining
+in this series: 0 unregistered; blocked sub-arms above.
+Long tail, honestly: the remaining http-client test
+surface (~97 fns: pool/policy/redirect census, transport
+and limits, TLS fallback, custom CA/native roots,
+network policy, client/builder/request, windows proxy
+auth) stays unopened as series; root consumers do not
+yet call the factory/cache/logging bodies from this line.

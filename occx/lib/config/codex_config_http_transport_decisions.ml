@@ -374,15 +374,46 @@ type http_error_fact = {
   he_is_connect : bool;
   he_is_timeout : bool;
   he_display : string;
+  he_url : string option;
 }
+
+(* without_url: reqwest error Display embeds the request URL
+   ("error sending request for url (<url>): ..."); stripping
+   removes that whole clause and any bare URL occurrence, so
+   a secret in the query never reaches a transport error. *)
+let http_error_display_without_url fact =
+  match fact.he_url with
+  | None -> fact.he_display
+  | Some url ->
+      let remove_all haystack needle =
+        let n = String.length haystack and m = String.length needle in
+        if m = 0 then haystack
+        else begin
+          let buf = Buffer.create n in
+          let rec go i =
+            if i + m <= n && String.sub haystack i m = needle then
+              go (i + m)
+            else if i < n then begin
+              Buffer.add_char buf haystack.[i];
+              go (i + 1)
+            end
+          in
+          go 0;
+          Buffer.contents buf
+        end
+      in
+      fact.he_display
+      |> (fun text -> remove_all text (" for url (" ^ url ^ ")"))
+      |> fun text -> remove_all text url
 
 let map_http_error fact : I.transport_error =
   match fact.he_policy with
   | Some denied -> I.Transport_policy denied
   | None ->
-      if fact.he_is_connect then I.Transport_connection fact.he_display
+      if fact.he_is_connect then
+        I.Transport_connection (http_error_display_without_url fact)
       else if fact.he_is_timeout then I.Transport_timeout
-      else I.Transport_network fact.he_display
+      else I.Transport_network (http_error_display_without_url fact)
 
 (* map_route_aware_error variant mapping, verbatim. *)
 type route_aware_error =
@@ -912,6 +943,19 @@ let macos_configuration ~target_url_valid ~settings_present ~proxies =
     match proxies with
     | None -> Mac_config_unavailable
     | Some entries -> macos_configuration_of_entries entries
+
+(* configuration(request_url): the destination is parsed as a
+   CFURL first -- a string with spaces or controls is not a
+   valid destination and the answer is Unavailable before
+   any settings are read. *)
+let macos_target_url_valid url =
+  url <> ""
+  && not (String.exists (fun c -> c <= ' ' || c = '\x7f') url)
+
+let macos_configuration_for_url ~settings_present ~proxies url =
+  macos_configuration
+    ~target_url_valid:(macos_target_url_valid url) ~settings_present
+    ~proxies
 
 (* manual_proxies_disabled: reqwest's matcher consults only
    HTTPEnable/HTTPSEnable; disabled iff neither equals 1

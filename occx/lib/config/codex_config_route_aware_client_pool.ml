@@ -36,9 +36,21 @@ let pool_error_display = function
   | Pool_build e -> e
   | Pool_build_task e -> "HTTP transport construction task failed: " ^ e
 
+(* The reqwest error behind RouteAwareRequestError::Request:
+   Display embeds the request URL until without_url strips
+   it; is_connect/is_timeout/status are the classification
+   facts the transport mapping and failure log consume. *)
+type route_http_error = {
+  rhe_message : string;
+  rhe_status : int option;
+  rhe_is_connect : bool;
+  rhe_is_timeout : bool;
+  rhe_url : string option;
+}
+
 type route_request_error =
   | Rr_policy of network_policy_denied
-  | Rr_request of string * int option (* message, status *)
+  | Rr_request of route_http_error
   | Rr_route of pool_error
   | Rr_build of string
   | Rr_unsupported_redirect_scheme of string
@@ -47,7 +59,7 @@ type route_request_error =
 
 let route_request_error_display = function
   | Rr_policy denied -> network_policy_denied_display denied
-  | Rr_request (message, _) -> message
+  | Rr_request error -> error.rhe_message
   | Rr_route e -> pool_error_display e
   | Rr_build e -> "failed to build route-aware request: " ^ e
   | Rr_unsupported_redirect_scheme scheme ->
@@ -56,8 +68,44 @@ let route_request_error_display = function
   | Rr_timeout -> "route-aware request timed out"
 
 let route_request_error_status = function
-  | Rr_request (_, status) -> status
+  | Rr_request error -> error.rhe_status
   | _ -> None
+
+let route_request_error_is_timeout = function
+  | Rr_request error -> error.rhe_is_timeout
+  | Rr_timeout -> true
+  | _ -> false
+
+let route_request_error_is_connect = function
+  | Rr_request error -> error.rhe_is_connect
+  | _ -> false
+
+(* ReqwestTransport::map_route_aware_error: without_url first,
+   then the variant mapping in the transport decisions body. *)
+let transport_error_of_route_request_error error =
+  Body.map_route_aware_error
+    (match error with
+     | Rr_policy denied ->
+         Body.Ra_policy
+           (match denied with
+            | Denied_unavailable -> Body.I.Policy_unavailable
+            | Denied_destination -> Body.I.Policy_destination
+            | Denied_revoked -> Body.I.Policy_revoked
+            | Denied_unsupported_transport ->
+                Body.I.Policy_unsupported_transport)
+     | Rr_request http_error ->
+         Body.Ra_request
+           { Body.he_policy = None;
+             Body.he_is_connect = http_error.rhe_is_connect;
+             Body.he_is_timeout = http_error.rhe_is_timeout;
+             Body.he_display = http_error.rhe_message;
+             Body.he_url = http_error.rhe_url }
+     | Rr_timeout -> Body.Ra_timeout
+     | Rr_route pool_error -> Body.Ra_route (pool_error_display pool_error)
+     | Rr_build message -> Body.Ra_build message
+     | Rr_unsupported_redirect_scheme scheme ->
+         Body.Ra_unsupported_redirect_scheme scheme
+     | Rr_too_many_redirects -> Body.Ra_too_many_redirects)
 
 (* failure_class: timeout first, then 407 status, then the
    source chain (rustls/native-tls marker, tunnel-auth string),
@@ -101,6 +149,7 @@ type route_pool = {
   rp_tls_fallback_enabled : bool;
   rp_unix_socket : string option;
   rp_default_headers : header_map;
+  rp_request_logging : bool;
   mutable rp_clients : (Live.outbound_proxy_route * pool_client) list;
   mutable rp_socket_identity : (int * int * int * int) option;
   mutable rp_next_client_id : int;
@@ -113,7 +162,8 @@ let route_pool_new policy =
     rp_direct_proxy = false; rp_follows_redirects = true;
     rp_network_policy_managed = false; rp_protects_sensitive = false;
     rp_tls_fallback_enabled = false; rp_unix_socket = None;
-    rp_default_headers = hm_empty; rp_clients = [];
+    rp_default_headers = hm_empty; rp_request_logging = true;
+    rp_clients = [];
     rp_socket_identity = None; rp_next_client_id = 1; rp_rustls_routes = [];
     rp_rustls_origins = [] }
 
@@ -128,6 +178,14 @@ let pool_with_legacy_direct pool =
 
 let pool_with_tls_backend_fallback pool =
   { pool with rp_tls_fallback_enabled = true }
+
+let pool_with_default_headers pool headers =
+  { pool with rp_default_headers = headers }
+
+(* new_without_request_logging: routing is unchanged, only
+   the request/response diagnostics are suppressed. *)
+let pool_without_request_logging pool =
+  { pool with rp_request_logging = false }
 
 let pool_for_unix_socket pool path =
   { pool with
@@ -242,10 +300,76 @@ let pool_client_for_url pool ~url ~resolve_route ~socket_identity ~build =
 
 (* ---------- execution loop本体 (execution.rs) ---------- *)
 
+type hop_error_fact = {
+  hf_is_timeout : bool;
+  hf_is_connect : bool;
+  hf_status : int option;
+}
+
 type hop_outcome =
   | Hop_response of int * header_map (* status, headers *)
-  | Hop_error of route_request_error * string list (* error, source chain *)
-  | Hop_connect_error of route_request_error * string list
+  | Hop_error of route_request_error * string list * hop_error_fact
+  | Hop_connect_error of
+      route_request_error * string list * hop_error_fact
+
+(* Request diagnostics (client.rs TransportClient): in manual
+   redirect mode only the final outcome is logged, against
+   the initial method/URL -- a redirect hop logs nothing, and
+   a failure logs the summary form (status/is_timeout/
+   is_connect, never the error Display, which would carry
+   the redirect target).  In transport-default mode each
+   execute logs its own outcome, failures with the full
+   error.  Logging disabled suppresses all of it. *)
+type request_log_event =
+  | Log_completed of {
+      method_ : string;
+      url : string;
+      status : int;
+      headers : header_map;
+      version : string;
+    }
+  | Log_failed_summary of {
+      method_ : string;
+      url : string;
+      status : int option;
+      is_timeout : bool;
+      is_connect : bool;
+    }
+  | Log_failed of {
+      method_ : string;
+      url : string;
+      status : int option;
+      error : string;
+    }
+
+let request_log_event_to_string = function
+  | Log_completed { method_; url; status; headers; version } ->
+      let headers_text =
+        headers
+        |> List.map (fun e ->
+               Printf.sprintf "%s: %s" e.he_name e.he_value.hv_bytes)
+        |> String.concat ", "
+      in
+      Printf.sprintf
+        "method=%s url=%s status=%d headers={%s} version=%s Request \
+         completed"
+        method_ url status headers_text version
+  | Log_failed_summary { method_; url; status; is_timeout; is_connect } ->
+      Printf.sprintf
+        "method=%s url=%s status=%s is_timeout=%b is_connect=%b Request \
+         failed"
+        method_ url
+        (match status with
+         | Some status -> string_of_int status
+         | None -> "None")
+        is_timeout is_connect
+  | Log_failed { method_; url; status; error } ->
+      Printf.sprintf "method=%s url=%s status=%s error=%s Request failed"
+        method_ url
+        (match status with
+         | Some status -> string_of_int status
+         | None -> "None")
+        error
 
 type execution_step =
   | Exec_send of built_request * Live.outbound_proxy_route * selected_tls_backend
@@ -279,8 +403,10 @@ let set_remaining_timeout ~now_ms ~deadline_ms request =
    pool; [windows]/[rustls_retry] perform the retry sends and
    return their outcome. *)
 let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
-    ~build ~send ~windows_retry ~rustls_retry ~redirect_next =
+    ~build ~send ~windows_retry ~rustls_retry ~redirect_next
+    ?(log = fun _event -> ()) () =
   let manual = pool_follows_redirects_manually pool in
+  let emit event = if pool.rp_request_logging then log event in
   let deadline_ms =
     Option.map (fun t -> now_ms + t) draft.rd_timeout_ms
   in
@@ -361,7 +487,7 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
                              in
                              let outcome =
                                match outcome with
-                               | Hop_connect_error (error, chain)
+                               | Hop_connect_error (error, chain, _fact)
                                  when route_failure_class ~is_timeout:false
                                         ~chain error
                                       = Some
@@ -371,16 +497,40 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
                                           | _ -> false)
                                       && current_url.uf_scheme = "https" ->
                                    windows_retry replay route backend error
-                               | Hop_error (Rr_request _ as error, chain)
-                               | Hop_connect_error (Rr_request _ as error, chain)
-                                 ->
+                               | Hop_error (Rr_request _ as error, chain, _)
+                               | Hop_connect_error
+                                   (Rr_request _ as error, chain, _) ->
                                    rustls_retry replay route backend error
                                      chain
                                | other -> other
                              in
                              (match outcome with
-                              | Hop_error (error, _)
-                              | Hop_connect_error (error, _) -> Error error
+                              | Hop_error (error, _, fact)
+                              | Hop_connect_error (error, _, fact) ->
+                                  (match error with
+                                   | Rr_request _ ->
+                                       if manual then
+                                         emit
+                                           (Log_failed_summary
+                                              { method_ = draft.rd_method;
+                                                url = draft.rd_url;
+                                                status = fact.hf_status;
+                                                is_timeout =
+                                                  fact.hf_is_timeout;
+                                                is_connect =
+                                                  fact.hf_is_connect })
+                                       else
+                                         emit
+                                           (Log_failed
+                                              { method_ =
+                                                  request.br_method;
+                                                url = request.br_url;
+                                                status = fact.hf_status;
+                                                error =
+                                                  route_request_error_display
+                                                    error })
+                                   | _ -> ());
+                                  Error error
                               | Hop_response (status, headers) ->
                                   let next =
                                     if manual && Body.is_redirect_status status
@@ -390,7 +540,19 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
                                     else None
                                   in
                                   (match next with
-                                   | None -> Ok (status, headers)
+                                   | None ->
+                                       emit
+                                         (Log_completed
+                                            { method_ =
+                                                (if manual then
+                                                   draft.rd_method
+                                                 else request.br_method);
+                                              url =
+                                                (if manual then draft.rd_url
+                                                 else request.br_url);
+                                              status; headers;
+                                              version = request.br_version });
+                                       Ok (status, headers)
                                    | Some next_request -> (
                                        match
                                          parse_url_facts next_request.br_url
@@ -482,6 +644,74 @@ let pool_execute pool ~policy ~draft ~now_ms ~resolve_route ~socket_identity
                                                (Some route)))))))
           in
           loop None (Some draft.rd_headers) 0 None)
+
+(* redirect_url + redirect_request (route_aware_redirect.rs):
+   the Location header joins against the response URL; a
+   missing/unparseable Location means no redirect is followed
+   and the redirect response itself is the final outcome.
+   301/302 rewrite only POST (to GET, dropping the body and
+   its content headers); 303 rewrites everything except HEAD;
+   307/308 preserve method and body and require a replayable
+   request.  The drop-body arm builds a fresh request from
+   the current headers; the preserve arm reuses the replay
+   request with only its URL replaced. *)
+let redirect_url_join base location =
+  if
+    location = ""
+    || String.exists (fun c -> c <= ' ' || c = '\x7f') location
+  then None
+  else if contains_sub location "://" then Some location
+  else
+    match parse_url_facts base with
+    | None -> None
+    | Some facts ->
+        let origin = url_origin facts in
+        if starts_with location "//" then
+          Some (facts.uf_scheme ^ ":" ^ location)
+        else if starts_with location "/" then Some (origin ^ location)
+        else if starts_with location "?" then
+          Some (origin ^ facts.uf_path ^ location)
+        else if starts_with location "#" then
+          Some
+            (origin ^ facts.uf_path
+            ^ (match facts.uf_query with
+               | Some query -> "?" ^ query
+               | None -> "")
+            ^ location)
+        else
+          let directory =
+            match String.rindex_opt facts.uf_path '/' with
+            | Some i -> String.sub facts.uf_path 0 (i + 1)
+            | None -> "/"
+          in
+          Some (origin ^ directory ^ location)
+
+let redirect_next_request ~status ~request ~headers ~replay =
+  match hm_text headers "location" with
+  | None -> None
+  | Some location -> (
+      match redirect_url_join request.br_url location with
+      | None -> None
+      | Some next_url -> (
+          match
+            Body.redirect_request_decision ~status
+              ~method_:request.br_method
+          with
+          | Body.Redirect_not_redirect -> None
+          | Body.Redirect_follow { method_; drop_body; remove_headers } ->
+              if drop_body then
+                Some
+                  { request with
+                    br_method = method_; br_url = next_url;
+                    br_headers =
+                      List.fold_left hm_remove request.br_headers
+                        remove_headers;
+                    br_body = None }
+              else
+                Option.map
+                  (fun replay_request ->
+                    { replay_request with br_url = next_url })
+                  replay))
 
 (* retry_with_rustls gate order: cache present, replay present,
    https, not already rustls, should_retry marker, replay

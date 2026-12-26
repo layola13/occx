@@ -581,16 +581,61 @@ let outbound_proxy_route_debug = function
   | Direct -> "Direct"
   | Proxy _ -> "Proxy { url: \"<redacted>\", no_proxy: \"<redacted>\" }"
 
+(* proxy_env_value: the uppercase spelling wins if present at
+   all -- an empty uppercase value masks the lowercase one --
+   and the surviving value is filtered for emptiness
+   (env.var(upper).or_else(lower).filter(non-empty) upstream;
+   mixed-case spellings are NOT read). *)
+let proxy_env_value ~env upper =
+  let lower = String.lowercase_ascii upper in
+  let value =
+    match env upper with Some _ as value -> value | None -> env lower
+  in
+  match value with Some v when v <> "" -> Some v | _ -> None
+
+(* The factory's ChatGPT cookie store is shared by clones
+   (Arc upstream): cloning copies the factory record but not
+   the store, while value equality compares the configured
+   cookies, not store identity.  The jar itself lives in
+   Codex_config_http_client_surface; the store cell here
+   carries the configured cookies and the mutable jar slot. *)
+type chatgpt_cookie_store = {
+  configured_cookies : string list;
+  cookie_jar : string list ref;
+}
+
 type http_client_factory = {
   outbound_proxy_policy : outbound_proxy_policy;
   system_proxy_fallback : bool;
   protect_sensitive_headers : bool;
-  chatgpt_cookies_present : bool;
+  chatgpt_cookie_store : chatgpt_cookie_store option;
+  network_policy_key : string;
 }
 
 let http_client_factory_new policy =
   { outbound_proxy_policy = policy; system_proxy_fallback = false;
-    protect_sensitive_headers = false; chatgpt_cookies_present = false }
+    protect_sensitive_headers = false; chatgpt_cookie_store = None;
+    network_policy_key = "unmanaged" }
+
+let factory_clone factory = { factory with outbound_proxy_policy = factory.outbound_proxy_policy }
+
+let factory_with_network_policy_key factory key =
+  { factory with network_policy_key = key }
+
+let factory_chatgpt_cookie_store factory = factory.chatgpt_cookie_store
+
+(* PartialEq upstream: policy, fallback, sensitive-header
+   protection, network policy and the configured cookies
+   (store identity does not participate). *)
+let factory_equal a b =
+  a.outbound_proxy_policy = b.outbound_proxy_policy
+  && a.system_proxy_fallback = b.system_proxy_fallback
+  && a.protect_sensitive_headers = b.protect_sensitive_headers
+  && a.network_policy_key = b.network_policy_key
+  && Option.map (fun store -> store.configured_cookies)
+       a.chatgpt_cookie_store
+     = Option.map (fun store -> store.configured_cookies)
+         b.chatgpt_cookie_store
 
 let factory_with_sensitive_header_protection f =
   { f with protect_sensitive_headers = true }
@@ -607,22 +652,30 @@ let factory_with_system_proxy_fallback f =
 let factory_allows_system_proxy_fallback f =
   f.system_proxy_fallback && f.outbound_proxy_policy = Reqwest_default
 
-(* with_chatgpt_cookies: empty iterator -> no store. *)
+(* with_chatgpt_cookies: empty iterator -> no store; a fresh
+   store replaces any previous one. *)
 let factory_with_chatgpt_cookies f cookies =
-  { f with chatgpt_cookies_present = cookies <> [] }
+  { f with
+    chatgpt_cookie_store =
+      (if cookies = [] then None
+       else
+         Some { configured_cookies = cookies; cookie_jar = ref [] }) }
 
-(* reuse_key decision: only ReqwestDefault without custom trust
-   can share a pool; on Windows any missing proxy env var blocks
-   reuse (reqwest can fill from OS); on macOS the reusable
-   default proxy is computed from env completeness. *)
-let reusable_default_proxy_decision ~http_proxy ~https_proxy ~all_proxy
-    ~manual_proxies_disabled =
-  if http_proxy && https_proxy then Some Transport_default
-  else if http_proxy || https_proxy || all_proxy then None
-  else
-    match manual_proxies_disabled with
-    | Some true -> Some Direct
-    | _ -> None
+(* reusable_default_proxy (macOS): both HTTP and HTTPS env
+   proxies configured -> the transport default is reusable
+   without consulting the OS; a partial override can still
+   pick up the missing values from the OS, so it is not
+   reusable; with no env proxies the route is Direct only
+   when the OS manual proxies are known disabled.  The OS
+   lookup is a thunk upstream and must not run on the first
+   two arms. *)
+let reusable_default_proxy ~env ~disabled =
+  let configured name = proxy_env_value ~env name <> None in
+  let http = configured "HTTP_PROXY" in
+  let https = configured "HTTPS_PROXY" in
+  if http && https then Some Transport_default
+  else if http || https || configured "ALL_PROXY" then None
+  else match disabled () with Some true -> Some Direct | _ -> None
 
 type env_proxy_kind = Env_http | Env_https | Env_secure_websocket | Env_other
 
@@ -697,35 +750,54 @@ let request_origin_parse url =
                 (String.length authority - i - 1)
           | None -> authority
         in
-        let host, port =
+        (* An explicit port must be a u16 digit string (empty
+           means no port); anything else fails the whole Uri
+           parse upstream, so the origin is None and routing
+           fails closed to Direct. *)
+        let parse_port text =
+          if text = "" then Some None
+          else if
+            String.for_all (fun c -> c >= '0' && c <= '9') text
+          then
+            match int_of_string_opt text with
+            | Some p when p <= 65535 -> Some (Some p)
+            | _ -> None
+          else None
+        in
+        let host_port =
           if starts_with hostport "[" then
             match String.index_opt hostport ']' with
             | Some close ->
                 let host = String.sub hostport 1 (close - 1) in
-                let port =
-                  if close + 1 < String.length hostport
-                     && hostport.[close + 1] = ':'
-                  then
-                    int_of_string_opt
-                      (String.sub hostport (close + 2)
-                         (String.length hostport - close - 2))
-                  else None
+                let rest =
+                  String.sub hostport (close + 1)
+                    (String.length hostport - close - 1)
                 in
-                (host, port)
-            | None -> (hostport, None)
+                if rest = "" then Some (host, None)
+                else if starts_with rest ":" then
+                  Option.map
+                    (fun port -> (host, port))
+                    (parse_port
+                       (String.sub rest 1 (String.length rest - 1)))
+                else None
+            | None -> None
           else
             match String.rindex_opt hostport ':' with
-            | Some i -> (
-                match
-                  int_of_string_opt
-                    (String.sub hostport (i + 1)
-                       (String.length hostport - i - 1))
-                with
-                | Some p -> (String.sub hostport 0 i, Some p)
-                | None -> (hostport, None))
-            | None -> (hostport, None)
+            | Some i ->
+                Option.map
+                  (fun port -> (String.sub hostport 0 i, port))
+                  (parse_port
+                     (String.sub hostport (i + 1)
+                        (String.length hostport - i - 1)))
+            | None -> Some (hostport, None)
         in
-        if host = "" then None
+        match host_port with
+        | None -> None
+        | Some (host, port) ->
+        if
+          host = ""
+          || String.exists (fun c -> c <= ' ' || c = '\x7f') host
+        then None
         else
           let port =
             match port with
@@ -740,17 +812,6 @@ let request_origin_parse url =
             (fun port ->
               { scheme; host = String.lowercase_ascii host; port })
             port)
-
-(* proxy_env_value: uppercase first, then lowercase, empty
-   filtered out.  (Note: mixed-case spellings are NOT read.) *)
-let proxy_env_value ~env upper =
-  let lower = String.lowercase_ascii upper in
-  match env upper with
-  | Some v when v <> "" -> Some v
-  | _ -> (
-      match env lower with
-      | Some v when v <> "" -> Some v
-      | _ -> None)
 
 (* resolve_env_proxy_route fallback chains, verbatim order:
    https: HTTPS_PROXY -> ALL_PROXY (never HTTP_PROXY);
@@ -833,13 +894,37 @@ type builder_proxy_action =
   | Builder_no_proxy
   | Builder_concrete_proxy of { url : string; no_proxy : string option }
 
+(* reqwest::Proxy::all acceptance: an http/https URL with a
+   non-empty host and a u16 port when present (no socks
+   feature in this crate's reqwest build, so other schemes
+   are rejected).  Anything else is InvalidProxyConfig
+   before a socket is opened. *)
+let proxy_url_valid url =
+  if String.exists (fun c -> c <= ' ' || c = '\x7f') url then false
+  else
+    match url_scheme url with
+    | Some ("http" | "https") -> (
+        match request_origin_parse url with
+        | Some origin -> origin.host <> ""
+        | None -> false)
+    | _ -> false
+
 let configure_builder_decision ~route_class = function
   | Transport_default -> Ok Builder_untouched
   | Direct -> Ok Builder_no_proxy
   | Proxy { url; no_proxy } ->
-      if url = "" || not (contains_sub url "://") then
+      if not (proxy_url_valid url) then
         Error (Build_invalid_proxy_config route_class)
-      else Ok (Builder_concrete_proxy { url; no_proxy })
+      else
+        (* NoProxy::from_string collapses an empty list to
+           None upstream. *)
+        let no_proxy =
+          match no_proxy with
+          | Some entries when LT.trim_ascii_ws entries <> "" ->
+              Some entries
+          | _ -> None
+        in
+        Ok (Builder_concrete_proxy { url; no_proxy })
 
 (* System-proxy cache: success TTL 60s, unavailable TTL 5s, max
    256 entries; insert first retains unexpired, then evicts the
@@ -903,6 +988,110 @@ let prime_system_proxy_decision proxy_url =
   | None -> System_direct
   | Some url -> System_proxy url
 
+(* The shared cache behind resolve_system_proxy: one mutex
+   guards the entry list and is held across a platform
+   resolution, so cache misses are single-flight -- a waiter
+   re-checks the cache after acquiring the lock and never
+   re-resolves.  The async fast path try-locks instead: a
+   contended cache reads as a miss and the caller waits in
+   the resolver lane rather than blocking its executor. *)
+type system_proxy_cache = {
+  spc_mutex : Mutex.t;
+  mutable spc_entries :
+    (string * cached_system_proxy_decision) list;
+}
+
+let system_proxy_cache_new () =
+  { spc_mutex = Mutex.create (); spc_entries = [] }
+
+let system_proxy_cache_try_lock_probe cache =
+  if Mutex.try_lock cache.spc_mutex then begin
+    Mutex.unlock cache.spc_mutex;
+    true
+  end
+  else false
+
+let resolve_system_proxy_with_cache ~sha256_hex cache request_url
+    origin resolve_platform =
+  Mutex.lock cache.spc_mutex;
+  let key = system_proxy_cache_key ~sha256_hex request_url in
+  let now = Unix.gettimeofday () in
+  let decision =
+    match cached_decision_lookup cache.spc_entries ~key ~now with
+    | Some decision, entries ->
+        cache.spc_entries <- entries;
+        decision
+    | None, entries ->
+        cache.spc_entries <- entries;
+        let decision = resolve_platform request_url origin in
+        cache.spc_entries <-
+          cached_decision_insert cache.spc_entries ~key ~decision
+            ~now:(Unix.gettimeofday ());
+        decision
+  in
+  Mutex.unlock cache.spc_mutex;
+  decision
+
+let global_system_proxy_cache = system_proxy_cache_new ()
+
+let system_proxy_cache_global_lock () =
+  Mutex.lock global_system_proxy_cache.spc_mutex
+
+let system_proxy_cache_global_unlock () =
+  Mutex.unlock global_system_proxy_cache.spc_mutex
+
+(* cache_system_proxy_decision: priming silently does nothing
+   if the lock is poisoned upstream; here it simply waits. *)
+let cache_system_proxy_decision_global ~sha256_hex request_url decision =
+  Mutex.lock global_system_proxy_cache.spc_mutex;
+  let key = system_proxy_cache_key ~sha256_hex request_url in
+  global_system_proxy_cache.spc_entries <-
+    cached_decision_insert global_system_proxy_cache.spc_entries ~key
+      ~decision ~now:(Unix.gettimeofday ());
+  Mutex.unlock global_system_proxy_cache.spc_mutex
+
+(* cached_system_proxy_decision: try-lock; a contended cache
+   is a miss, never a block. *)
+let cached_system_proxy_decision_global ~sha256_hex request_url =
+  if Mutex.try_lock global_system_proxy_cache.spc_mutex then begin
+    let key = system_proxy_cache_key ~sha256_hex request_url in
+    let decision, entries =
+      cached_decision_lookup global_system_proxy_cache.spc_entries ~key
+        ~now:(Unix.gettimeofday ())
+    in
+    global_system_proxy_cache.spc_entries <- entries;
+    Mutex.unlock global_system_proxy_cache.spc_mutex;
+    decision
+  end
+  else None
+
+let resolve_system_proxy_global ~sha256_hex ~resolve_platform
+    request_url origin =
+  resolve_system_proxy_with_cache ~sha256_hex
+    global_system_proxy_cache request_url origin resolve_platform
+
+(* resolve_proxy_route_async decision order: ReqwestDefault
+   and a cached route resolve before the global permit is
+   touched; on Windows/macOS an uncached route waits for the
+   single permit and resolves on the blocking lane; elsewhere
+   resolution is synchronous. *)
+type async_route_resolution =
+  | Async_route_ready of outbound_proxy_route
+  | Async_route_pending_permit
+  | Async_route_sync_resolve
+
+let async_route_resolution ~policy ~platform_windows_or_macos
+    ~cached_route ~permit_available =
+  if policy = Reqwest_default then Async_route_ready Transport_default
+  else
+    match cached_route with
+    | Some route -> Async_route_ready route
+    | None ->
+        if platform_windows_or_macos then
+          if permit_available then Async_route_sync_resolve
+          else Async_route_pending_permit
+        else Async_route_sync_resolve
+
 (* NO_PROXY matching (windows/test cfg upstream; transcribed as
    the matching semantics reqwest NoProxy approximates):
    comma split, trim, drop empties; "*" matches all; scheme
@@ -953,16 +1142,42 @@ let no_proxy_entry_matches_origin entry origin =
           String.sub entry 8 (String.length entry - 8)
         else entry
       in
+      (* trim_matches(['[', ']']): every leading/trailing
+         bracket goes, no whitespace trim after the scheme
+         strip. *)
       let trimmed =
-        let s = LT.trim_ascii_ws stripped in
-        let s =
-          if starts_with s "[" then String.sub s 1 (String.length s - 1)
-          else s
-        in
-        if ends_with s "]" then String.sub s 0 (String.length s - 1)
-        else s
+        let n = String.length stripped in
+        let i = ref 0 in
+        while !i < n && (stripped.[!i] = '[' || stripped.[!i] = ']') do
+          incr i
+        done;
+        let j = ref (n - 1) in
+        while !j >= !i && (stripped.[!j] = '[' || stripped.[!j] = ']')
+        do
+          decr j
+        done;
+        if !j < !i then "" else String.sub stripped !i (!j - !i + 1)
       in
       String.lowercase_ascii trimmed
+    in
+    (* The port candidate parses as a Rust u16: optional
+       leading '+', digits only, at most 65535 -- "0x1bb" and
+       "4_43" are not ports, so the entry keeps its colon and
+       never host-matches. *)
+    let parse_u16 text =
+      let digits =
+        if starts_with text "+" then
+          String.sub text 1 (String.length text - 1)
+        else text
+      in
+      if
+        digits <> ""
+        && String.for_all (fun c -> c >= '0' && c <= '9') digits
+      then
+        match int_of_string_opt digits with
+        | Some p when p <= 65535 -> Some p
+        | _ -> None
+      else None
     in
     let entry, port =
       match String.rindex_opt entry ':' with
@@ -971,7 +1186,7 @@ let no_proxy_entry_matches_origin entry origin =
           if contains_sub host ":" then (entry, None)
           else
             (match
-               int_of_string_opt
+               parse_u16
                  (String.sub entry (i + 1)
                     (String.length entry - i - 1))
              with
@@ -1028,6 +1243,10 @@ let parse_proxy_key_token token ~target_scheme =
 let split_whitespace s =
   String.split_on_char ' ' s
   |> List.concat_map (String.split_on_char '\t')
+  |> List.concat_map (String.split_on_char '\n')
+  |> List.concat_map (String.split_on_char '\r')
+  |> List.concat_map (String.split_on_char '\x0b')
+  |> List.concat_map (String.split_on_char '\x0c')
   |> List.filter (fun t -> t <> "")
 
 let parse_proxy_token token ~target_scheme =
