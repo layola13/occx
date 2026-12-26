@@ -296,7 +296,8 @@
   codex_provider_oauth_session_unit_surface
   codex_provider_oauth_device_unit_surface
   codex_provider_http_transport_unit_surface
-  codex_provider_http_policy_unit_surface))
+  codex_provider_http_policy_unit_surface
+  codex_provider_bedrock_gcp_unit_surface))
 
 (executable
  (name codex_provider_selftest)

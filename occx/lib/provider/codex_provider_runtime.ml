@@ -279,6 +279,95 @@ let provider_account_error_to_string = function
       "Bedrock API key auth is only supported by the Amazon Bedrock model \
        provider"
 
+(* protocol/src/account.rs ProviderAccount, typed. *)
+type provider_account_kind =
+  | Account_api_key
+  | Account_chatgpt of { email : string option; plan_type : string }
+  | Account_amazon_bedrock of { uses_codex_managed_credentials : bool }
+  | Account_gcp
+
+type provider_account_state_typed = {
+  typed_account : provider_account_kind option;
+  typed_requires_openai_auth : bool;
+}
+
+let account_plan_type_string = function
+  | Some (Codex_auth.Known known) -> Codex_auth.known_plan_raw_value known
+  | Some (Codex_auth.Unknown _) | None -> "unknown"
+
+(* provider.rs ConfiguredModelProvider::account_state: the
+   requires_openai_auth gate hides ambient auth entirely; a
+   refresh failure or Headers auth hides the account; Bedrock
+   credentials on a configured provider are an error, never a
+   silent account; chatgpt-like auth reports email + plan
+   (missing plan on token-backed auth is Unknown upstream). *)
+let configured_account_state (info : Info.t) ~auth ~refresh_failed =
+  if not info.requires_openai_auth then
+    Ok { typed_account = None; typed_requires_openai_auth = false }
+  else
+    match auth with
+    | None ->
+        Ok { typed_account = None; typed_requires_openai_auth = true }
+    | Some _ when refresh_failed ->
+        Ok { typed_account = None; typed_requires_openai_auth = true }
+    | Some (Codex_auth_modes.Headers_auth _) ->
+        Ok { typed_account = None; typed_requires_openai_auth = true }
+    | Some (Codex_auth_modes.Api_key_auth _) ->
+        Ok
+          {
+            typed_account = Some Account_api_key;
+            typed_requires_openai_auth = true;
+          }
+    | Some
+        ( Codex_auth_modes.Bedrock_api_key_auth _
+        | Codex_auth_modes.Bedrock_access_keys_auth _ ) ->
+        Error Unsupported_bedrock_api_key_auth
+    | Some (Codex_auth_modes.Chatgpt_auth tokens)
+    | Some (Codex_auth_modes.Chatgpt_auth_tokens_auth tokens) ->
+        Ok
+          {
+            typed_account =
+              Some
+                (Account_chatgpt
+                   {
+                     email = tokens.Codex_auth.id_token.email;
+                     plan_type =
+                       account_plan_type_string
+                         tokens.Codex_auth.id_token.chatgpt_plan_type;
+                   });
+            typed_requires_openai_auth = true;
+          }
+    | Some (Codex_auth_modes.Agent_identity_auth record) ->
+        Ok
+          {
+            typed_account =
+              Some
+                (Account_chatgpt
+                   {
+                     email = record.email;
+                     plan_type =
+                       account_plan_type_string
+                         (Some (Codex_auth.plan_type_of_raw record.plan_type));
+                   });
+            typed_requires_openai_auth = true;
+          }
+    | Some (Codex_auth_modes.Personal_access_token_auth pat) ->
+        Ok
+          {
+            typed_account =
+              Some
+                (Account_chatgpt
+                   {
+                     email = pat.pat_email;
+                     plan_type =
+                       account_plan_type_string
+                         (Some
+                            (Codex_auth.plan_type_of_raw
+                               pat.pat_chatgpt_plan_type));
+                   });
+            typed_requires_openai_auth = true;
+          }
+
 let default_approval_review_preferred_model = "codex-auto-review"
 let api_key_approval_review_preferred_model = "gpt-5.6-luna"
 let default_memory_extraction_preferred_model = "gpt-6-luna"

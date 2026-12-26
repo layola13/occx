@@ -1706,3 +1706,79 @@ Synthetic values only.
 Selftest: dune build -j 2 green; full provider selftest
 760 ok checks, all self-checks passed, including the
 two new unit surface round seventeen registry checks.
+
+## Round eighteen expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 798 -> 832 (+34 new
+cases pinned in codex_provider_bedrock_gcp_unit_surface.ml,
+registry_count 34, plus 2 extra permanent negative probes
+not counted in the registry). Remaining unregistered: 422,
+same exclusion classes as round seventeen. No cross-track
+sums.
+
+Cluster: the model-provider Bedrock/GCP auth and catalog
+surface (amazon_bedrock/auth.rs tests 6, catalog.rs tests 7,
+mod.rs tests 9, runtime_catalog_tests 2, gcp_tests
+remainder 4, provider_tests account-state 6). Lion
+four-class split: pure semantic 30 (auth-source precedence,
+bearer region resolution, Mantle header stripping, static
+and runtime catalog shaping, provider capabilities and
+preferred models, account state), mock IO 4 (command-auth
+managers, GCP credential-file scoped token caches over temp
+files), blocked 0, implementation detail 2 arms
+(auth-manager identity is the shared manager value;
+unauthorized-recovery refresh is the refresher refresh).
+
+True-difference roots found and fixed in production
+(fail-open first: credential routing and exposure):
+
+- R66 Bedrock auth-source precedence was missing: only the
+  bearer env var was consulted, so a configured profile,
+  credential export or command auth could be shadowed by
+  ambient env or managed credentials, and static env access
+  keys were not distinguished from the SDK chain. The full
+  upstream ladder (command, credential export, configured
+  profile, managed bearer, managed access keys, env bearer,
+  env access keys, SDK) now lives in codex_bedrock, with
+  bearer-token region resolution (configured, AWS_REGION,
+  AWS_DEFAULT_REGION, fatal wording) and Mantle snake_case
+  header stripping before SigV4 signing.
+- R67 the Bedrock provider object did not exist: auth
+  manager exposure, auth selection, account state,
+  capabilities, preferred background models, runtime base
+  URL and api-auth headers are now production behavior, so
+  OpenAI ambient auth is never exposed to Bedrock and a
+  configured profile hides managed credentials while
+  enabling AWS auth recovery.
+- R68 the static Bedrock catalogs did not exist: Mantle,
+  GovCloud and Runtime catalogs are built from the bundled
+  models with upstream slug/display/priority order, context
+  windows, visibility, tier normalization (ultrafast only
+  on the listed slugs, no priority/default tiers) and
+  configured-catalog normalization (persistent effort and
+  audio removal, text-only web search).
+- R69 GCP command auth was not scoped: each GCP provider
+  now owns a command-auth manager whose
+  GOOGLE_APPLICATION_CREDENTIALS is scoped to its
+  credential_file, with per-provider token caches and
+  refresh; construction never runs the command
+  (external_bearer_only lazy manager in codex_auth_modes).
+- R70 typed provider account state was missing: configured
+  providers now report ApiKey/Chatgpt(email, plan)/
+  AmazonBedrock/Gcp account kinds, Bedrock credentials on a
+  configured provider error instead of silently accounting,
+  and the requires_openai_auth gate hides ambient auth.
+
+Negative probes permanent in the same checks: command auth
+never yields to profile/export/env (extra), env bearer
+never shadows managed access keys (extra), OpenAI ambient
+auth is not exposed to Bedrock, and snake_case headers
+never reach SigV4 signing. Wiring: every probe drives
+production entries (bedrock auth source/region/provider/
+catalogs, GCP provider catalog and command-auth cache,
+configured account state), not local models. Synthetic
+values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+761 ok checks, all self-checks passed, including the new
+unit surface round eighteen registry check.

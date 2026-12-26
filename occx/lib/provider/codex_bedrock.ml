@@ -511,18 +511,85 @@ let bedrock_service_name = function
   | Mantle -> bedrock_mantle_service_name
   | Runtime -> bedrock_runtime_service_name
 
-(* auth.rs BedrockAuthSource / BedrockAuthMethod *)
+(* auth.rs BedrockAuthSource: precedence is command auth, then
+   credential export, then a configured AWS profile, then
+   Codex-managed Bedrock credentials, then the bearer-token
+   env var, then static env access keys, then the AWS SDK
+   chain.  A lower-precedence credential must never shadow a
+   configured higher one (fail-open routing). *)
 type bedrock_auth_source =
-  | Managed_api_key
+  | Command_bearer_token
+  | Credential_export
+  | Configured_aws_profile
+  | Managed_bearer_token
   | Managed_access_keys
-  | Aws_sdk_chain
-  | Credential_export_source
-  | Bearer_token_env
+  | Env_bearer_token
+  | Env_aws_credentials
+  | Aws_sdk
+
+let bedrock_auth_source (info : Info.t) ~managed_auth
+    ?(getenv = Sys.getenv_opt) () =
+  let aws = info.aws in
+  if Info.has_command_auth info then Command_bearer_token
+  else if
+    match aws with
+    | Some aws -> aws.credential_export <> None
+    | None -> false
+  then Credential_export
+  else if
+    match aws with Some aws -> aws.profile <> None | None -> false
+  then Configured_aws_profile
+  else
+    match managed_auth with
+    | Some (Codex_auth_modes.Bedrock_api_key_auth _) -> Managed_bearer_token
+    | Some (Codex_auth_modes.Bedrock_access_keys_auth _) ->
+        Managed_access_keys
+    | _ ->
+        if env_nonempty getenv aws_bearer_token_bedrock_env_var <> None
+        then Env_bearer_token
+        else if
+          env_nonempty getenv aws_access_key_id_env_var <> None
+          && env_nonempty getenv aws_secret_access_key_env_var <> None
+        then Env_aws_credentials
+        else Aws_sdk
 
 let bedrock_auth_source_of_env ?(getenv = Sys.getenv_opt) () =
   if env_nonempty getenv aws_bearer_token_bedrock_env_var <> None then
-    Bearer_token_env
-  else Aws_sdk_chain
+    Env_bearer_token
+  else Aws_sdk
+
+(* mantle.rs region_from_config: trimmed, empty is absent. *)
+let bedrock_region_from_config (aws : Info.model_provider_aws_auth_info) =
+  match aws.region with
+  | Some region ->
+      let region = String.trim region in
+      if region = "" then None else Some region
+  | None -> None
+
+(* auth.rs bearer_token_region: configured region, then
+   AWS_REGION, then AWS_DEFAULT_REGION (trimmed non-empty);
+   missing is a fatal error naming all three sources. *)
+let bedrock_bearer_token_region (aws : Info.model_provider_aws_auth_info)
+    ?(getenv = Sys.getenv_opt) () =
+  match bedrock_region_from_config aws with
+  | Some region -> Ok region
+  | None -> (
+      match env_nonempty getenv aws_region_env_var with
+      | Some region -> Ok region
+      | None -> (
+          match env_nonempty getenv aws_default_region_env_var with
+          | Some region -> Ok region
+          | None ->
+              Error
+                "Fatal error: Amazon Bedrock bearer token auth requires \
+                 `model_providers.amazon-bedrock.aws.region`, \
+                 `AWS_REGION`, or `AWS_DEFAULT_REGION`"))
+
+(* auth.rs remove_headers_not_preserved_by_bedrock_mantle:
+   every snake_case header name is dropped before SigV4
+   signing; hyphenated names survive. *)
+let remove_headers_not_preserved_by_bedrock_mantle headers =
+  List.filter (fun (name, _) -> not (String.contains name '_')) headers
 
 (* error.rs wording *)
 let credential_export_config_error_prefix =
@@ -1000,3 +1067,472 @@ let gcp_api_provider_info (info : Info.t) ~environment_project
   match gcp_runtime_base_url info ~environment_project ~environment_location with
   | Ok base_url -> Ok { info with Info.base_url }
   | Error e -> Error e
+
+(* ---------- catalog.rs / runtime_catalog.rs ---------- *)
+
+module Models = Codex_models
+
+(* (openai slug, bedrock slug, display name) in priority order;
+   gpt-5.5 is the gpt_5_bedrock_model arm (context clamped). *)
+let bedrock_catalog_entries =
+  [
+    ("gpt-6.3-astra", "openai.gpt-6.3-astra", "GPT-6.3 Astra");
+    ("gpt-6.2-sol", "openai.gpt-6.2-sol", "GPT-6.2 Sol");
+    ("gpt-6.2-astra", "openai.gpt-6.2-astra", "GPT-6.2 Astra");
+    ("gpt-6.1-terra", "openai.gpt-6.1-terra", "GPT-6.1 Terra");
+    ("gpt-6.1-sol", "openai.gpt-6.1-sol", "GPT-6.1 Sol");
+    ("gpt-6-astra", "openai.gpt-6-astra", "GPT-6-Astra");
+    ("gpt-6-sol", "openai.gpt-6-sol", "GPT-6 Sol");
+    ("gpt-6-luna", "openai.gpt-6-luna", "GPT-6 Luna");
+    ("gpt-5.6-sol", "openai.gpt-5.6-sol", "GPT-5.6 Sol");
+    ("gpt-5.6-terra", "openai.gpt-5.6-terra", "GPT-5.6 Terra");
+    ("gpt-5.6-luna", "openai.gpt-5.6-luna", "GPT-5.6 Luna");
+    ("gpt-5.5", "openai.gpt-5.5", "GPT-5.5");
+  ]
+
+let bundled_openai_model slug =
+  match Models.bundled_models () with
+  | Ok models -> Models.find_model models slug
+  | Error _ -> None
+
+(* normalize_bedrock_catalog: configured catalogs keep their
+   tier definitions; only wire compatibility is normalized
+   (persistent effort removed, gpt-6.3-astra loses audio,
+   web search is text-only). *)
+let normalize_bedrock_catalog models =
+  List.map
+    (fun (model : Models.model_info) ->
+      let model = remove_persistent_effort model in
+      let model =
+        if
+          List.mem model.slug
+            [
+              "gpt-6.3-astra";
+              "openai.gpt-6.3-astra";
+              "global.openai.gpt-6.3-astra";
+              "us.openai.gpt-6.3-astra";
+            ]
+        then
+          {
+            model with
+            Models.input_modalities =
+              List.filter
+                (fun modality -> modality <> Models.Audio)
+                model.input_modalities;
+          }
+        else model
+      in
+      { model with Models.web_search_tool_type = Models.Web_search_text })
+    models
+
+let bedrock_ultrafast_tier : Models.model_service_tier =
+  {
+    id = "ultrafast";
+    name = "Ultrafast";
+    description =
+      "The fastest available responses for latency-sensitive work.";
+  }
+
+(* normalize_bundled_bedrock_catalog: bundled defaults never
+   inherit OpenAI-only tiers or a premium default; only the
+   listed Mantle/Runtime slugs gain the ultrafast tier. *)
+let normalize_bundled_bedrock_catalog endpoint models =
+  let ultrafast_slugs =
+    match endpoint with
+    | Mantle ->
+        [
+          "openai.gpt-6-astra";
+          "openai.gpt-6.1-sol";
+          "openai.gpt-6.2-astra";
+        ]
+    | Runtime ->
+        [
+          "global.openai.gpt-6-astra";
+          "us.openai.gpt-6-astra";
+          "global.openai.gpt-6.1-sol";
+          "us.openai.gpt-6.1-sol";
+          "global.openai.gpt-6.2-astra";
+          "us.openai.gpt-6.2-astra";
+        ]
+  in
+  normalize_bedrock_catalog
+    (List.map
+       (fun (model : Models.model_info) ->
+         {
+           model with
+           Models.additional_speed_tiers = [];
+           service_tiers =
+             (if List.mem model.slug ultrafast_slugs then
+                [ bedrock_ultrafast_tier ]
+              else []);
+           default_service_tier = None;
+         })
+       models)
+
+let bedrock_static_model_catalog () =
+  let models =
+    List.mapi
+      (fun priority (openai_slug, bedrock_slug, display_name) ->
+        match bundled_openai_model openai_slug with
+        | None -> None
+        | Some model ->
+            let model =
+              {
+                model with
+                Models.slug = bedrock_slug;
+                display_name;
+                priority;
+                visibility = Models.List;
+                availability_nux = None;
+                upgrade = None;
+              }
+            in
+            Some
+              (if openai_slug = "gpt-5.5" then
+                 {
+                   model with
+                   Models.context_window =
+                     Some gpt_5_bedrock_context_window;
+                   max_context_window =
+                     Some gpt_5_bedrock_context_window;
+                 }
+               else { model with Models.use_responses_lite = false }))
+      bedrock_catalog_entries
+    |> List.filter_map Fun.id
+  in
+  normalize_bundled_bedrock_catalog Mantle models
+
+let bedrock_static_gov_model_catalog () =
+  bedrock_static_model_catalog ()
+  |> List.filter (fun (model : Models.model_info) ->
+         List.mem model.slug
+           [ "openai.gpt-5.6-terra"; "openai.gpt-5.6-luna" ])
+  |> List.map (fun (model : Models.model_info) ->
+         { model with Models.tool_mode = None })
+
+let bedrock_static_runtime_model_catalog () =
+  let base =
+    List.filter
+      (fun (model : Models.model_info) -> model.slug <> "openai.gpt-5.5")
+      (bedrock_static_model_catalog ())
+  in
+  let variants =
+    List.concat_map
+      (fun (prefix, label, routing_priority) ->
+        List.map
+          (fun (model : Models.model_info) ->
+            {
+              model with
+              Models.slug = prefix ^ model.slug;
+              display_name =
+                Printf.sprintf "%s (%s)" model.display_name label;
+              priority =
+                (routing_priority * List.length base) + model.priority;
+              use_responses_lite = true;
+              auto_review_model_override = None;
+            })
+          base)
+      [ ("global.", "Global", 0); ("us.", "US cross-region", 1) ]
+  in
+  normalize_bundled_bedrock_catalog Runtime variants
+
+(* ModelInfo::service_tier_for_request: the explicit default
+   sentinel never resolves; flex is an API request option even
+   when unadvertised; any other tier must be advertised. *)
+let model_service_tier_for_request (model : Models.model_info) requested =
+  match requested with
+  | Some tier
+    when tier <> "default"
+         && (tier = "flex"
+            || List.exists
+                 (fun (advertised : Models.model_service_tier) ->
+                   advertised.id = tier)
+                 model.service_tiers) ->
+      Some tier
+  | _ -> None
+
+(* ---------- amazon_bedrock/mod.rs provider ---------- *)
+
+type bedrock_provider = {
+  bp_info : Info.t;
+  bp_aws : Info.model_provider_aws_auth_info;
+  bp_endpoint : bedrock_endpoint;
+  bp_manager : Codex_auth_modes.auth_manager_state option;
+  bp_command_manager : Codex_auth_modes.auth_manager_state option;
+  bp_getenv : string -> string option;
+  bp_auth_recovery : bool;
+}
+
+let bedrock_provider_create ?(getenv = Sys.getenv_opt) (info : Info.t)
+    ~auth_manager =
+  let endpoint =
+    if Info.is_amazon_bedrock_runtime info then Runtime else Mantle
+  in
+  let aws =
+    Option.value info.aws
+      ~default:
+        {
+          Info.profile = None;
+          region = None;
+          credential_export = None;
+          auth_refresh = None;
+        }
+  in
+  let managed_auth =
+    Option.bind auth_manager Codex_auth_modes.auth_manager_cached
+  in
+  let source = bedrock_auth_source info ~managed_auth ~getenv () in
+  let uses_aws_sdk_auth =
+    List.mem source [ Credential_export; Configured_aws_profile; Aws_sdk ]
+  in
+  let command_manager =
+    match info.auth with
+    | Some config ->
+        let refresher = Codex_auth_modes.bearer_refresher_create config in
+        Some
+          (Codex_auth_modes.auth_manager_external_bearer_only (fun () ->
+               Codex_auth_modes.bearer_refresher_resolve_auth refresher))
+    | None -> None
+  in
+  {
+    bp_info = info;
+    bp_aws = aws;
+    bp_endpoint = endpoint;
+    bp_manager = auth_manager;
+    bp_command_manager = command_manager;
+    bp_getenv = getenv;
+    bp_auth_recovery = uses_aws_sdk_auth && aws.auth_refresh <> None;
+  }
+
+let bedrock_provider_managed_auth provider =
+  Option.bind provider.bp_manager Codex_auth_modes.auth_manager_cached
+
+let bedrock_provider_auth_source provider =
+  bedrock_auth_source provider.bp_info
+    ~managed_auth:(bedrock_provider_managed_auth provider)
+    ~getenv:provider.bp_getenv ()
+
+let bedrock_provider_managed_selected provider =
+  let source = bedrock_provider_auth_source provider in
+  match bedrock_provider_managed_auth provider with
+  | Some (Codex_auth_modes.Bedrock_api_key_auth _ as auth)
+    when source = Managed_bearer_token ->
+      Some auth
+  | Some (Codex_auth_modes.Bedrock_access_keys_auth _ as auth)
+    when source = Managed_access_keys ->
+      Some auth
+  | _ -> None
+
+let bedrock_provider_uses_aws_auth_recovery provider =
+  let source = bedrock_provider_auth_source provider in
+  source = Credential_export
+  || (provider.bp_auth_recovery
+     && List.mem source [ Configured_aws_profile; Aws_sdk ])
+
+(* auth_manager(): only command/managed sources expose a
+   manager; OpenAI ambient auth is never exposed to Bedrock. *)
+let bedrock_provider_auth_manager provider =
+  match bedrock_provider_auth_source provider with
+  | Command_bearer_token -> provider.bp_command_manager
+  | Managed_bearer_token | Managed_access_keys -> provider.bp_manager
+  | Credential_export | Configured_aws_profile | Env_bearer_token
+  | Env_aws_credentials | Aws_sdk ->
+      None
+
+let bedrock_provider_auth provider =
+  match bedrock_provider_auth_source provider with
+  | Command_bearer_token -> (
+      match provider.bp_command_manager with
+      | Some manager -> Codex_auth_modes.auth_manager_auth manager
+      | None -> None)
+  | Managed_bearer_token | Managed_access_keys ->
+      bedrock_provider_managed_selected provider
+  | Credential_export | Configured_aws_profile | Env_bearer_token
+  | Env_aws_credentials | Aws_sdk ->
+      None
+
+let bedrock_provider_account_state provider =
+  Ok
+    {
+      Codex_provider_runtime.typed_account =
+        Some
+          (Codex_provider_runtime.Account_amazon_bedrock
+             {
+               uses_codex_managed_credentials =
+                 List.mem (bedrock_provider_auth_source provider)
+                   [ Managed_bearer_token; Managed_access_keys ];
+             });
+      typed_requires_openai_auth = false;
+    }
+
+let bedrock_provider_capabilities provider =
+  {
+    Codex_provider_runtime.reasoning_summaries = true;
+    image_generation = false;
+    web_search = provider.bp_endpoint = Mantle;
+    external_web_access = false;
+    remote_compaction = Info.V2;
+  }
+
+let bedrock_provider_preferred_models provider =
+  match provider.bp_endpoint with
+  | Mantle ->
+      ( "openai.gpt-5.6-luna",
+        "openai.gpt-5.6-luna",
+        "openai.gpt-5.6-terra" )
+  | Runtime ->
+      ( "global.openai.gpt-5.6-luna",
+        "global.openai.gpt-5.6-luna",
+        "global.openai.gpt-5.6-terra" )
+
+(* resolve_region: managed bearer carries its region; env
+   bearer uses bearer_token_region; every other source goes
+   through the AWS config chain (configured region, env,
+   profile). *)
+let bedrock_provider_region provider =
+  let source = bedrock_provider_auth_source provider in
+  match source with
+  | Managed_bearer_token -> (
+      match bedrock_provider_managed_selected provider with
+      | Some (Codex_auth_modes.Bedrock_api_key_auth auth) -> Ok auth.region
+      | _ ->
+          Error
+            "Fatal error: selected Codex-managed Amazon Bedrock API key \
+             is no longer available")
+  | Env_bearer_token ->
+      bedrock_bearer_token_region provider.bp_aws
+        ~getenv:provider.bp_getenv ()
+  | Command_bearer_token | Credential_export | Configured_aws_profile
+  | Managed_access_keys | Env_aws_credentials | Aws_sdk -> (
+      let config =
+        {
+          profile = provider.bp_aws.profile;
+          region = bedrock_region_from_config provider.bp_aws;
+          service = bedrock_service_name provider.bp_endpoint;
+        }
+      in
+      match resolve_region ~getenv:provider.bp_getenv config with
+      | Ok region -> Ok region
+      | Error e -> Error ("Fatal error: " ^ aws_auth_error_to_string e))
+
+let bedrock_provider_runtime_base_url provider =
+  match provider.bp_info.base_url with
+  | Some base_url -> Ok (Some base_url)
+  | None -> (
+      match bedrock_provider_region provider with
+      | Error e -> Error e
+      | Ok region -> (
+          match provider.bp_endpoint with
+          | Mantle -> (
+              match bedrock_mantle_base_url region with
+              | Ok url -> Ok (Some url)
+              | Error e -> Error e)
+          | Runtime -> (
+              match bedrock_runtime_base_url region with
+              | Ok url -> Ok (Some url)
+              | Error e -> Error e)))
+
+(* api_auth headers: bearer sources attach Authorization;
+   SigV4 sources attach nothing here (signing is per-request). *)
+let bedrock_provider_api_auth_headers provider =
+  match bedrock_provider_auth_source provider with
+  | Managed_bearer_token -> (
+      match bedrock_provider_managed_selected provider with
+      | Some (Codex_auth_modes.Bedrock_api_key_auth auth) ->
+          Ok [ ("authorization", "Bearer " ^ auth.api_key) ]
+      | _ ->
+          Error
+            "Fatal error: selected Codex-managed Amazon Bedrock API key \
+             is no longer available")
+  | Env_bearer_token -> (
+      match env_nonempty provider.bp_getenv aws_bearer_token_bedrock_env_var with
+      | Some token -> Ok [ ("authorization", "Bearer " ^ token) ]
+      | None ->
+          Error
+            "Fatal error: selected `AWS_BEARER_TOKEN_BEDROCK` credential \
+             is no longer available")
+  | Command_bearer_token -> (
+      match bedrock_provider_auth provider with
+      | Some auth ->
+          Ok (Codex_provider_runtime.auth_headers_of_codex_auth auth)
+      | None -> Ok [])
+  | Credential_export | Configured_aws_profile | Managed_access_keys
+  | Env_aws_credentials | Aws_sdk ->
+      Ok []
+
+let bedrock_provider_default_catalog provider =
+  match provider.bp_endpoint with
+  | Runtime -> bedrock_static_runtime_model_catalog ()
+  | Mantle ->
+      let is_govcloud =
+        match provider.bp_info.base_url with
+        | Some base_url ->
+            let prefix = "https://bedrock-mantle.us-gov-" in
+            String.length base_url > String.length prefix
+            && String.sub base_url 0 (String.length prefix) = prefix
+        | None -> false
+      in
+      if is_govcloud then bedrock_static_gov_model_catalog ()
+      else bedrock_static_model_catalog ()
+
+(* ---------- gcp/mod.rs provider ---------- *)
+
+type gcp_provider = {
+  gp_info : Info.t;
+  gp_manager : Codex_auth_modes.auth_manager_state option;
+  gp_refresher : Codex_auth_modes.bearer_token_refresher option;
+}
+
+(* auth_manager_for_provider GCP arm: command auth runs with
+   GOOGLE_APPLICATION_CREDENTIALS scoped to credential_file;
+   each provider owns its refresher cache. *)
+let gcp_provider_create (info : Info.t) ~auth_manager =
+  match info.auth with
+  | Some config ->
+      let env =
+        match info.credential_file with
+        | Some path -> [ ("GOOGLE_APPLICATION_CREDENTIALS", path) ]
+        | None -> []
+      in
+      let refresher =
+        Codex_auth_modes.bearer_refresher_create ~env config
+      in
+      {
+        gp_info = info;
+        gp_manager =
+          Some
+            (Codex_auth_modes.auth_manager_external_bearer_only (fun () ->
+                 Codex_auth_modes.bearer_refresher_resolve_auth refresher));
+        gp_refresher = Some refresher;
+      }
+  | None -> { gp_info = info; gp_manager = auth_manager; gp_refresher = None }
+
+let gcp_provider_auth provider =
+  match provider.gp_manager with
+  | Some manager -> Codex_auth_modes.auth_manager_auth manager
+  | None -> None
+
+let gcp_provider_refresh_auth provider =
+  match provider.gp_refresher with
+  | Some refresher -> Codex_auth_modes.bearer_refresher_refresh_auth refresher
+  | None -> Error gcp_credentials_unavailable_message
+
+let gcp_provider_account_state _provider =
+  Ok
+    {
+      Codex_provider_runtime.typed_account =
+        Some Codex_provider_runtime.Account_gcp;
+      typed_requires_openai_auth = false;
+    }
+
+let gcp_provider_catalog provider ~explicit_catalog =
+  let models =
+    match explicit_catalog with
+    | Some models -> models
+    | None -> (
+        match Models.bundled_models () with
+        | Ok models -> models
+        | Error _ -> [])
+  in
+  ignore provider;
+  gcp_models_catalog ~explicit_catalog:(explicit_catalog <> None) models

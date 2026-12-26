@@ -1985,6 +1985,17 @@ let auth_manager_set_external manager resolver =
       ignore (auth_manager_set_cached_auth manager (Some auth));
       Ok ()
 
+(* AuthManager::external_bearer_only(_with_env): construction
+   never runs the command; the first auth() resolves it and
+   has_external_auth is true from construction. *)
+let auth_manager_external_bearer_only resolver =
+  let manager = auth_manager_create ~mode:Ephemeral None in
+  manager.manager_external <- Some (External_resolver resolver);
+  manager
+
+let auth_manager_has_external_auth manager =
+  manager.manager_external <> None
+
 let auth_manager_clear_external manager =
   match manager.manager_external with
   | Some _ ->

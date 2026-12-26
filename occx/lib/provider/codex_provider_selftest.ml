@@ -19188,6 +19188,13 @@ let () =
        (X.probes @ X.extra_probes);
      X.production_agrees () && X.registry_count = 24);
 
+  check "unit surface round eighteen bedrock gcp registry"
+    (let module X = P.Codex_provider_bedrock_gcp_unit_surface in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 34);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1
