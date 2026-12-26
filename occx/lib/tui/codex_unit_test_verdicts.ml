@@ -1585,3 +1585,66 @@ let app_agent_center_actions_registry_pin =
   && registered_total_after_app_agent_center_actions
      = 1_615
   && residual_after_app_agent_center_actions = 5_792
+
+(* ---- eighteenth expansion: resume picker +
+   startup draft (tui line, 2026-12-27) ----
+   Census chunk = resume_picker 95 + startup_draft 24
+   = 119, classified in
+   codex_unit_test_resume_picker_startup_draft_census:
+   pure semantic 45, mock IO 49 (app-server/cloud/
+   tempdir harness), snapshot golden 24, platform
+   blocked 1 (windows AltGr cfg arm, frozen and
+   skip-counted).  Census alone does not reduce the
+   residual.  Executable pins this round: 118 + 1
+   visible skip pin in
+   codex_unit_test_resume_picker_startup_draft_checks,
+   fail-open first: transcript loading consumes picker
+   input except Esc/Ctrl-C, Enter/Ctrl-T without a
+   resolvable thread id never resumes/opens (verbatim
+   inline errors), raw reasoning hidden unless
+   enabled, remote rows never locally cwd-filtered,
+   empty later db page ends listing without restart,
+   and the startup draft never submits, pops up,
+   attaches images or accepts input before onboarding
+   / the session picker while cancellation always
+   works.  Snapshot entries pinned on state/wording
+   only; golden format stays frozen.  Registered
+   executable 1,615 -> 1,733 (mapped 119 incl. 1
+   blocked frozen), residual 5,792 -> 5,674; no
+   cross-track sums.  New production state machine
+   codex_resume_picker_startup_draft_state, reusing
+   run-state row display/search rather than
+   duplicating them.  ococ overlap registered only. *)
+
+let resume_picker_startup_draft_clusters =
+  [ { upstream_file = "src/resume_picker.rs";
+      upstream_tests = 95; verdict = Consistent;
+      occx_check = "unit resume picker startup draft";
+      note = "input gate; id resolution; reasoning hidden" };
+    { upstream_file = "src/startup_draft_tests.rs";
+      upstream_tests = 24; verdict = Consistent;
+      occx_check = "unit resume picker startup draft";
+      note = "never submits; protected-screen gate" } ]
+
+let resume_picker_startup_draft_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    resume_picker_startup_draft_clusters
+
+let resume_picker_startup_draft_blocked_tests = 1
+
+let registered_total_after_resume_picker_startup_draft =
+  registered_total_after_app_agent_center_actions
+  + resume_picker_startup_draft_mapped_tests
+  - resume_picker_startup_draft_blocked_tests
+
+let residual_after_resume_picker_startup_draft =
+  upstream_denominator
+  - registered_total_after_resume_picker_startup_draft
+
+let resume_picker_startup_draft_registry_pin =
+  resume_picker_startup_draft_mapped_tests = 119
+  && List.length resume_picker_startup_draft_clusters = 2
+  && resume_picker_startup_draft_blocked_tests = 1
+  && registered_total_after_resume_picker_startup_draft
+     = 1_733
+  && residual_after_resume_picker_startup_draft = 5_674

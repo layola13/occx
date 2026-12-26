@@ -10349,3 +10349,54 @@ pushed.
 selftest 2186 checks ok (2112 baseline + 72 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface eighteenth expansion (tui line, 2026-12-27)
+
+Input-gate cluster after agent center + overview
+actions: resume_picker 95 + startup_draft 24 = 119 of
+7,407, classified in
+codex_unit_test_resume_picker_startup_draft_census:
+pure semantic 45, mock IO 49 (app-server/cloud/tempdir
+harness), snapshot golden 24, platform blocked 1
+(windows AltGr cfg arm, frozen and skip-counted, not
+fake-cleared).  Census alone does not reduce the
+residual.  Executable semantic pins this round: 118 +
+1 visible skip pin in
+codex_unit_test_resume_picker_startup_draft_checks,
+fail-open first: transcript loading consumes every
+picker key except Esc (cancel/restore) and Ctrl-C
+(exit), Enter/Ctrl-T on a row without a resolvable
+thread id never resumes/opens (verbatim inline
+errors), raw reasoning hidden unless enabled, remote
+rows never locally cwd-filtered and remote params omit
+the provider filter, an empty later db page ends the
+listing without restart while an empty initial page
+falls back once, density toggle survives persistence
+failure with a visible error, search loads until match
+or scan cap, and the startup draft never submits,
+opens popups, attaches images or accepts input before
+onboarding / the session picker own the screen while
+cancellation always works and literal slash/@/$ text
+is preserved.  Snapshot entries pinned on
+state/wording only (lion D); golden format stays
+frozen, not fake-cleared.  Registered executable
+1,615 -> 1,733 (mapped 119 incl. 1 blocked frozen),
+residual 5,792 -> 5,674; no cross-track sums.  New
+production state machine
+codex_resume_picker_startup_draft_state, reusing
+run-state row display/search rather than duplicating
+them.  No true difference found in reused production
+code this round (assertions not weakened); the missing
+executable surface was the resume/startup input-gate
+decision layer itself, now transcribed.  Journey
+criteria: empty/error states via metadata/transcript/
+persistence inline-error and failed-new-session pins;
+overlay gate via transcript-loading consumption and
+protected onboarding/session-picker pins; spinner via
+loading-transcript hint pin, PTY frame pins remain the
+first-expansion set, none re-counted.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
+selftest 2307 checks ok (2186 baseline + 119 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).

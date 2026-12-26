@@ -671,7 +671,10 @@
   codex_unit_test_app_agents_overview_discovery_checks
   codex_app_agent_center_actions_state
   codex_unit_test_app_agent_center_actions_census
-  codex_unit_test_app_agent_center_actions_checks))
+  codex_unit_test_app_agent_center_actions_checks
+  codex_resume_picker_startup_draft_state
+  codex_unit_test_resume_picker_startup_draft_census
+  codex_unit_test_resume_picker_startup_draft_checks))
 
 (executable
  (name codex_tui_selftest)
