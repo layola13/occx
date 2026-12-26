@@ -652,3 +652,8 @@
  (name codex_mcp_resource_upstream_unit_test_selftest)
  (modules codex_mcp_resource_upstream_unit_test_selftest)
  (libraries codex_tools unix))
+
+(test
+ (name codex_tool_spec_upstream_unit_test_selftest)
+ (modules codex_tool_spec_upstream_unit_test_selftest)
+ (libraries codex_tools unix))

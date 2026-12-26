@@ -192,8 +192,13 @@ let exposure_when_discoverable input ~can_defer_tools registry name =
 (* executor_environment_id_description: per-environment context
    feature wins; otherwise the legacy description is kept only
    for multiple environments (existing context windows). *)
-let environment_id_description = "environment_id"
-let legacy_environment_id_description = "environment_id (legacy)"
+let environment_id_description =
+  "ID from <environment_context>. Required when more than one environment \
+   is attached."
+
+let legacy_environment_id_description =
+  "Environment id from <environment_context>. Omit to use the primary \
+   environment."
 
 type tool_environment_mode = No_environment | Single | Multiple
 

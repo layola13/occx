@@ -21,6 +21,34 @@ inner occurrences inside bodied verbatim spans
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
 
+Unit-test surface round 19 (2026-12-27, tools line):
+handlers/shell_spec_tests.rs all 4 named cases,
+request_user_input_spec_tests.rs all 5,
+apply_patch_spec_tests.rs all 2 and
+test_sync_spec_tests.rs the 1 named case truly run in
+codex_tool_spec_upstream_unit_test_selftest 22/22
+(upstream assertions + resident probes); tools unit-test
+registry 771 -> 783 named, pinned 783/783 in this
+denominator.  Fixes: create_test_sync_tool parameters
+were an empty object -- the barrier (id/participants
+required, additionalProperties false), sleep_before_ms,
+sleep_after_ms and wait_for_git_enrichment properties
+are now transcribed from test_sync_spec.rs, so the
+internal sync tool no longer advertises a schema that
+rejects every argument its handler parses; spec_plan
+executor environment descriptions were placeholder
+strings ("environment_id" / "environment_id (legacy)")
+and are now the upstream ENVIRONMENT_ID_DESCRIPTION /
+LEGACY_ENVIRONMENT_ID_DESCRIPTION texts.  Wiring gaps
+registered: assembly exec options always carry
+environment_id_description=None and apply_patch always
+include_environment_id=false (multi-environment supply
+not threaded), and create_test_sync_tool has no assembly
+handler caller (upstream registers TestSyncHandler only
+when the tool is listed).  Occurrence long tail frozen
+(equivalent-deduction residual about 14,714).
+Detail in DIFFERENTIAL_SCAN_VERDICTS.md round 19.
+
 Unit-test surface round 18 (2026-12-27, tools line):
 handlers/mcp_resource_tests.rs all 10 named cases plus
 mcp_resource_spec_tests.rs all 3 named cases truly run in

@@ -94,6 +94,40 @@ let code_mode_name_for_tool_name (tool_name : Spec.tool_name) =
 
 (* test_sync_spec.rs *)
 let create_test_sync_tool () =
+  let barrier_properties =
+    [
+      ( "id",
+        Spec.schema_string
+          (Some "Identifier shared by concurrent calls that should rendezvous")
+      );
+      ( "participants",
+        Spec.schema_number
+          (Some "Number of tool calls that must arrive before the barrier opens")
+      );
+      ( "timeout_ms",
+        Spec.schema_number
+          (Some "Maximum barrier wait in milliseconds. Defaults to 1000.") );
+    ]
+  in
+  let properties =
+    [
+      ( "sleep_before_ms",
+        Spec.schema_number
+          (Some "Delay before any other action. Defaults to no delay.") );
+      ( "sleep_after_ms",
+        Spec.schema_number
+          (Some "Delay after completing the barrier. Defaults to no delay.") );
+      ( "barrier",
+        Spec.schema_object barrier_properties
+          (Some [ "id"; "participants" ])
+          (Some (Spec.Additional_bool false)) );
+      ( "wait_for_git_enrichment",
+        Spec.schema_boolean
+          (Some
+             "Wait for Git enrichment for the current turn to finish, subject to a timeout.")
+      );
+    ]
+  in
   Spec.Function
     {
       Spec.name = "test_sync_tool";
@@ -102,6 +136,7 @@ let create_test_sync_tool () =
       strict = false;
       defer_loading = None;
       parameters =
-        Spec.schema_object [] None (Some (Spec.Additional_bool false));
+        Spec.schema_object properties None
+          (Some (Spec.Additional_bool false));
       output_schema = None;
     }

@@ -3861,3 +3861,85 @@ test_selftest 77/77, codex_tools_selftest 2204/2204, all
 dune -j 2 (own build dir under .tmp-cache/ut18-tools-build).
 ococ overlap: none (opencode has no MCP resource listing
 payload); registered only.
+
+## Unit-test surface nineteenth round (tools, 2026-12-27)
+
+Denominator expands into the tool-spec test files:
+core/src/tools/handlers/shell_spec_tests.rs (all 4 named
+cases), request_user_input_spec_tests.rs (all 5),
+apply_patch_spec_tests.rs (all 2) and
+test_sync_spec_tests.rs (the 1 named case): truly run in
+the new codex_tool_spec_upstream_unit_test_selftest
+(22/22: upstream assertions verbatim plus resident
+probes).  The tools unit-test registry rises 771 -> 783
+named cases, pinned 783/783 in this denominator.  Still
+unregistered: spec_plan (84), multi_agents and other
+handler files, codex-mcp remainder and other crates.
+Occurrence caliber unchanged (frozen,
+equivalent-deduction residual about 14,714; long tail
+registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| exec_command/write_stdin exact spec, login description by reported shell, request_permissions full permission schema | 4 | pure semantic | 一致 |
+| request_user_input questions schema, normalize sets is_other / rejects missing options, unavailable message + description by available modes | 5 | pure semantic, fail-open priority (mode gating) | 一致 |
+| apply_patch freeform exact spec, environment_id grammar when requested | 2 | pure semantic | 一致 |
+| test_sync exact spec | 1 | pure semantic | 一致 after fix 1 |
+
+Blocked this round: none.  Wiring gaps registered, not
+fake-connected (assembly/host): exec options always
+carry environment_id_description=None and apply_patch
+always include_environment_id=false, so the
+multi-environment spec variants pinned here are not yet
+reachable from the assembly; create_test_sync_tool has
+no assembly handler caller (upstream registers
+TestSyncHandler only when test_sync_tool is listed).
+
+Fixes (tools partition only):
+1. create_test_sync_tool advertised an empty parameter
+   object; transcribed test_sync_spec.rs in full --
+   barrier object (id/participants required, timeout_ms,
+   additionalProperties false), sleep_before_ms,
+   sleep_after_ms, wait_for_git_enrichment -- so the
+   schema no longer rejects every argument the handler
+   parses.
+2. spec_plan executor environment descriptions were
+   placeholder strings ("environment_id" /
+   "environment_id (legacy)"); replaced with the upstream
+   ENVIRONMENT_ID_DESCRIPTION /
+   LEGACY_ENVIRONMENT_ID_DESCRIPTION texts so wiring them
+   through cannot leak placeholders to the model.
+
+Resident negative probes added: approval parameters gate
+with_additional_permissions + additional_permissions on
+exec_permission_approvals_enabled (enum order pinned);
+windows guidance/yield description branches; code-mode
+max_output_tokens description on both shell tools;
+environment_id property only with a description; legacy
+request_permissions targeting wording; spec_plan
+environment descriptions are the upstream strings;
+normalize rejects empty options and sets is_other on
+every question; no-modes description/unavailable stay
+fail-closed; apply_patch grammar without environment_id
+carries no environment line.  Prior probes unchanged.
+
+Selftest: codex_tool_spec_upstream_unit_test_selftest
+22/22, codex_mcp_resource_upstream_unit_test_selftest
+20/20, codex_tool_output_context_upstream_unit_test_
+selftest 28/28, codex_runtime_snapshot_upstream_unit_
+test_selftest 77/77, codex_approvals_upstream_unit_test_
+selftest 33/33, codex_tool_registry_upstream_unit_test_
+selftest 86/86, codex_tool_router_upstream_unit_test_
+selftest 71/71, codex_mcp_pagination_upstream_unit_test_
+selftest 27/27, codex_stdin_approval_upstream_unit_test_
+selftest 57/57, codex_network_approval_upstream_unit_
+test_selftest 33/33, codex_exec_sandbox_upstream_unit_
+test_selftest 25/25, codex_shell_snapshot_upstream_unit_
+test_selftest 38/38, codex_shell_command_parse_upstream_
+unit_test_selftest 93/93, codex_shell_command_upstream_
+unit_test_selftest 102/102, codex_tools_upstream_unit_
+test_selftest 113/113, codex_apply_patch_upstream_unit_
+test_selftest 72/72, codex_tools_selftest 2204/2204, all
+dune -j 2 (own build dir under .tmp-cache/tools-ut19).
+ococ overlap: none (opencode tool specs differ);
+registered only.
