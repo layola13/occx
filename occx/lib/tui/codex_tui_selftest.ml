@@ -5262,4 +5262,11 @@ let () =
     Codex_unit_test_bottom_pane_tail_checks.all_pins;
   check "unit test verdicts bottom pane tail registry"
     Codex_unit_test_verdicts.bottom_pane_tail_registry_pin;
+  check "unit chatwidget main path census registry"
+    Codex_unit_test_chatwidget_main_path_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit chatwidget main path " ^ name) ok)
+    Codex_unit_test_chatwidget_main_path_checks.all_pins;
+  check "unit test verdicts chatwidget main path registry"
+    Codex_unit_test_verdicts.chatwidget_main_path_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

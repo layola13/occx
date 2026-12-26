@@ -332,9 +332,67 @@ let actor_label = function
   | Actor_user -> "You"
   | Actor_guardian -> "Auto-reviewer"
 
-(* exec_snippet: shell-joined command, truncated for the
-   one-line decision cell. *)
-let exec_snippet command = String.concat " " command
+(* exec_snippet (approvals.rs): strip the shell wrapper,
+   escape, then truncate: first line plus " ..." for
+   multiline, 80 graphemes max.  The previous plain
+   space-join leaked "bash -lc" and embedded newlines
+   into the one-line decision cell. *)
+(* Local copies: this module sits below app_info /
+   guardian in the dependency order, so the strip and
+   grapheme truncation are transcribed here rather than
+   referenced (dependency cycle otherwise). *)
+let snippet_shell_quote arg =
+  if arg = "" then "''"
+  else
+    let safe c =
+      (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+      || (c >= '0' && c <= '9')
+      || String.contains "_@%+=:,./-" c
+    in
+    let rec all i =
+      i >= String.length arg || (safe arg.[i] && all (i + 1))
+    in
+    if all 0 then arg
+    else
+      "'"
+      ^ String.concat "'\\''" (String.split_on_char '\'' arg)
+      ^ "'"
+
+let snippet_strip_bash_lc command =
+  let stem shell =
+    let base = Filename.basename shell in
+    match String.rindex_opt base '.' with
+    | Some idx when idx > 0 -> String.sub base 0 idx
+    | _ -> base
+  in
+  match command with
+  | [ shell; flag; script ]
+    when (flag = "-lc" || flag = "-c")
+         && List.mem (stem shell) [ "bash"; "zsh"; "sh" ] ->
+      script
+  | _ ->
+      if List.exists (fun a -> String.contains a '\x00') command
+      then String.concat " " command
+      else String.concat " " (List.map snippet_shell_quote command)
+
+let truncate_exec_snippet full_cmd =
+  let snippet =
+    match String.index_opt full_cmd '\n' with
+    | Some i -> String.sub full_cmd 0 i ^ " ..."
+    | None -> full_cmd
+  in
+  let gs = Codex_buffer_grapheme_diff.graphemes snippet in
+  if List.length gs <= 80 then snippet
+  else
+    let rec take n = function
+      | [] -> []
+      | _ when n <= 0 -> []
+      | g :: rest -> g :: take (n - 1) rest
+    in
+    String.concat "" (take 77 gs) ^ "..."
+
+let exec_snippet command =
+  truncate_exec_snippet (snippet_strip_bash_lc command)
 
 (* approvals.rs non_empty_exec_snippet tests is_empty
    only -- a whitespace-only snippet stays Some. *)
@@ -342,55 +400,97 @@ let non_empty_exec_snippet command =
   let s = exec_snippet command in
   if s = "" then None else Some s
 
-let truncate_exec_snippet full =
-  Codex_text.truncate_to_width full 80
-
-(* Decision cell wording (approvals.rs): check/cross bullet,
-   actor, verb phrase per decision x subject. *)
+(* Decision cell wording (approvals.rs): check/cross
+   bullet, actor, verb phrase per decision x subject;
+   empty command falls back to "this request". *)
 let approval_decision_line ~actor ~subject ~decision =
   let who = actor_label actor in
-  let cmd =
+  let snippet =
     match subject with
-    | Subject_command c -> truncate_exec_snippet (exec_snippet c)
-    | Subject_network_access host -> host
+    | Subject_command c -> non_empty_exec_snippet c
+    | Subject_network_access _ -> None
   in
-  match (decision, subject) with
-  | Approved, Subject_command _ ->
-      Printf.sprintf "✔ %s approved codex to run %s this time" who cmd
-  | Approved, Subject_network_access _ ->
-      Printf.sprintf "✔ %s approved codex network access to %s this request"
+  let target =
+    match subject with
+    | Subject_network_access t -> t
+    | Subject_command _ -> ""
+  in
+  match (decision, subject, snippet) with
+  | Approved, Subject_command _, Some cmd ->
+      Printf.sprintf "\xe2\x9c\x94 %s approved codex to run %s this time"
         who cmd
-  | Approved_execpolicy_amendment prefix, _ ->
-      Printf.sprintf
-        "✔ %s approved codex to always run commands that start with %s"
+  | Approved, Subject_command _, None ->
+      Printf.sprintf "\xe2\x9c\x94 %s approved this request this time"
         who
-        (exec_snippet prefix)
-  | Approved_for_session, Subject_command _ ->
+  | Approved, Subject_network_access _, _ ->
       Printf.sprintf
-        "✔ %s approved codex to run %s every time this session" who cmd
-  | Approved_for_session, Subject_network_access _ ->
+        "\xe2\x9c\x94 %s approved codex network access to %s this time"
+        who target
+  | Approved_execpolicy_amendment prefix, _, _ ->
       Printf.sprintf
-        "✔ %s approved codex network access to %s every time this session"
+        "\xe2\x9c\x94 %s approved codex to always run commands that start with %s"
+        who (exec_snippet prefix)
+  | Approved_for_session, Subject_command _, Some cmd ->
+      Printf.sprintf
+        "\xe2\x9c\x94 %s approved codex to run %s every time this session"
         who cmd
-  | Network_policy_amendment { host; persisted }, _ ->
-      Printf.sprintf "✔ %s approved Codex network access to %s%s" who host
-        (if persisted then " and saved that rule" else "")
-  | Denied, Subject_command _ ->
-      Printf.sprintf "✗ %s denied the request to run %s" who cmd
-  | Denied, Subject_network_access _ ->
-      Printf.sprintf "✗ %s denied the request for codex network access to %s"
+  | Approved_for_session, Subject_command _, None ->
+      Printf.sprintf
+        "\xe2\x9c\x94 %s approved this request every time this session"
+        who
+  | Approved_for_session, Subject_network_access _, _ ->
+      Printf.sprintf
+        "\xe2\x9c\x94 %s approved codex network access to %s every time this session"
+        who target
+  | Network_policy_amendment { host; persisted = true }, _, _ ->
+      Printf.sprintf
+        "\xe2\x9c\x94 %s persisted Codex network access to %s" who
+        (match subject with
+         | Subject_network_access t -> t
+         | Subject_command _ -> host)
+  | Network_policy_amendment { host; persisted = false }, _, _ ->
+      Printf.sprintf
+        "\xe2\x9c\x97 %s denied codex network access to %s and saved that rule"
+        who
+        (match subject with
+         | Subject_network_access t -> t
+         | Subject_command _ -> host)
+  | Denied, Subject_command _, Some cmd -> (
+      match actor with
+      | Actor_user ->
+          Printf.sprintf
+            "\xe2\x9c\x97 %s did not approve codex to run %s" who cmd
+      | Actor_guardian ->
+          Printf.sprintf
+            "\xe2\x9c\x97 Request denied for codex to run %s" cmd)
+  | Denied, Subject_command _, None -> (
+      match actor with
+      | Actor_user ->
+          Printf.sprintf "\xe2\x9c\x97 %s did not approve this request"
+            who
+      | Actor_guardian -> "\xe2\x9c\x97 Request denied")
+  | Denied, Subject_network_access _, _ ->
+      Printf.sprintf
+        "\xe2\x9c\x97 %s did not approve codex network access to %s"
+        who target
+  | Timed_out, Subject_command _, Some cmd ->
+      Printf.sprintf
+        "\xe2\x9c\x97 Review timed out before codex could run %s" cmd
+  | Timed_out, Subject_command _, None ->
+      "\xe2\x9c\x97 Review timed out before this request could be approved"
+  | Timed_out, Subject_network_access _, _ ->
+      Printf.sprintf
+        "\xe2\x9c\x97 Review timed out before codex could access %s"
+        target
+  | Abort, Subject_command _, Some cmd ->
+      Printf.sprintf "\xe2\x9c\x97 %s canceled the request to run %s"
         who cmd
-  | Timed_out, Subject_command _ ->
+  | Abort, Subject_command _, None ->
+      Printf.sprintf "\xe2\x9c\x97 %s canceled this request" who
+  | Abort, Subject_network_access _, _ ->
       Printf.sprintf
-        "✗ Request timed out before codex could run %s" cmd
-  | Timed_out, Subject_network_access _ ->
-      Printf.sprintf
-        "✗ Request timed out before codex could access %s" cmd
-  | Abort, Subject_command _ ->
-      Printf.sprintf "✗ %s canceled the request to run %s" who cmd
-  | Abort, Subject_network_access _ ->
-      Printf.sprintf
-        "✗ %s canceled the request for codex network access to %s" who cmd
+        "\xe2\x9c\x97 %s canceled the request for codex network access to %s"
+        who target
 
 let guardian_denied_patch_line files =
   Printf.sprintf

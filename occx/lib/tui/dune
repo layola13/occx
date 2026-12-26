@@ -212,6 +212,9 @@
   codex_warnings_view
   codex_unit_test_bottom_pane_tail_census
   codex_unit_test_bottom_pane_tail_checks
+  codex_chatwidget_submission_queue_state
+  codex_unit_test_chatwidget_main_path_census
+  codex_unit_test_chatwidget_main_path_checks
   codex_mention_history_codec
   codex_composer_history_recall
   codex_streaming_chunking_policy

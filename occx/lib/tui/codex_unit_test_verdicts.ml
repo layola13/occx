@@ -631,3 +631,83 @@ let bottom_pane_tail_registry_pin =
   && List.length bottom_pane_tail_clusters = 13
   && registered_total_after_bottom_pane_tail = 430
   && residual_after_bottom_pane_tail = 6_977
+
+(* ---- fifth expansion: chatwidget main path (tui line,
+   2026-12-26) ----
+   Census chunk = composer_submission 88 + approval
+   requests 10 + input_queue 2 + interrupts 3 + slash
+   command args 2 = 105, classified in
+   codex_unit_test_chatwidget_main_path_census: pure
+   semantic 73, mock IO 19, render frame 8, snapshot
+   golden 5, platform blocked 0.  Census alone does not
+   reduce the residual.  Executable pins this round: 58
+   in codex_unit_test_chatwidget_main_path_checks,
+   fail-open first: parent-owned blocks direct input /
+   slash / shell / settings shortcuts and preserves
+   queued input, archived view preserves steer + initial
+   prompt, hidden-shell paste stays literal through
+   history / queue / queue-edit / interrupt / rejection
+   restores, approval write-stdin subject never leaks
+   terminal input, queue drain pauses (compact pending,
+   recovered, picker, suppression).  Snapshot/render
+   entries pinned on wording/state assertion only.
+   Registered 430 -> 488, residual 6,977 -> 6,919; no
+   cross-track sums.  Rest of chunk stays frozen by
+   census category (cloud/dot/reconnect mock IO, frame
+   goldens) or as unpinned pure semantic, not
+   fake-cleared.
+   True differences fixed (assertions not weakened):
+   history-cell approval decision line used a plain
+   space-join snippet (leaked bash -lc wrapper and
+   embedded newlines, no 80-grapheme truncation),
+   network one-time approval said "this request" where
+   upstream says "this time", denied wording and
+   empty-command "this request" fallback were missing,
+   network-policy amendment wording was invented; all
+   aligned to approvals.rs.  ChatWidget submission /
+   input-queue had no executable reducer surface
+   (queue categories, drain gate, enter gate, edit-most-
+   recent, interrupt restore, placeholder remap, mention
+   selection, display flattening, approval subject /
+   network target now transcribed in
+   codex_chatwidget_submission_queue_state).
+   ococ overlap registered only; no replacement. *)
+
+let chatwidget_main_path_clusters =
+  [ { upstream_file = "src/chatwidget/tests/composer_submission.rs";
+      upstream_tests = 41; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget main path";
+      note = "parent-owned/archived fail-closed; hidden shell literal" };
+    { upstream_file = "src/chatwidget/tests/approval_requests.rs";
+      upstream_tests = 10; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget main path";
+      note = "decision snippet/wording fixed; stdin subject sealed" };
+    { upstream_file = "src/chatwidget/input_queue.rs";
+      upstream_tests = 2; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget main path";
+      note = "preview categories separate; clear resets queues" };
+    { upstream_file = "src/chatwidget/interrupts.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit chatwidget main path";
+      note = "resolved prompt matching by approval id" };
+    { upstream_file = "src/chatwidget/slash_command_args_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit chatwidget main path";
+      note = "positional/switch/boolean parse and errors" } ]
+
+let chatwidget_main_path_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_main_path_clusters
+
+let registered_total_after_chatwidget_main_path =
+  registered_total_after_bottom_pane_tail
+  + chatwidget_main_path_mapped_tests
+
+let residual_after_chatwidget_main_path =
+  upstream_denominator - registered_total_after_chatwidget_main_path
+
+let chatwidget_main_path_registry_pin =
+  chatwidget_main_path_mapped_tests = 58
+  && List.length chatwidget_main_path_clusters = 5
+  && registered_total_after_chatwidget_main_path = 488
+  && residual_after_chatwidget_main_path = 6_919

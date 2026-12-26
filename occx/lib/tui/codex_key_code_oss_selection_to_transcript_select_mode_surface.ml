@@ -774,10 +774,13 @@ let history_cell_trim_pin =
       H.kind = H.Typed;
       H.cloud_prompt_id = None }
   in
-  H.non_empty_exec_snippet [ nbsp ] = Some nbsp
-  && H.non_empty_exec_snippet [ " " ] = Some " "
+  (* snippet is shell-escaped (approvals.rs exec_snippet
+     via strip_bash_lc_and_escape), so whitespace-only
+     arguments appear quoted, still Some *)
+  H.non_empty_exec_snippet [ nbsp ] = Some ("'" ^ nbsp ^ "'")
+  && H.non_empty_exec_snippet [ " " ] = Some "' '"
   && H.non_empty_exec_snippet [] = None
-  && H.non_empty_exec_snippet [ "" ] = None
+  && H.non_empty_exec_snippet [ "" ] = Some "''"
   && not (H.user_has_visible_content (cell nbsp 0))
   && not (H.user_has_visible_content (cell ideo 0))
   && H.user_has_visible_content (cell (nbsp ^ "hi" ^ ideo) 0)

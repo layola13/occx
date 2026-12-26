@@ -9631,3 +9631,55 @@ baseline + 123 pins + census registry + verdicts
 registry; dune build -j 2, separate build dir).
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Unit-test surface fifth expansion (tui line, 2026-12-26)
+
+Main-path chunk after bottom_pane closed: chatwidget
+composer_submission 88 + approval_requests 10 +
+input_queue 2 + interrupts 3 + slash_command_args 2 =
+105 of 7,407, classified in
+codex_unit_test_chatwidget_main_path_census: pure
+semantic 73, mock IO 19 (cloud/dot/reconnect handoff),
+render frame 8, snapshot golden 5, platform blocked 0.
+Census alone does not reduce the residual.  Executable
+semantic pins this round: 58 in
+codex_unit_test_chatwidget_main_path_checks (semantic
+1:1, form not copied), fail-open first: parent-owned
+blocks direct input/slash/shell/settings shortcuts and
+preserves queued input + initial prompt, archived view
+preserves pending steer and initial prompt, hidden-shell
+paste stays literal through history/queue/queue-edit/
+interrupt/image-rejection/unavailable-model restores
+and colliding draft paste, approval write-stdin subject
+never leaks terminal input, network approval target /
+session / one-time / canceled wording, queue preview
+categories, clear, drain pause after pending compact,
+edit-most-recent with unbound no-fallback, placeholder
+remap by label and byte range, mention selection
+(selected duplicate skill, plugin does not suppress
+skill, inaccessible app ignored), display flattening
+with IDE context hidden, provider-error steer/initial
+recovery.  Snapshot/render entries pinned on wording/
+state assertion only (lion D).  Registered 430 -> 488,
+residual 6,977 -> 6,919; no cross-track sums.  Rest of
+chunk stays frozen by census category or as unpinned
+pure semantic, not fake-cleared.  New production state
+machine codex_chatwidget_submission_queue_state
+(queue categories/drain gate/enter gate/interrupt
+restore/remap/mention/display/approval subject).
+True differences fixed (assertions not weakened):
+history-cell approval decision line space-joined the
+command (leaked bash -lc wrapper + embedded newlines,
+no 80-grapheme truncation), network one-time approval
+said "this request" vs upstream "this time", denied
+wording and empty-command fallback missing, network
+policy amendment wording invented; aligned to
+approvals.rs.  Journey criteria: empty/error states via
+empty-enter, modal/disabled/shift-enter remote-image
+gates and parent-owned/archived journey pins; PTY
+spinner/overlay frame pins remain the first-expansion
+set, none re-counted.  selftest 1034 checks ok (58 pins + census +
+verdicts registry this round; dune
+build -j 2, separate build dir).  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
