@@ -10749,3 +10749,115 @@ surface); helper format-placeholder data is upstream
 semantics copied 1:1, no link to ocaml_opencode_lib.
 New-write share: 100%.  Forms, seats and lengths only,
 no string or fixture contents.
+
+## Completeness deepening round 77: live-test helper-body identifier vocabulary spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; rounds
+20/22/24/26-76 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/reference,
+closure, aggregate, explicit-type, postfix-operator,
+named-entry, pattern, brace-block, bracket-group,
+string-escape, comment, trailing-comma, semicolon,
+colon, equals, pipe, ampersand, exclamation,
+angle-bracket, sigil, underscore, self/Self, mut,
+path-separator, dot, comma, paren-group, brace-group,
+keyword, arithmetic/residual-glyph, string-literal and
+format-placeholder surfaces, but no round registered
+the identifier vocabulary itself: every earlier round
+entered only the head names its own taxonomy seated,
+so the distinct names a helper spells, their naming
+forms and reuse counts were never one spine.
+Deepened in
+codex_cli_live_test_helper_identifier_surface
+(1,940 lines, typed naming-form/domain variants,
+wired into codex_cli_parse and the cli selftest
+goldens; selftest 2,665 checks, 0 failures,
+dune build -j 2, isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/cli77).  Extractor validated
+against known totals let 588, if 196, else 88, await
+191, mut 123, self 57, Self 10, ? 580, == 126,
+semicolons 1,245, commas 1,631, :: 1,206 and the
+2,011 string literals, all reproduced exactly; the
+8,101 identifier occurrences are the 8,180 identifier
+tokens less the 79 standalone underscores (keywords
+and self/Self excluded, nested fn item excluded from
+its parent, attribute spans and signatures excluded).
+The registered spine: 3,499 distinct-per-helper
+entries in 139 helpers, the other 2 the empty Drop
+helpers in app_server_daemon_windows and worktree;
+1,001 distinct names overall, 73 in at least 10
+helpers.  Async-led: all 55 async helpers carry 2,180
+entries against 84 of 86 sync carrying 1,319.
+Domains integration 2,396/93, exec 754/32, doctor
+117/5, support 232/9; 39 files define helpers, 38
+carry entries; max 320 in worktree_start_and_fork,
+then 294 in daemon_startup.  The kind is the naming
+form, the subject the identifier, the detail the
+first-occurrence seat class, the first int the
+occurrence count, the second int the first-seat brace
+depth.  Lower 1,872 in 138 (406 distinct, 5,222
+occurrences; dot seat 647), Snake 1,029 in 134 (408
+distinct; widest name 53 chars), Camel 542 in 124
+(147 distinct; path-head 208; Ok in 97 helpers, join
+192 occurrences overall), Screaming 31 in 21, Upper 6
+in 6 (ARCH twice, SIGTERM, REGISTER, STANDARD,
+MARKETPLACE), Single 16 in 10 (nine letters),
+Underscore 3 in 2 (_server, _model, _daemon); no raw
+identifier and no lifetime name in any helper body.
+Seats dot 1,025, segment 749, binding 487, head 422,
+plain 396, call 216, macro 129, type 75.  Reuse:
+2,045 entries occur once, 104 at least 10 times,
+widest command x60 in daemon_startup.  First-seat
+depths 0-9 as 2,412/620/220/101/34/61/18/16/16/1.
+Kinds per helper: 2 none, 1 one, 15 two, 97 three,
+19 four, 5 five, 2 six.  Parameter differential
+probes added to codex_cli_sandbox_argument_probes
+(22 probes), oracle-probed against 0.164.0-alpha.9
+(parse checks and parse errors before any execution,
+no inference): dashdash hyphen prompt and double-dash
+prompt with extra unexpected; single-dash prompt;
+version after prompt and exec -V; help before a
+subcommand word is root help; --oss --local-provider
+free value binds (bogus provider is a runtime, not
+clap, error); unknown long with equals strips the
+value and --=x wording; completion defaults to bash;
+review and exec review base/commit and
+uncommitted/prompt conflict wording (unknown-arg
+errors precede conflict checks, verified separately);
+login both credential flags bind at parse (runtime
+choice error); archive/delete/mcp get missing-required
+wording; --remote duplicate; -c appends and keeps
+equals inside values; --image comma delimiter splits
+root and exec and an empty segment reports
+missing-value wording; --add-dir and --enable append;
+exec --skip-git-repo-check duplicate and --yolo alias
+duplicate canonical wording; resume session+prompt and
+--last+session bind; --strict-config before exec still
+dispatches exec and binds inside exec; --color root
+unexpected, exec binds; doctor --summary --all both
+bind, mcp/plugin list --json duplicate, features list
+--json unexpected.  One true production
+deviation found and fixed: completion with no shell
+bound no positional value where clap binds the
+default bash (oracle generates the bash script);
+positional default_value now binds at the leaf command
+in codex_clap.  The image delimiter, empty-segment
+missing-value and greedy variadic behavior already
+matched.  No new version drift
+observed; the already-masked apply/cloud oracle-only
+subcommands were not re-probed this round.
+Remaining untranscribed cli surface: none known; live
+replay of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex live-test
+surface); helper identifier data is upstream semantics
+copied 1:1, no link to ocaml_opencode_lib.  New-write
+share: 100%.  Names, seats and counts only, no fixture
+values.

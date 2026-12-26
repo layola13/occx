@@ -2462,4 +2462,148 @@ let probes () =
            "error: the argument '--json' cannot be used \
             multiple times" );
 
+
+    (* round 77 parameter differential probes, oracle
+       0.164.0-alpha.9 parse checks *)
+    ( "dashdash hyphen prompt binds root exec",
+      pos [ "--"; "-x" ] "prompt" = Some "-x"
+      && pos [ "exec"; "--"; "-hi" ] "prompt"
+         = Some "-hi" );
+    ( "dashdash dash prompt then extra unexpected",
+      pos [ "--"; "--" ] "prompt" = Some "--"
+      && is_error_with [ "--"; "--"; "hi" ]
+           "error: unexpected argument 'hi' found" );
+    ( "single dash prompt binds root exec",
+      pos [ "-" ] "prompt" = Some "-"
+      && pos [ "exec"; "-" ] "prompt" = Some "-" );
+    ( "version after prompt and exec short version",
+      (match parse [ "hi"; "--version" ] with
+       | Version -> true
+       | _ -> false)
+      && (match parse [ "exec"; "-V" ] with
+          | Version -> true
+          | _ -> false) );
+    ( "help before subcommand word is root help",
+      help_contains [ "--help"; "exec" ]
+        "Usage: codex [OPTIONS] [PROMPT]"
+      && help_contains [ "-h" ]
+           "Usage: codex [OPTIONS] [PROMPT]" );
+    ( "oss local provider free value binds",
+      flag [ "--oss"; "--local-provider"; "bogus"; "hi" ]
+        "oss"
+      && one
+           [ "--oss"; "--local-provider"; "bogus"; "hi" ]
+           "oss_provider"
+         = Some "bogus" );
+    ( "unknown long equals strips value wording",
+      is_error_with [ "--bogus=1" ]
+        "error: unexpected argument '--bogus' found"
+      && is_error_with [ "--=x" ]
+           "error: unexpected argument '--' found" );
+    ( "completion default shell bash binds",
+      pos [ "completion" ] "shell" = Some "bash" );
+    ( "review base commit conflict wording",
+      is_error_with
+        [ "review"; "--base"; "main"; "--commit"; "abc" ]
+        "error: the argument '--base <BRANCH>' cannot \
+         be used with '--commit <SHA>'"
+      && is_error_with
+           [ "exec"; "review"; "--base"; "main";
+             "--commit"; "abc" ]
+           "error: the argument '--base <BRANCH>' cannot \
+            be used with '--commit <SHA>'" );
+    ( "exec review uncommitted prompt conflict wording",
+      is_error_with
+        [ "exec"; "review"; "--uncommitted"; "extra1" ]
+        "error: the argument '--uncommitted' cannot be \
+         used with '[PROMPT]'" );
+    ( "login both credential flags bind at parse",
+      flag
+        [ "login"; "--with-api-key"; "--with-access-token" ]
+        "with_api_key"
+      && flag
+           [ "login"; "--with-api-key";
+             "--with-access-token" ]
+           "with_access_token" );
+    ( "archive delete mcp get missing required wording",
+      is_error_with [ "archive" ] "<SESSION>"
+      && is_error_with [ "delete"; "--force" ] "<SESSION>"
+      && is_error_with [ "mcp"; "get" ] "<NAME>" );
+    ( "remote duplicate wording",
+      is_error_with
+        [ "--remote"; "ws://127.0.0.1:1"; "--remote";
+          "ws://127.0.0.1:2"; "hi" ]
+        "error: the argument '--remote <ADDR>' cannot be \
+         used multiple times" );
+    ( "config append multiple equals inside value",
+      all [ "-c"; "a=1"; "-c"; "b=2"; "hi" ]
+        "raw_overrides"
+      = [ "a=1"; "b=2" ]
+      && all [ "-c"; "a=b=c"; "hi" ] "raw_overrides"
+         = [ "a=b=c" ] );
+    ( "image comma delimiter splits empty segment errors",
+      all
+        [ "--image=a.png,b.png"; "--model"; "m1"; "hi" ]
+        "images"
+      = [ "a.png"; "b.png" ]
+      && all
+           [ "exec"; "--image=a.png,b.png"; "--model";
+             "m1"; "hi" ]
+           "images"
+         = [ "a.png"; "b.png" ]
+      && is_error_with [ "--image=,a.png"; "hi" ]
+           "error: a value is required for '--image \
+            <FILE>...' but none was supplied"
+      && is_error_with [ "exec"; "--image=a.png,"; "hi" ]
+           "error: a value is required for '--image \
+            <FILE>...' but none was supplied" );
+    ( "add dir append multiple binds",
+      all [ "--add-dir"; "/tmp"; "--add-dir"; "/var"; "hi" ]
+        "add_dir"
+      = [ "/tmp"; "/var" ] );
+    ( "enable append multiple accumulates",
+      all [ "--enable"; "x"; "--enable"; "y"; "hi" ]
+        "enable"
+      = [ "x"; "y" ] );
+    ( "skip git duplicate and yolo alias duplicate wording",
+      is_error_with
+        [ "exec"; "--skip-git-repo-check";
+          "--skip-git-repo-check"; "hi" ]
+        "error: the argument '--skip-git-repo-check' \
+         cannot be used multiple times"
+      && is_error_with [ "--yolo"; "--yolo"; "hi" ]
+           "error: the argument \
+            '--dangerously-bypass-approvals-and-sandbox' \
+            cannot be used multiple times" );
+    ( "resume session prompt and last session bind",
+      pos [ "resume"; "abc123"; "extra" ] "session_id"
+      = Some "abc123"
+      && pos [ "resume"; "abc123"; "extra" ] "prompt"
+         = Some "extra"
+      && flag [ "resume"; "--last"; "abc123" ] "last" );
+    ( "strict config before exec dispatch exec bind",
+      flag [ "--strict-config"; "exec"; "hi" ]
+        "strict_config"
+      && pos [ "--strict-config"; "exec"; "hi" ] "prompt"
+         = Some "hi"
+      && flag [ "exec"; "--strict-config"; "hi" ]
+           "strict_config" );
+    ( "color root unexpected exec binds",
+      is_error_with [ "--color"; "never"; "hi" ]
+        "error: unexpected argument '--color' found"
+      && one [ "exec"; "--color"; "never"; "hi" ] "color"
+         = Some "never" );
+    ( "doctor summary all and list json duplicate wording",
+      flag [ "doctor"; "--summary"; "--all" ] "summary"
+      && flag [ "doctor"; "--summary"; "--all" ] "all"
+      && is_error_with [ "mcp"; "list"; "--json"; "--json" ]
+           "error: the argument '--json' cannot be used \
+            multiple times"
+      && is_error_with
+           [ "plugin"; "list"; "--json"; "--json" ]
+           "error: the argument '--json' cannot be used \
+            multiple times"
+      && is_error_with [ "features"; "list"; "--json" ]
+           "error: unexpected argument '--json' found" );
+
   ]

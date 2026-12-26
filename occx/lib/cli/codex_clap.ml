@@ -2556,6 +2556,23 @@ let parse root argv =
             sm.command_path )
       | None -> (!occurrences, !positionals, path)
     in
+    (* clap positional default_value: an absent positional
+       with a default binds it (completion shell defaults
+       to bash); only the leaf command adds its own. *)
+    let positional_values =
+      if !sub_result <> None then positional_values
+      else
+        positional_values
+        @ List.filter_map
+            (fun p ->
+              match p.pdefault_value with
+              | Some d
+                when not (List.mem_assoc p.pid positional_values)
+                ->
+                  Some (p.pid, [ d ])
+              | _ -> None)
+            cmd.positionals
+    in
     (* validation only at the leaf command that owns the args; ancestor
        levels validate their own occurrences when no subcommand ran.
        When a subcommand ran, clap still validates globals/conflicts of
