@@ -635,7 +635,10 @@
   codex_transcription_residual_terminal_render
   codex_transcription_residual_transcript_history
   codex_transcription_residual_registry
-  codex_clock_thread_link_hint_checks))
+  codex_clock_thread_link_hint_checks
+  codex_chatwidget_slash_permission_state
+  codex_unit_test_chatwidget_slash_permission_census
+  codex_unit_test_chatwidget_slash_permission_checks))
 
 (executable
  (name codex_tui_selftest)

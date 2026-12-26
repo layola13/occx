@@ -9683,3 +9683,59 @@ verdicts registry this round; dune
 build -j 2, separate build dir).  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Unit-test surface sixth expansion (tui line, 2026-12-26)
+
+Main-path chunk after chatwidget composer submission:
+slash_commands 160 + permissions 54 = 214 of 7,407,
+classified in
+codex_unit_test_chatwidget_slash_permission_census:
+pure semantic 116, mock IO 10, render frame 26,
+snapshot golden 48, platform blocked 14 (windows
+sandbox arms, not fake-mapped on Linux).  Census alone
+does not reduce the residual.  Executable semantic pins
+this round: 72 in
+codex_unit_test_chatwidget_slash_permission_checks,
+fail-open first: disabled pets silent (typed + queued
+alias), side-conversation / review-mode / task-blocked
+dispatch rejected with verbatim messages, session-switch
+blocking (pending submission, unresumable busy),
+live-queue blocking (parent-owned, persistent turn,
+review draft images), queued slash submit classification
+(unknown info + continue, path-name literal, persistent
+unavailable, no-inline-args literal, service-tier) and
+the full queued drain table (continue set, modal/pending
+stop with status-view exception, cd/worktree/goal-side),
+local recall (recognized recorded, unrecognized not),
+ctrl-D modal gate, goal controls/objective/no-thread
+queue, usage availability messages + views, raw/pwd/rc/
+keymap/voice/mcp/pets/export/resume/rename inline arms
+with verbatim usage errors, archive/delete/logout
+confirmations, parent-owned compact, permission
+selection (unknown/disabled/auto-review rejected,
+ask/approve aliases, custom/server-only named, full
+access always confirms), popup order + empty catalog,
+preset matching, disabled-row navigation/shortcut,
+diff-profile local-daemon workspace matching and PR
+lookup skip.  Registered 488 -> 560, residual
+6,919 -> 6,847; no cross-track sums.  Rest of chunk
+stays frozen by census category or as unpinned pure
+semantic (persistent-mode catalog, copy-picker
+navigation/clipboard, rename suggestion race), not
+fake-cleared.  New production state machine
+codex_chatwidget_slash_permission_state (dispatch gates,
+queued drain, goal/usage/inline arms, permission
+selection/popup/preset, workspace permissions).
+True differences fixed (assertions not weakened):
+dispatch had no executable gate, queued slash had no
+drain table, inline arms had no usage-error surface,
+permission selection had no rejection path.  Journey
+criteria: empty/error states via goal/usage/mcp
+no-thread and invalid-arg pins, modal gate via ctrl-D
+and queued-drain modal stop; PTY spinner/overlay frame
+pins remain the first-expansion set, none re-counted.
+selftest 1108 checks ok (1034 baseline + 72 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.

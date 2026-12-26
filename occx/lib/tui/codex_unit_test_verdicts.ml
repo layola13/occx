@@ -711,3 +711,67 @@ let chatwidget_main_path_registry_pin =
   && List.length chatwidget_main_path_clusters = 5
   && registered_total_after_chatwidget_main_path = 488
   && residual_after_chatwidget_main_path = 6_919
+
+(* ---- sixth expansion: chatwidget slash + permissions
+   (tui line, 2026-12-26) ----
+   Census chunk = slash_commands 160 + permissions 54
+   = 214, classified in
+   codex_unit_test_chatwidget_slash_permission_census:
+   pure semantic 116, mock IO 10, render frame 26,
+   snapshot golden 48, platform blocked 14 (windows
+   sandbox arms, not fake-mapped on Linux).  Census alone
+   does not reduce the residual.  Executable pins this
+   round: 72 in
+   codex_unit_test_chatwidget_slash_permission_checks,
+   fail-open first: disabled pets silent, side/review/
+   task-blocked dispatch rejected, session-switch and
+   live-queue blocking, parent-owned compact, unknown/
+   disabled/auto-review permission rejection, full-access
+   always confirms, diff-profile only for a matching
+   local-daemon workspace, PR lookup skip under managed
+   network.  Snapshot/render entries pinned on wording/
+   state assertion only.  Registered 488 -> 560, residual
+   6,919 -> 6,847; no cross-track sums.  Rest of chunk
+   stays frozen by census category (copy-picker/clipboard
+   and terminal-capability mock IO, frame/golden format,
+   windows platform) or as unpinned pure semantic
+   (persistent-mode catalog, copy-picker navigation,
+   rename suggestion race), not fake-cleared.
+   True differences fixed (assertions not weakened):
+   dispatch had no executable gate (disabled-pets, side,
+   review and task-blocked commands resolved to actions),
+   queued slash had no drain table, goal/usage/raw/mcp/
+   keymap/pets inline arms had no verbatim usage-error
+   surface, and permission selection had no unknown/
+   disabled/auto-review rejection or popup ordering;
+   now transcribed in
+   codex_chatwidget_slash_permission_state.
+   ococ overlap registered only; no replacement. *)
+
+let chatwidget_slash_permission_clusters =
+  [ { upstream_file = "src/chatwidget/tests/slash_commands.rs";
+      upstream_tests = 52; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget slash permission";
+      note = "dispatch gates/queued drain/goal/usage fail-closed" };
+    { upstream_file = "src/chatwidget/tests/permissions.rs";
+      upstream_tests = 20; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget slash permission";
+      note = "unknown/disabled/auto-review rejected; full-access confirms" } ]
+
+let chatwidget_slash_permission_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_slash_permission_clusters
+
+let registered_total_after_chatwidget_slash_permission =
+  registered_total_after_chatwidget_main_path
+  + chatwidget_slash_permission_mapped_tests
+
+let residual_after_chatwidget_slash_permission =
+  upstream_denominator
+  - registered_total_after_chatwidget_slash_permission
+
+let chatwidget_slash_permission_registry_pin =
+  chatwidget_slash_permission_mapped_tests = 72
+  && List.length chatwidget_slash_permission_clusters = 2
+  && registered_total_after_chatwidget_slash_permission = 560
+  && residual_after_chatwidget_slash_permission = 6_847

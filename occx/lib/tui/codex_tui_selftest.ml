@@ -5269,4 +5269,12 @@ let () =
     Codex_unit_test_chatwidget_main_path_checks.all_pins;
   check "unit test verdicts chatwidget main path registry"
     Codex_unit_test_verdicts.chatwidget_main_path_registry_pin;
+  check "unit chatwidget slash permission census registry"
+    Codex_unit_test_chatwidget_slash_permission_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget slash permission " ^ name) ok)
+    Codex_unit_test_chatwidget_slash_permission_checks.all_pins;
+  check "unit test verdicts chatwidget slash permission registry"
+    Codex_unit_test_verdicts.chatwidget_slash_permission_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
