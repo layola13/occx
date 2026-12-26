@@ -1863,6 +1863,31 @@ unchanged 3,405 consistent / 14 blocked (0 conversions,
 0 real differences).  The unique-directory claim machinery
 and native windows/macOS arms stay behind these decisions.
 
+Deepening round 88 (blocked-arm re-audit + account/login/
+start decode production wiring; unit-test-surface dispatch):
+registration already complete (421 + 3,419 = 3,840, 0
+unregistered; denominator/exclusions unchanged, no
+cross-track sums).  Re-audited the 14 blocked entries per
+arm against upstream cfg provenance; all stay blocked (13
+windows / 1 macOS), none fake-converted, rescan criteria
+unchanged in the verdict registry (basis
+deepening66+...+88).  Next wiring layer: the login arms in
+`codex_appserver_account_login_decode_production_wiring_semantics.ml`
+-- internally-tagged LoginAccountParams strict decode
+(wrong-typed tag/credentials, chatgpt defaulted bools and
+appBrand enum, chatgptAuthTokens planType, bedrock
+providerId enum and sessionToken) before the policy/
+external-auth gates, auth.json writes and external-auth
+activation; thread/goal/get required threadId strict.
+Wired fail-closed in
+codex_appserver_account_marketplace_processors.ml and
+codex_processors.ml with resident negative probes.
+Generic-note modules stay 0, all 300 inventory modules
+stay Partial, census verdicts unchanged 3,405 consistent /
+14 blocked (0 conversions, 0 real differences).  The live
+OAuth/device-code network flow and native windows/macOS
+arms stay behind these decisions.
+
 Unit-test transcription (mcpServer/tool/call decode):
 McpServerToolCallParams + mcp_processor load_thread
 semantics in

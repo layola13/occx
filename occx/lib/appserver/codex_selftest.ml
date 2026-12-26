@@ -36044,6 +36044,150 @@ for line in sys.stdin:
       && any87 "already" dup_watch));
 
 
+  (* deepening round 88 (unit-test surface dispatch): 14
+     blocked arms re-audited unchanged (13 windows / 1 macOS);
+     account/login/start + thread/goal/get wired fail-closed
+     at decode with resident negative probes. *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_account_login_decode_production_wiring_semantics
+   in
+   let contains88 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any88 needle lines = List.exists (contains88 needle) lines in
+   let err88 = function Error message -> message | Ok _ -> "" in
+   check "deepening88 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 1);
+   check "negative probe login decode drops nothing"
+     (contains88 "expected a string"
+        (err88
+           (M.login_start_of_params
+              (J.Object [ ("type", J.Number "42") ])))
+      && contains88 "expected a boolean"
+           (err88
+              (M.login_start_of_params
+                 (J.Object
+                    [
+                      ("type", J.String "chatgpt");
+                      ("codexStreamlinedLogin", J.Null);
+                    ])))
+      && contains88 "unknown variant `bogus` for `appBrand`"
+           (err88
+              (M.login_start_of_params
+                 (J.Object
+                    [
+                      ("type", J.String "chatgpt");
+                      ("appBrand", J.String "bogus");
+                    ])))
+      && contains88 "unknown variant `bogus` for `providerId`"
+           (err88
+              (M.login_start_of_params
+                 (J.Object
+                    [
+                      ("type", J.String "amazonBedrock");
+                      ("apiKey", J.String "k88");
+                      ("region", J.String "us-east-1");
+                      ("providerId", J.String "bogus");
+                    ])))
+      && contains88 "expected a string"
+           (err88
+              (M.login_start_of_params
+                 (J.Object
+                    [
+                      ("type", J.String "amazonBedrockAccessKeys");
+                      ("accessKeyId", J.String "id88");
+                      ("secretAccessKey", J.String "s88");
+                      ("sessionToken", J.Number "42");
+                      ("region", J.String "us-east-1");
+                    ])))
+      && contains88 "missing field `chatgptAccountId`"
+           (err88
+              (M.login_start_of_params
+                 (J.Object
+                    [
+                      ("type", J.String "chatgptAuthTokens");
+                      ("accessToken", J.String "t88");
+                    ]))));
+   let home88 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest88-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home88 0o755 with Unix.Unix_error _ -> ());
+   let auth88 = Filename.concat home88 "auth.json" in
+   (try Unix.unlink auth88 with Unix.Unix_error _ -> ());
+   let store88 = Store.create () in
+   let ctx88 =
+     Proc.create_context ~store:store88 ~codex_home:home88
+       ~cwd:"/tmp" ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch88 wire params =
+     Proc.dispatch ctx88 (R.Integer_id 88L) wire (Some params)
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let bad_bedrock =
+     dispatch88 "account/login/start"
+       (J.Object
+          [
+            ("type", J.String "amazonBedrock");
+            ("apiKey", J.String "k88");
+            ("region", J.String "us-east-1");
+            ("providerId", J.String "bogus");
+          ])
+   in
+   let bad_keys =
+     dispatch88 "account/login/start"
+       (J.Object
+          [
+            ("type", J.String "amazonBedrockAccessKeys");
+            ("accessKeyId", J.String "id88");
+            ("secretAccessKey", J.String "s88");
+            ("sessionToken", J.Number "42");
+            ("region", J.String "us-east-1");
+          ])
+   in
+   check "negative probe login bedrock malformed writes no auth"
+     (any88 "unknown variant" bad_bedrock
+      && any88 "expected a string" bad_keys
+      && not (Sys.file_exists auth88));
+   let bad_tokens =
+     dispatch88 "account/login/start"
+       (J.Object
+          [
+            ("type", J.String "chatgptAuthTokens");
+            ("accessToken", J.String "t88");
+            ("chatgptAccountId", J.String "a88");
+            ("chatgptPlanType", J.Number "42");
+          ])
+   in
+   let good_apikey =
+     dispatch88 "account/login/start"
+       (J.Object
+          [
+            ("type", J.String "apiKey");
+            ("apiKey", J.String "k88");
+          ])
+   in
+   check "negative probe login malformed planType activates no external auth"
+     (any88 "expected a string" bad_tokens
+      && any88 {|"type":"apiKey"|} good_apikey);
+   let bad_goal_get =
+     dispatch88 "thread/goal/get"
+       (J.Object [ ("threadId", J.Number "42") ])
+   in
+   check "negative probe goal/get wrong-typed threadId rejects at decode"
+     (any88 "expected a string" bad_goal_get
+      && not (any88 "missing field" bad_goal_get)));
+
   (* unit-test transcription (appserver line):
      mcpServer/tool/call params (McpServerToolCallParams +
      mcp_processor load_thread) wired fail-closed at decode

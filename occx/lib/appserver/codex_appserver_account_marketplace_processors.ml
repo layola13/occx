@@ -61,6 +61,8 @@ module Account_wiring =
   Codex_appserver_account_plugin_thread_production_wiring_semantics
 module Turn_realtime_wiring =
   Codex_appserver_turn_realtime_verification_production_wiring_semantics
+module Login_decode_wiring =
+  Codex_appserver_account_login_decode_production_wiring_semantics
 
 (* ---------- shared helpers ---------- *)
 
@@ -1631,6 +1633,15 @@ let build_authorize_url ~issuer ~client_id ~redirect_uri ~challenge ~state
          params)
 
 let login_start env state params =
+  (* strict decode first (deepening88): the internally-tagged
+     LoginAccountParams enum rejects a wrong-typed tag,
+     credential, defaulted bool or enum field before the
+     policy/external-auth gates, any auth.json write or
+     external-auth activation, as serde decode precedes the
+     processor upstream. *)
+  match Login_decode_wiring.login_start_of_params params with
+  | Error message -> no_notify (invalid message)
+  | Ok _kind ->
   (* Managed/forced login policy gate (account_processor.rs):
      a disabled method rejects before any credential write or
      authorize URL, naming the surviving alternative. *)

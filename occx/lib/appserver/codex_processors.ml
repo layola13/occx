@@ -3926,7 +3926,13 @@ let dispatch ctx id wire raw_params =
                                         Store.goal_json thread.Store.id
                                           goal );
                                     ]))))))
-  | "thread/goal/get" ->
+  | "thread/goal/get" -> (
+      (* strict decode (deepening88): threadId required String
+         before load, as goal/clear already decoded; a
+         wrong-typed id is not "missing field". *)
+      match Queue_goal_wiring.required_string params "threadId" with
+      | Error message -> invalid id message
+      | Ok _thread_id ->
       with_thread ctx id params (fun thread ->
           if thread.Store.ephemeral then
             invalid id (ephemeral_goal_error thread)
@@ -3938,7 +3944,7 @@ let dispatch ctx id wire raw_params =
                    match thread.Store.goal with
                    | Some goal -> Store.goal_json thread.Store.id goal
                    | None -> J.Null );
-               ]))
+               ])))
   | "thread/goal/clear" -> (
       match Queue_goal_wiring.goal_clear_of_params params with
       | Error message -> invalid id message

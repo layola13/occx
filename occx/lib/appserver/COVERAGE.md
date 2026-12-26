@@ -8734,6 +8734,65 @@ one unrelated sigterm check flaked once and passed on rerun);
   -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/r86-appserver).
 
+## Deepening round 88 (account/login/start decode production wiring)
+
+- Dispatched as the unit-test-surface expansion round; the
+  registration is already complete (421 previously registered
+  + 3,419 census = 3,840 upstream tests, 0 unregistered), so
+  this round takes the next production-wiring layer and
+  numbers it 88 to keep the ledger monotonic.  No cross-track
+  sums; denominator/exclusions unchanged.
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 cases gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader).  All 14
+  stay blocked (13 windows / 1 macOS), none fake-converted;
+  per-arm rescan criteria remain in the verdict registry
+  (basis now deepening66+...+88): re-scan each arm on a
+  native windows/macOS host, convert only then.
+- Production wiring layer in
+  `codex_appserver_account_login_decode_production_wiring_semantics.ml`:
+  account/login/start answered fail-open at decode.  Fixed
+  in codex_appserver_account_marketplace_processors.ml
+  login_start: the internally-tagged LoginAccountParams
+  enum now decodes strictly before the managed-login policy
+  gate, the external-auth gate, any auth.json write or
+  external-auth activation -- wrong-typed `type`/credential
+  fields reject as type errors instead of missing, chatgpt
+  codexStreamlinedLogin/useHostedLoginSuccessPage are
+  serde-default bools (null rejects), appBrand is
+  codex|chatgpt, chatgptAuthTokens chatgptPlanType is
+  Option<String> (malformed no longer activates external
+  auth), amazonBedrock/amazonBedrockAccessKeys providerId
+  is amazon-bedrock|amazon-bedrock-runtime and sessionToken
+  Option<String> (malformed no longer writes auth.json with
+  the remaining credentials).  thread/goal/get likewise
+  decodes its required threadId strictly.  Approval-channel
+  decline/cancel split and no-channel rejection were
+  re-checked in the client approval channel / stdio
+  execution decision cores (already pinned, no change).
+  The live OAuth/device-code network flow and credential
+  persistence stay behind these decisions.  ococ overlap
+  (no app-server login surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 5 new deepening88 checks incl. production and
+  negative probes (blocked registry, login decode drops
+  nothing, bedrock malformed writes no auth, malformed
+  planType activates no external auth, goal/get
+  wrong-typed threadId); full appserver selftest 1645
+  checks, 0 failures (incl. the parallel mcp tool/call
+  unit-test layer landed in 0ff64f09) (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver88).
+
 ## Unit-test transcription (mcpServer/tool/call decode)
 
 - Transcribed semantic-1:1 from upstream
