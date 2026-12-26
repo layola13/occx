@@ -356,7 +356,10 @@ let provider_debug (p : model_provider_info) =
            timeout_ms: %Ld, refresh_interval_ms: %Ld, cwd: %s })"
           (T.rust_debug_string a.command)
           (String.concat ", " (List.map (fun _ -> "<redacted>") a.args))
-          a.timeout_ms a.refresh_interval_ms (opt_str a.cwd)
+          a.timeout_ms a.refresh_interval_ms
+          (match a.cwd with
+           | None -> "None"
+           | Some cwd -> T.rust_debug_string cwd)
   in
   let aws_debug = function
     | None -> "None"
@@ -388,26 +391,58 @@ let provider_debug (p : model_provider_info) =
      env_http_headers: %s, request_max_retries: %s, stream_max_retries: %s, \
      stream_idle_timeout_ms: %s, websocket_connect_timeout_ms: %s, \
      requires_openai_auth: %b, supports_websockets: %b, \
-     supports_standalone_web_search: %b }"
+     supports_standalone_web_search: %b, include_internal_metadata: %b }"
     (T.rust_debug_string p.name) (opt_str p.base_url) (opt_redacted p.model_catalog_url)
     (opt_redacted p.usage_url) (opt_str p.env_key)
     (opt_str p.env_key_instructions)
     (opt_redacted p.experimental_bearer_token)
     (auth_debug p.auth)
-    (match p.gateway_oauth with None -> "None" | Some _ -> "Some(<redacted>)")
+    (match p.gateway_oauth with
+      | None -> "None"
+      | Some config ->
+          let delivery =
+            match config with
+            | Oauth settings -> settings.delivery
+            | Export { delivery; _ } -> delivery
+          in
+          Printf.sprintf
+            "Some(GatewayOAuthConfig { delivery: %s, .. })"
+            (match delivery with
+             | Header { name; scheme } ->
+                 Printf.sprintf "Header { name: %s, scheme: %s }"
+                   (T.rust_debug_string name)
+                   (T.rust_debug_string scheme)
+             | Cookie { name } ->
+                 Printf.sprintf "Cookie { name: %s }"
+                   (T.rust_debug_string name)))
     (aws_debug p.aws) (opt_str p.project_id) (opt_str p.location)
     (opt_str p.credential_file)
     (match p.wire_api with Responses -> "Responses")
-    (match p.capabilities with
+(match p.capabilities with
     | None -> "None"
-    | Some _ -> "Some(ModelProviderCapabilities { .. })")
+    | Some caps ->
+        let opt_bool = function
+          | None -> "None"
+          | Some v -> Printf.sprintf "Some(%b)" v
+        in
+        Printf.sprintf
+          "Some(ModelProviderCapabilities { cyber_access_programs: %s, \
+           external_web_access: %s, remote_compaction: %s, \
+           tool_search_fallback: %b })"
+          (opt_bool caps.cyber_access_programs)
+          (opt_bool caps.external_web_access)
+          (match caps.remote_compaction with
+           | None -> "None"
+           | Some Unsupported -> "Some(Unsupported)"
+           | Some V2 -> "Some(V2)")
+          caps.tool_search_fallback)
     (map_redacted p.query_params) (map_redacted p.http_headers)
     (map_plain p.env_http_headers)
     (opt_i64 p.request_max_retries) (opt_i64 p.stream_max_retries)
     (opt_i64 p.stream_idle_timeout_ms)
     (opt_i64 p.websocket_connect_timeout_ms)
     p.requires_openai_auth p.supports_websockets
-    p.supports_standalone_web_search
+    p.supports_standalone_web_search p.include_internal_metadata
 
 (* field names in declaration order (deny_unknown_fields) *)
 let model_provider_field_names =
@@ -443,190 +478,335 @@ let model_provider_field_names =
 
 let ( let* ) = Result.bind
 
+(* Serde shape for the provider cluster (round 86 exact pin):
+   ModelProviderInfo / ModelProviderAwsAuthInfo /
+   CredentialExportConfig / AwsAuthRefreshConfig /
+   ModelProviderCapabilities carry only
+   #[schemars(deny_unknown_fields)] and protocol
+   ModelProviderAuthInfo likewise, so unknown keys are
+   ignored by serde even repeated or ill-typed (the
+   serde(skip) include_internal_metadata /
+   tool_search_fallback keys included) and their values
+   never decode.  Known fields decode in document order;
+   a duplicate known field errors before its second value
+   decodes, and an ill-typed first sighting errors first.
+   String / RedactedString / PathBuf / AbsolutePathBuf
+   fields accept a TOML datetime as its string spelling.
+   u64 fields reject negatives, NonZeroU64 timeouts reject
+   zero and negatives.  HashMap fields decode every
+   sighting, last wins.  WireApi's custom Deserialize goes
+   through String, so a non-string is "expected a string",
+   "chat" is the removal guidance and anything else an
+   unknown variant. *)
+
+let string_of_value = function
+  | T.String s -> Some s
+  | T.Datetime (s, _) -> Some s
+  | _ -> None
+
+let invalid_type_for_key key value expected =
+  Error
+    (Printf.sprintf "invalid type: %s, expected %s for key `%s`"
+       (T.unexpected value) expected key)
+
+let decode_string_value key value =
+  match string_of_value value with
+  | Some s -> Ok s
+  | None -> invalid_type_for_key key value "a string"
+
+let decode_bool_value key value =
+  match value with
+  | T.Boolean b -> Ok b
+  | v -> invalid_type_for_key key v "a boolean"
+
+let decode_u64_value key value =
+  match value with
+  | T.Integer i ->
+      if i < 0L then
+        Error
+          (Printf.sprintf
+             "invalid value: integer `%Ld`, expected u64 for key `%s`" i
+             key)
+      else Ok i
+  | v -> invalid_type_for_key key v "u64"
+
+let decode_nonzero_u64_value key value =
+  match value with
+  | T.Integer i ->
+      if i <= 0L then
+        Error
+          (Printf.sprintf
+             "invalid value: integer `%Ld`, expected a nonzero u64 for \
+              key `%s`"
+             i key)
+      else Ok i
+  | v -> invalid_type_for_key key v "a nonzero u64"
+
+let decode_string_list_value key value =
+  match value with
+  | T.Array xs ->
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | item :: rest -> (
+            match decode_string_value key item with
+            | Ok s -> go (s :: acc) rest
+            | Error _ as e -> e)
+      in
+      go [] xs
+  | v -> invalid_type_for_key key v "a sequence"
+
+let decode_string_map_value key value =
+  match value with
+  | T.Table entries ->
+      let rec go acc = function
+        | [] -> Ok acc
+        | (k, v) :: rest -> (
+            match string_of_value v with
+            | Some s ->
+                (* HashMap: every sighting decodes, last wins *)
+                let acc =
+                  if List.mem_assoc k acc then
+                    List.map
+                      (fun (k', v') -> if k' = k then (k, s) else (k', v'))
+                      acc
+                  else acc @ [ (k, s) ]
+                in
+                go acc rest
+            | None ->
+                Error
+                  (Printf.sprintf
+                     "invalid type: %s, expected a string for key \
+                      `%s.%s`"
+                     (T.unexpected v) key k))
+      in
+      go [] entries
+  | v -> invalid_type_for_key key v "a map"
+
+(* Plain struct walk: known fields decode in document order
+   through [handlers], unknown keys ignored without
+   decoding, duplicate known field errors before its
+   second value decodes. *)
+let decode_struct_entries entries handlers initial =
+  let rec go seen acc = function
+    | [] -> Ok acc
+    | (k, v) :: rest -> (
+        match List.assoc_opt k handlers with
+        | None -> go seen acc rest
+        | Some handler ->
+            if List.mem k seen then
+              Error (Printf.sprintf "duplicate field `%s`" k)
+            else (
+              match handler acc v with
+              | Ok acc -> go (k :: seen) acc rest
+              | Error _ as e -> e))
+  in
+  go [] initial entries
+
+let field decode apply acc value =
+  match decode value with
+  | Ok decoded -> Ok (apply acc decoded)
+  | Error _ as e -> e
+
 let opt_string raw key =
   match T.get key raw with
   | None -> Ok None
-  | Some (T.String s) -> Ok (Some s)
-  | Some v ->
-      Error
-        (Printf.sprintf "invalid type: %s, expected a string for key `%s`"
-           (T.unexpected v) key)
+  | Some v -> (
+      match decode_string_value key v with
+      | Ok s -> Ok (Some s)
+      | Error _ as e -> e)
 
-let opt_bool raw key =
-  match T.get key raw with
-  | None -> Ok None
-  | Some (T.Boolean b) -> Ok (Some b)
-  | Some v ->
-      Error
-        (Printf.sprintf "invalid type: %s, expected a boolean for key `%s`"
-           (T.unexpected v) key)
-
-let opt_int raw key =
-  match T.get key raw with
-  | None -> Ok None
-  | Some (T.Integer i) -> Ok (Some i)
-  | Some v ->
-      Error
-        (Printf.sprintf "invalid type: %s, expected u64 for key `%s`"
-           (T.unexpected v) key)
-
-let opt_string_map raw key =
-  match T.get key raw with
-  | None -> Ok None
-  | Some (T.Table entries) ->
-      let rec go acc = function
-        | [] -> Ok (Some (List.rev acc))
-        | (k, T.String s) :: rest -> go ((k, s) :: acc) rest
-        | (k, v) :: _ ->
-            Error
-              (Printf.sprintf
-                 "invalid type: %s, expected a string for key `%s.%s`"
-                 (T.unexpected v) key k)
+(* command / args / timeout_ms triple shared by
+   CredentialExportConfig and AwsAuthRefreshConfig *)
+let decode_command_config struct_name raw default_timeout =
+  match raw with
+  | T.Table entries ->
+      let* command, args, timeout_ms =
+        decode_struct_entries entries
+          [
+            ( "command",
+              field (decode_string_value "command")
+                (fun (_, args, timeout_ms) command ->
+                  (Some command, args, timeout_ms)) );
+            ( "args",
+              field (decode_string_list_value "args")
+                (fun (command, _, timeout_ms) args ->
+                  (command, args, timeout_ms)) );
+            ( "timeout_ms",
+              field (decode_nonzero_u64_value "timeout_ms")
+                (fun (command, args, _) timeout_ms ->
+                  (command, args, timeout_ms)) );
+          ]
+          (None, [], default_timeout)
       in
-      go [] entries
-  | Some v ->
+      (match command with
+       | None -> Error "missing field `command`"
+       | Some command -> Ok (command, args, timeout_ms))
+  | v ->
       Error
-        (Printf.sprintf "invalid type: %s, expected a map for key `%s`"
-           (T.unexpected v) key)
-
-let string_list raw key =
-  match T.get key raw with
-  | None -> Ok []
-  | Some (T.Array xs) ->
-      let rec go acc = function
-        | [] -> Ok (List.rev acc)
-        | T.String s :: rest -> go (s :: acc) rest
-        | v :: _ ->
-            Error
-              (Printf.sprintf
-                 "invalid type: %s, expected a string for key `%s`"
-                 (T.unexpected v) key)
-      in
-      go [] xs
-  | Some v ->
-      Error
-        (Printf.sprintf "invalid type: %s, expected a sequence for key `%s`"
-           (T.unexpected v) key)
+        (Printf.sprintf "invalid type: %s, expected struct %s"
+           (T.unexpected v) struct_name)
 
 let decode_credential_export raw default_timeout =
-  let* command = opt_string raw "command" in
-  let* args = string_list raw "args" in
-  let* timeout_ms = opt_int raw "timeout_ms" in
-  match command with
-  | None -> Error "missing field `command`"
-  | Some command ->
-      Ok
-        ({
-           command;
-           args;
-           timeout_ms = Option.value timeout_ms ~default:default_timeout;
-         }
-          : credential_export_config)
+  match decode_command_config "CredentialExportConfig" raw default_timeout with
+  | Ok (command, args, timeout_ms) ->
+      Ok ({ command; args; timeout_ms } : credential_export_config)
+  | Error _ as e -> e
 
-let decode_aws raw =
-  match T.get "aws" raw with
-  | None -> Ok None
-  | Some (T.Table _ as t) ->
-      let* profile = opt_string t "profile" in
-      let* region = opt_string t "region" in
-      let* credential_export =
-        match T.get "credential_export" t with
-        | None -> Ok None
-        | Some (T.Table _ as ce) ->
-            let* c =
-              decode_credential_export ce default_credential_export_timeout_ms
-            in
-            Ok (Some c)
-        | Some v ->
-            Error
-              (Printf.sprintf "invalid type: %s, expected struct \
-                               CredentialExportConfig" (T.unexpected v))
+let decode_aws_auth_refresh raw =
+  match
+    decode_command_config "AwsAuthRefreshConfig" raw
+      default_aws_auth_refresh_timeout_ms
+  with
+  | Ok (command, args, timeout_ms) ->
+      Ok ({ command; args; timeout_ms } : aws_auth_refresh_config)
+  | Error _ as e -> e
+
+let decode_aws_value value =
+  match value with
+  | T.Table entries ->
+      let* aws =
+        decode_struct_entries entries
+          [
+            ( "profile",
+              field (decode_string_value "profile")
+                (fun aws profile ->
+                  { aws with profile = Some profile }) );
+            ( "region",
+              field (decode_string_value "region") (fun aws region ->
+                  { aws with region = Some region }) );
+            ( "credential_export",
+              field
+                (fun v ->
+                  decode_credential_export v
+                    default_credential_export_timeout_ms)
+                (fun aws credential_export ->
+                  { aws with credential_export = Some credential_export })
+            );
+            ( "auth_refresh",
+              field decode_aws_auth_refresh (fun aws auth_refresh ->
+                  { aws with auth_refresh = Some auth_refresh }) );
+          ]
+          ({
+             profile = None;
+             region = None;
+             credential_export = None;
+             auth_refresh = None;
+           }
+            : model_provider_aws_auth_info)
       in
-      let* auth_refresh =
-        match T.get "auth_refresh" t with
-        | None -> Ok None
-        | Some (T.Table _ as ar) ->
-            let* c =
-              decode_credential_export ar default_aws_auth_refresh_timeout_ms
-            in
-            Ok
-              (Some
-                 ({
-                    command = c.command;
-                    args = c.args;
-                    timeout_ms = c.timeout_ms;
-                  }
-                   : aws_auth_refresh_config))
-        | Some v ->
-            Error
-              (Printf.sprintf "invalid type: %s, expected struct \
-                               AwsAuthRefreshConfig" (T.unexpected v))
-      in
-      Ok (Some ({ profile; region; credential_export; auth_refresh } : model_provider_aws_auth_info))
-  | Some v ->
+      Ok (Some aws)
+  | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
                          ModelProviderAwsAuthInfo" (T.unexpected v))
 
-let decode_auth raw =
-  match T.get "auth" raw with
+let decode_aws raw =
+  match T.get "aws" raw with
   | None -> Ok None
-  | Some (T.Table _ as t) ->
-      let* command = opt_string t "command" in
-      let* args = string_list t "args" in
-      let* timeout_ms = opt_int t "timeout_ms" in
-      let* refresh_interval_ms = opt_int t "refresh_interval_ms" in
-      let* cwd = opt_string t "cwd" in
+  | Some v -> decode_aws_value v
+
+let decode_auth_value value =
+  match value with
+  | T.Table entries ->
+      let* command, args, timeout_ms, refresh_interval_ms, cwd =
+        decode_struct_entries entries
+          [
+            ( "command",
+              field (decode_string_value "command")
+                (fun (_, args, timeout_ms, refresh_interval_ms, cwd)
+                     command ->
+                  (Some command, args, timeout_ms, refresh_interval_ms, cwd))
+            );
+            ( "args",
+              field (decode_string_list_value "args")
+                (fun (command, _, timeout_ms, refresh_interval_ms, cwd)
+                     args ->
+                  (command, args, timeout_ms, refresh_interval_ms, cwd)) );
+            ( "timeout_ms",
+              field (decode_nonzero_u64_value "timeout_ms")
+                (fun (command, args, _, refresh_interval_ms, cwd)
+                     timeout_ms ->
+                  (command, args, timeout_ms, refresh_interval_ms, cwd)) );
+            ( "refresh_interval_ms",
+              field (decode_u64_value "refresh_interval_ms")
+                (fun (command, args, timeout_ms, _, cwd)
+                     refresh_interval_ms ->
+                  (command, args, timeout_ms, refresh_interval_ms, cwd)) );
+            ( "cwd",
+              field (decode_string_value "cwd")
+                (fun (command, args, timeout_ms, refresh_interval_ms, _)
+                     cwd ->
+                  (command, args, timeout_ms, refresh_interval_ms, Some cwd))
+            );
+          ]
+          (None, [], 5_000L, 300_000L, None)
+      in
       (match command with
-      | None -> Error "missing field `command`"
-      | Some command ->
-          Ok
-            (Some
-               {
-                 command;
-                 args;
-                 timeout_ms = Option.value timeout_ms ~default:5_000L;
-                 refresh_interval_ms =
-                   Option.value refresh_interval_ms ~default:300_000L;
-                 cwd;
-               }))
-  | Some v ->
+       | None -> Error "missing field `command`"
+       | Some command ->
+           Ok
+             (Some
+                ({
+                   command;
+                   args;
+                   timeout_ms;
+                   refresh_interval_ms;
+                   cwd;
+                 }
+                  : model_provider_auth_info)))
+  | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
                          ModelProviderAuthInfo" (T.unexpected v))
 
-let decode_capabilities raw =
-  match T.get "capabilities" raw with
+let decode_auth raw =
+  match T.get "auth" raw with
   | None -> Ok None
-  | Some (T.Table _ as t) ->
-      let* cyber = opt_bool t "cyber_access_programs" in
-      let* external_web = opt_bool t "external_web_access" in
-      let* remote =
-        match T.get "remote_compaction" t with
-        | None -> Ok None
-        | Some (T.String "unsupported") -> Ok (Some Unsupported)
-        | Some (T.String "v2") -> Ok (Some V2)
-        | Some (T.String s) ->
-            Error
-              (Printf.sprintf
-                 "unknown variant `%s`, expected `unsupported` or `v2`" s)
-        | Some v ->
-            Error
-              (Printf.sprintf "invalid type: %s, expected enum \
-                               RemoteCompactionSupport" (T.unexpected v))
+  | Some v -> decode_auth_value v
+
+let decode_remote_compaction_value value =
+  match string_of_value value with
+  | Some "unsupported" -> Ok Unsupported
+  | Some "v2" -> Ok V2
+  | Some s ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected `unsupported` or `v2`" s)
+  | None ->
+      Error
+        (Printf.sprintf "invalid type: %s, expected enum \
+                         RemoteCompactionSupport" (T.unexpected value))
+
+let decode_capabilities_value value =
+  match value with
+  | T.Table entries ->
+      let* caps =
+        decode_struct_entries entries
+          [
+            ( "cyber_access_programs",
+              field (decode_bool_value "cyber_access_programs")
+                (fun caps v ->
+                  { caps with cyber_access_programs = Some v }) );
+            ( "external_web_access",
+              field (decode_bool_value "external_web_access")
+                (fun caps v ->
+                  { caps with external_web_access = Some v }) );
+            ( "remote_compaction",
+              field decode_remote_compaction_value (fun caps v ->
+                  { caps with remote_compaction = Some v }) );
+          ]
+          default_capabilities
       in
-      Ok
-        (Some
-           {
-             cyber_access_programs = cyber;
-             external_web_access = external_web;
-             remote_compaction = remote;
-             tool_search_fallback = false;
-           })
-  | Some v ->
+      Ok (Some caps)
+  | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct \
                          ModelProviderCapabilities" (T.unexpected v))
+
+let decode_capabilities raw =
+  match T.get "capabilities" raw with
+  | None -> Ok None
+  | Some v -> decode_capabilities_value v
 
 (* GatewayOAuthConfig (gateway_oauth.rs) is serde untagged with
    an expecting message: the OAuth settings variant
@@ -652,6 +832,8 @@ let decode_delivery_value = function
   | T.Table entries -> (
       let keys_ok allowed =
         List.for_all (fun (k, _) -> List.mem k allowed) entries
+        && List.length entries
+           = List.length (List.sort_uniq compare (List.map fst entries))
       in
       let name =
         match List.assoc_opt "name" entries with
@@ -683,6 +865,8 @@ let decode_openai_delivery_value = function
         List.for_all
           (fun (k, _) -> List.mem k [ "kind"; "name" ])
           entries
+        && List.length entries
+           = List.length (List.sort_uniq compare (List.map fst entries))
         && (match List.assoc_opt "kind" entries with
             | Some value -> gateway_string_value value = Some "header"
             | None -> false)
@@ -775,7 +959,11 @@ let decode_gateway_oauth raw =
   | None -> Ok None
   | Some (T.Table entries as t) ->
       let keys_ok allowed =
+        (* untagged deny_unknown_fields variants: a duplicated
+           key fails both variants, like an unknown key *)
         List.for_all (fun (k, _) -> List.mem k allowed) entries
+        && List.length entries
+           = List.length (List.sort_uniq compare (List.map fst entries))
       in
       let string_field key =
         match T.get key t with
@@ -926,98 +1114,87 @@ let decode_gateway_oauth raw =
         (Printf.sprintf "invalid type: %s, expected %s" (T.unexpected v)
            gateway_oauth_expecting)
 
+let decode_wire_api_value value =
+  (* custom Deserialize through String (model-provider-info) *)
+  match string_of_value value with
+  | Some s -> wire_api_of_string s
+  | None -> invalid_type_for_key "wire_api" value "a string"
+
+let decode_gateway_oauth_value value =
+  decode_gateway_oauth (T.Table [ ("gateway_oauth", value) ])
+
 let decode_provider raw =
   match raw with
   | T.Table entries ->
-      (* deny_unknown_fields *)
-      let unknown =
-        List.find_opt
-          (fun (k, _) ->
-            k <> "include_internal_metadata"
-            && not (List.mem k model_provider_field_names))
-          entries
+      let str key apply =
+        (key, field (decode_string_value key) apply)
       in
-      (match unknown with
-      | Some (k, _) ->
-          Error (Printf.sprintf "unknown field `%s`, expected one of %s" k
-                   (String.concat ", "
-                      (List.map (fun f -> "`" ^ f ^ "`")
-                         model_provider_field_names)))
-      | None ->
-          let* name = opt_string raw "name" in
-          let* base_url = opt_string raw "base_url" in
-          let* model_catalog_url = opt_string raw "model_catalog_url" in
-          let* usage_url = opt_string raw "usage_url" in
-          let* env_key = opt_string raw "env_key" in
-          let* env_key_instructions = opt_string raw "env_key_instructions" in
-          let* experimental_bearer_token =
-            opt_string raw "experimental_bearer_token"
-          in
-          let* auth = decode_auth raw in
-          let* gateway_oauth = decode_gateway_oauth raw in
-          let* aws = decode_aws raw in
-          let* project_id = opt_string raw "project_id" in
-          let* location = opt_string raw "location" in
-          let* credential_file = opt_string raw "credential_file" in
-          let* wire_api =
-            match T.get "wire_api" raw with
-            | None -> Ok Responses
-            | Some (T.String s) -> wire_api_of_string s
-            | Some v ->
-                Error
-                  (Printf.sprintf "invalid type: %s, expected enum WireApi"
-                     (T.unexpected v))
-          in
-          let* capabilities = decode_capabilities raw in
-          let* query_params = opt_string_map raw "query_params" in
-          let* http_headers = opt_string_map raw "http_headers" in
-          let* env_http_headers = opt_string_map raw "env_http_headers" in
-          let* request_max_retries = opt_int raw "request_max_retries" in
-          let* stream_max_retries = opt_int raw "stream_max_retries" in
-          let* stream_idle_timeout_ms =
-            opt_int raw "stream_idle_timeout_ms"
-          in
-          let* websocket_connect_timeout_ms =
-            opt_int raw "websocket_connect_timeout_ms"
-          in
-          let* requires_openai_auth = opt_bool raw "requires_openai_auth" in
-          let* supports_websockets = opt_bool raw "supports_websockets" in
-          let* supports_standalone_web_search =
-            opt_bool raw "supports_standalone_web_search"
-          in
-          Ok
-            {
-              name = Option.value name ~default:"";
-              base_url;
-              model_catalog_url;
-              usage_url;
-              env_key;
-              env_key_instructions;
-              experimental_bearer_token;
-              auth;
-              gateway_oauth;
-              aws;
-              project_id;
-              location;
-              credential_file;
-              wire_api;
-              capabilities;
-              query_params;
-              http_headers;
-              env_http_headers;
-              request_max_retries;
-              stream_max_retries;
-              stream_idle_timeout_ms;
-              websocket_connect_timeout_ms;
-              requires_openai_auth =
-                Option.value requires_openai_auth ~default:false;
-              supports_websockets =
-                Option.value supports_websockets ~default:false;
-              supports_standalone_web_search =
-                Option.value supports_standalone_web_search ~default:false;
-              include_internal_metadata = false;
-              raw;
-            })
+      let opt_str key apply =
+        str key (fun p v -> apply p (Some v))
+      in
+      let boolean key apply =
+        (key, field (decode_bool_value key) apply)
+      in
+      let u64 key apply =
+        (key, field (decode_u64_value key) (fun p v -> apply p (Some v)))
+      in
+      let string_map key apply =
+        ( key,
+          field (decode_string_map_value key) (fun p v -> apply p (Some v))
+        )
+      in
+      decode_struct_entries entries
+        [
+          str "name" (fun p name -> { p with name });
+          opt_str "base_url" (fun p base_url -> { p with base_url });
+          opt_str "model_catalog_url" (fun p model_catalog_url ->
+              { p with model_catalog_url });
+          opt_str "usage_url" (fun p usage_url -> { p with usage_url });
+          opt_str "env_key" (fun p env_key -> { p with env_key });
+          opt_str "env_key_instructions" (fun p env_key_instructions ->
+              { p with env_key_instructions });
+          opt_str "experimental_bearer_token"
+            (fun p experimental_bearer_token ->
+              { p with experimental_bearer_token });
+          ("auth", field decode_auth_value (fun p auth -> { p with auth }));
+          ( "gateway_oauth",
+            field decode_gateway_oauth_value (fun p gateway_oauth ->
+                { p with gateway_oauth }) );
+          ("aws", field decode_aws_value (fun p aws -> { p with aws }));
+          opt_str "project_id" (fun p project_id -> { p with project_id });
+          opt_str "location" (fun p location -> { p with location });
+          opt_str "credential_file" (fun p credential_file ->
+              { p with credential_file });
+          ( "wire_api",
+            field decode_wire_api_value (fun p wire_api ->
+                { p with wire_api }) );
+          ( "capabilities",
+            field decode_capabilities_value (fun p capabilities ->
+                { p with capabilities }) );
+          string_map "query_params" (fun p query_params ->
+              { p with query_params });
+          string_map "http_headers" (fun p http_headers ->
+              { p with http_headers });
+          string_map "env_http_headers" (fun p env_http_headers ->
+              { p with env_http_headers });
+          u64 "request_max_retries" (fun p request_max_retries ->
+              { p with request_max_retries });
+          u64 "stream_max_retries" (fun p stream_max_retries ->
+              { p with stream_max_retries });
+          u64 "stream_idle_timeout_ms" (fun p stream_idle_timeout_ms ->
+              { p with stream_idle_timeout_ms });
+          u64 "websocket_connect_timeout_ms"
+            (fun p websocket_connect_timeout_ms ->
+              { p with websocket_connect_timeout_ms });
+          boolean "requires_openai_auth" (fun p requires_openai_auth ->
+              { p with requires_openai_auth });
+          boolean "supports_websockets" (fun p supports_websockets ->
+              { p with supports_websockets });
+          boolean "supports_standalone_web_search"
+            (fun p supports_standalone_web_search ->
+              { p with supports_standalone_web_search });
+        ]
+        { default_provider with raw }
   | v ->
       Error
         (Printf.sprintf "invalid type: %s, expected struct ModelProviderInfo"
@@ -3338,9 +3515,20 @@ let provider_to_toml_value p =
   let string_map key = function
     | None -> []
     | Some entries ->
+        (* HashMap cannot carry a duplicate key: last wins *)
+        let deduped =
+          List.fold_left
+            (fun acc (k, v) ->
+              if List.mem_assoc k acc then
+                List.map
+                  (fun (k', v') -> if k' = k then (k, v) else (k', v'))
+                  acc
+              else acc @ [ (k, v) ])
+            [] entries
+        in
         [
           ( key,
-            T.Table (List.map (fun (k, v) -> (k, T.String v)) entries) );
+            T.Table (List.map (fun (k, v) -> (k, T.String v)) deduped) );
         ]
   in
   let delivery_value = function

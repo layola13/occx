@@ -121,7 +121,8 @@
   codex_config_realtime_tools_toml
   codex_config_agents_notice_toml
   codex_config_tui_auxiliary_toml
-  codex_config_tui_toml)
+  codex_config_tui_toml
+  codex_config_model_provider_toml)
  (libraries unix str))
 
 (test

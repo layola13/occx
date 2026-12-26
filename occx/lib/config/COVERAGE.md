@@ -11267,3 +11267,104 @@ blocked.  Long tail, honestly: duplicated-field behaviour
 inside nested structs not yet exact-pinned stays with
 their clusters; schemars shapes stay with the schema
 track.
+
+## Completeness deepening round 86 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched
+except one model-provider Debug expectation; counts from
+the test run below): the six unit-surface files register
+640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47);
+remaining unregistered 0, blocked 0.  Three new
+config_test check names (379 total).  One new semantic
+file (codex_config_model_provider_toml.ml, 249 lines).
+
+Cluster: model-provider-info/src/lib.rs
+ResidencyRequirement / WireApi / ModelProviderInfo /
+ModelProviderAwsAuthInfo / CredentialExportConfig /
+AwsAuthRefreshConfig, capabilities.rs
+ModelProviderCapabilities / RemoteCompactionSupport,
+protocol/src/config_types.rs ModelProviderAuthInfo typed
+serde surface (previously the hand-rolled decode_provider
+extraction plus the generic field-check wiring, with no
+exact enum / sub-struct bodies).  Exact pins in three new
+checks (~150 assertion arms: residency / wire_api /
+remote_compaction variants, bogus / case / datetime
+unknown-variant wordings, derive vs custom-String
+non-string wordings, Defaults and Display; credential
+export / auth refresh / auth defaults incl. zero refresh,
+missing command after present-field errors, NonZeroU64
+zero / negative and u64 negative wordings, datetime
+command / args / cwd spellings, unknown keys ignored
+repeated and ill-typed, duplicated known fields at every
+struct before the second value with ill-typed-first
+precedence, shape wordings naming each struct incl.
+AwsAuthRefreshConfig; provider empty = derived Default,
+skip key ignored, full table with datetime base_url /
+credential_file and HashMap last-wins, duplicated fields
+across the 25-field table, document-order precedence,
+map element / shape and wire_api chat / non-string
+wordings, gateway duplicated key swallowed into the
+untagged expecting wording; encode declaration order
+with None skipping, skip fields never encoding,
+hand-built map duplicates last-wins, decode/encode
+round-trip; derived Debug incl. redacted args,
+capabilities exact, gateway delivery-only form and
+include_internal_metadata; wiring through Ty.decode for
+the valid full document, per-level duplicate paths,
+remote_compaction datetime / non-string, auth_refresh
+struct name, missing / nonzero / negative paths, gateway
+duplicate, map last-wins extraction and duplicated
+provider id last-wins with every sighting decoded).
+
+Production fixes from the deepened pins: decode_provider
+rejected unknown fields (schemars-only deny upstream;
+include_internal_metadata excepted by name) and extracted
+every known field first-wins, so a duplicated name /
+base_url / auth / aws / wire_api sighting was silently
+dropped; the same first-wins applied inside auth / aws /
+credential_export / auth_refresh / capabilities and in
+the Ty.decode wiring checks at every level.  Datetime
+string spellings were rejected for provider / sub-struct
+String fields, args elements, map values, credential_file
+and auth cwd; negative u64 retries / refresh and zero /
+negative NonZeroU64 timeouts decoded silently; wire_api
+worded a non-string as "expected enum WireApi" instead of
+the custom String deserialize wording; the wiring
+remote_compaction arm worded datetime / non-string as
+unit-variant instead of derive-enum; auth_refresh shape
+errors named CredentialExportConfig; string maps and the
+model_providers map kept duplicate keys (both sightings,
+first-wins extraction) instead of HashMap last-wins with
+every sighting decoded; a duplicated gateway_oauth key
+decoded first-wins instead of failing both untagged
+variants; provider Debug omitted
+include_internal_metadata and placeholder-rendered
+capabilities and gateway_oauth, and auth cwd Debug
+wrapped the path in Some.  The typed enum / sub-struct
+decode/encode/Debug/Default bodies had no exact bodies;
+all added in the new file with upstream semantics,
+reusing the Codex_config_model_provider types and the
+fixed decoders.  Two round-34 pins and one
+unknown-field pin updated to the upstream semantics.
+
+ococ overlap registration (registration only, no
+linking): ococ has no model-provider config-TOML struct
+surface.  Nothing verified to reuse.  No reuse was
+available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 379, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered, 0
+blocked.  Long tail, honestly: auth cwd keeps its path
+spelling here (None = the default AbsolutePathBuf);
+resolution against the defining config's base stays with
+the consumer, as does its Debug when absent; gateway
+delivery duplicate-field wording inside the internally
+tagged delivery table and the requirements-validator
+model_providers duplicate arms stay with their own pins;
+HashMap order is insertion order here as it is not
+observable upstream; schemars shapes stay with the
+schema track.

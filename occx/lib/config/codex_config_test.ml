@@ -502,10 +502,10 @@ code_mode = { enabled = true }
     | Error e -> failwith e
   in
   check "provider retry cap" (Prov.request_max_retries provider = 100L);
-  check "provider unknown field rejected"
+  check "provider unknown field ignored (schemars-only deny, round86)"
     (match Prov.decode_provider (parse_exn "bogus = 1\n") with
-    | Error _ -> true
-    | Ok _ -> false);
+    | Ok _ -> true
+    | Error _ -> false);
   check "aws+env_key conflict wording"
     (match
        Prov.decode_provider
@@ -5964,14 +5964,14 @@ all "inv" (fun src -> err src = gateway_err)
            "invalid type: string \"x\", expected struct \
             ModelProviderCapabilities" );
          ( "wire_api = 7\n",
-           "invalid type: integer `7`, expected enum WireApi" );
+           "invalid type: integer `7`, expected a string for key \
+            `wire_api`" );
          ( "gateway_oauth = true\n",
            "invalid type: boolean `true`, expected choose one gateway \
             credential source: credential_export or OAuth settings \
             (authorization_url, token_url, and client_id)" );
-         ( "name = 1979-05-27\n",
-           "invalid type: string \"1979-05-27\", expected a string for key \
-            `name`" );
+         ( "name = []\n",
+           "invalid type: sequence, expected a string for key `name`" );
          ( "base_url = 2.5\n",
            "invalid type: floating point `2.5`, expected a string for key \
             `base_url`" );
@@ -27579,6 +27579,719 @@ all "inv" (fun src -> err src = gateway_err)
             ("features", tbl []);
             ("future", T.Boolean true);
           ]);
+
+  check "round86 model provider enums and substructs exact"
+    (let module Mp = Codex_config.Codex_config_model_provider_toml in
+     let tbl entries = T.Table entries in
+     let s v = T.String v in
+     let dt v = T.Datetime (v, T.Local_date) in
+     (* ResidencyRequirement: derive, lowercase, single variant *)
+     Mp.decode_residency_requirement (s "us") = Ok Prov.Us
+     && Mp.residency_requirement_to_string Prov.Us = "us"
+     && Mp.residency_requirement_debug Prov.Us = "Us"
+     && Mp.decode_residency_requirement (s "eu")
+        = Error "unknown variant `eu`, expected `us`"
+     && Mp.decode_residency_requirement (s "Us")
+        = Error "unknown variant `Us`, expected `us`"
+     && Mp.decode_residency_requirement (dt "2026-01-01")
+        = Error "unknown variant `2026-01-01`, expected `us`"
+     && Mp.decode_residency_requirement (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected enum \
+             ResidencyRequirement"
+     && Mp.decode_residency_requirement (T.Boolean true)
+        = Error
+            "invalid type: boolean `true`, expected enum \
+             ResidencyRequirement"
+     (* WireApi: custom String deserialize *)
+     && Mp.decode_wire_api (s "responses") = Ok Prov.Responses
+     && Mp.encode_wire_api Prov.Responses = s "responses"
+     && Mp.wire_api_debug Prov.Responses = "Responses"
+     && Mp.default_wire_api = Prov.Responses
+     && Mp.wire_api_display Prov.Responses = "responses"
+     && Mp.decode_wire_api (s "chat") = Error Prov.chat_wire_api_removed_error
+     && Mp.decode_wire_api (s "bogus")
+        = Error "unknown variant `bogus`, expected `responses`"
+     && Mp.decode_wire_api (dt "2026-01-01")
+        = Error "unknown variant `2026-01-01`, expected `responses`"
+     && Mp.decode_wire_api (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected a string for key \
+             `wire_api`"
+     && Mp.decode_wire_api (T.Boolean true)
+        = Error
+            "invalid type: boolean `true`, expected a string for key \
+             `wire_api`"
+     && Mp.decode_wire_api (tbl [])
+        = Error "invalid type: map, expected a string for key `wire_api`"
+     (* RemoteCompactionSupport: derive snake_case *)
+     && Mp.decode_remote_compaction (s "unsupported") = Ok Prov.Unsupported
+     && Mp.decode_remote_compaction (s "v2") = Ok Prov.V2
+     && Mp.encode_remote_compaction Prov.Unsupported = s "unsupported"
+     && Mp.encode_remote_compaction Prov.V2 = s "v2"
+     && Mp.remote_compaction_debug Prov.Unsupported = "Unsupported"
+     && Mp.remote_compaction_debug Prov.V2 = "V2"
+     && Mp.decode_remote_compaction (s "V2")
+        = Error "unknown variant `V2`, expected `unsupported` or `v2`"
+     && Mp.decode_remote_compaction (dt "2026-01-01")
+        = Error
+            "unknown variant `2026-01-01`, expected `unsupported` or `v2`"
+     && Mp.decode_remote_compaction (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected enum \
+             RemoteCompactionSupport"
+     (* CredentialExportConfig / AwsAuthRefreshConfig defaults,
+        required command, NonZeroU64, unknown ignored, duplicate *)
+     && Mp.decode_credential_export (tbl [ ("command", s "aws") ])
+        = Ok
+            ({
+               command = "aws";
+               args = [];
+               timeout_ms = 30_000L;
+             }
+              : Prov.credential_export_config)
+     && Mp.decode_aws_auth_refresh (tbl [ ("command", s "aws") ])
+        = Ok
+            ({
+               command = "aws";
+               args = [];
+               timeout_ms = 300_000L;
+             }
+              : Prov.aws_auth_refresh_config)
+     && Mp.decode_credential_export (tbl [])
+        = Error "missing field `command`"
+     && Mp.decode_credential_export
+          (tbl [ ("args", T.Array [ T.Integer 1L ]) ])
+        = Error
+            "invalid type: integer `1`, expected a string for key `args`"
+     && Mp.decode_credential_export
+          (tbl [ ("command", s "aws"); ("timeout_ms", T.Integer 0L) ])
+        = Error
+            "invalid value: integer `0`, expected a nonzero u64 for key \
+             `timeout_ms`"
+     && Mp.decode_credential_export
+          (tbl [ ("command", s "aws"); ("timeout_ms", T.Integer (-5L)) ])
+        = Error
+            "invalid value: integer `-5`, expected a nonzero u64 for key \
+             `timeout_ms`"
+     && Mp.decode_credential_export
+          (tbl [ ("command", s "aws"); ("timeout_ms", s "x") ])
+        = Error
+            "invalid type: string \"x\", expected a nonzero u64 for key \
+             `timeout_ms`"
+     && Mp.decode_credential_export
+          (tbl
+             [
+               ("command", dt "2026-01-01");
+               ("args", T.Array [ dt "2026-01-02"; s "a" ]);
+               ("future", T.Float 1.5);
+               ("future", T.Integer 1L);
+             ])
+        = Ok
+            ({
+               command = "2026-01-01";
+               args = [ "2026-01-02"; "a" ];
+               timeout_ms = 30_000L;
+             }
+              : Prov.credential_export_config)
+     && Mp.decode_credential_export
+          (tbl [ ("command", s "a"); ("command", T.Integer 1L) ])
+        = Error "duplicate field `command`"
+     && Mp.decode_credential_export
+          (tbl [ ("command", T.Integer 1L); ("command", s "a") ])
+        = Error
+            "invalid type: integer `1`, expected a string for key \
+             `command`"
+     && Mp.decode_credential_export (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected struct \
+             CredentialExportConfig"
+     && Mp.decode_aws_auth_refresh (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected struct \
+             AwsAuthRefreshConfig"
+     (* ModelProviderAuthInfo defaults incl zero refresh *)
+     && Mp.decode_auth (tbl [ ("command", s "cmd") ])
+        = Ok
+            ({
+               command = "cmd";
+               args = [];
+               timeout_ms = 5_000L;
+               refresh_interval_ms = 300_000L;
+               cwd = None;
+             }
+              : Prov.model_provider_auth_info)
+     && (match
+           Mp.decode_auth
+             (tbl
+                [
+                  ("command", s "cmd");
+                  ("refresh_interval_ms", T.Integer 0L);
+                  ("cwd", dt "2026-01-01");
+                ])
+         with
+         | Ok auth ->
+             auth.refresh_interval_ms = 0L && auth.cwd = Some "2026-01-01"
+         | Error _ -> false)
+     && Mp.decode_auth
+          (tbl [ ("command", s "cmd"); ("timeout_ms", T.Integer 0L) ])
+        = Error
+            "invalid value: integer `0`, expected a nonzero u64 for key \
+             `timeout_ms`"
+     && Mp.decode_auth
+          (tbl
+             [ ("command", s "cmd"); ("refresh_interval_ms", T.Integer (-1L)) ])
+        = Error
+            "invalid value: integer `-1`, expected u64 for key \
+             `refresh_interval_ms`"
+     && Mp.decode_auth (tbl [ ("command", s "a"); ("command", s "b") ])
+        = Error "duplicate field `command`"
+     && Mp.decode_auth (tbl [])
+        = Error "missing field `command`"
+     && Mp.decode_auth (s "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             ModelProviderAuthInfo"
+     (* Aws / capabilities empty, full, duplicate, shape *)
+     && Mp.decode_aws (tbl [])
+        = Ok
+            ({
+               profile = None;
+               region = None;
+               credential_export = None;
+               auth_refresh = None;
+             }
+              : Prov.model_provider_aws_auth_info)
+     && Mp.decode_capabilities (tbl []) = Ok Prov.default_capabilities
+     && Mp.decode_capabilities
+          (tbl
+             [
+               ("cyber_access_programs", T.Boolean true);
+               ("remote_compaction", s "v2");
+               ("tool_search_fallback", T.Boolean true);
+               ("future", T.Integer 1L);
+             ])
+        = Ok
+            {
+              Prov.default_capabilities with
+              cyber_access_programs = Some true;
+              remote_compaction = Some Prov.V2;
+            }
+     && Mp.decode_capabilities
+          (tbl
+             [
+               ("cyber_access_programs", T.Boolean true);
+               ("cyber_access_programs", T.Boolean false);
+             ])
+        = Error "duplicate field `cyber_access_programs`"
+     && Mp.decode_aws
+          (tbl [ ("profile", s "p"); ("profile", s "q") ])
+        = Error "duplicate field `profile`"
+     && Mp.decode_aws (T.Boolean true)
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             ModelProviderAwsAuthInfo"
+     && Mp.decode_capabilities (T.Boolean true)
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             ModelProviderCapabilities"
+     (* encode declaration order / None skipping / round-trip *)
+     && Mp.encode_credential_export
+          { command = "aws"; args = [ "a" ]; timeout_ms = 7L }
+        = tbl
+            [
+              ("command", s "aws");
+              ("args", T.Array [ s "a" ]);
+              ("timeout_ms", T.Integer 7L);
+            ]
+     && Mp.encode_aws
+          {
+            profile = None;
+            region = Some "us";
+            credential_export = None;
+            auth_refresh = None;
+          }
+        = tbl [ ("region", s "us") ]
+     && Mp.encode_capabilities Prov.default_capabilities = tbl []
+     && (match
+           Mp.decode_auth
+             (Mp.encode_auth
+                {
+                  command = "cmd";
+                  args = [ "a" ];
+                  timeout_ms = 7L;
+                  refresh_interval_ms = 0L;
+                  cwd = Some "/tmp";
+                })
+         with
+         | Ok auth ->
+             auth.command = "cmd" && auth.cwd = Some "/tmp"
+             && auth.refresh_interval_ms = 0L
+         | Error _ -> false)
+     (* derived Debug, redacted args *)
+     && Mp.credential_export_debug
+          { command = "aws"; args = [ "secret" ]; timeout_ms = 7L }
+        = "CredentialExportConfig { command: \"aws\", args: [<redacted>], \
+           timeout_ms: 7 }"
+     && Mp.aws_auth_refresh_debug
+          { command = "aws"; args = []; timeout_ms = 7L }
+        = "AwsAuthRefreshConfig { command: \"aws\", args: [], timeout_ms: \
+           7 }"
+     && Mp.capabilities_debug
+          {
+            cyber_access_programs = Some true;
+            external_web_access = None;
+            remote_compaction = Some Prov.V2;
+            tool_search_fallback = false;
+          }
+        = "ModelProviderCapabilities { cyber_access_programs: Some(true), \
+           external_web_access: None, remote_compaction: Some(V2), \
+           tool_search_fallback: false }"
+     && Mp.auth_debug
+          {
+            command = "cmd";
+            args = [ "secret" ];
+            timeout_ms = 7L;
+            refresh_interval_ms = 0L;
+            cwd = Some "/tmp";
+          }
+        = "ModelProviderAuthInfo { command: \"cmd\", args: [<redacted>], \
+           timeout_ms: 7, refresh_interval_ms: 0, cwd: \"/tmp\" }");
+  check "round86 model provider info decode encode debug exact"
+    (let module Mp = Codex_config.Codex_config_model_provider_toml in
+     let tbl entries = T.Table entries in
+     let s v = T.String v in
+     let dt v = T.Datetime (v, T.Local_date) in
+     let dec entries = Mp.decode_provider (tbl entries) in
+     (* empty table is the derived Default; unknown and skip
+        keys ignored repeated and ill-typed *)
+     (match dec [] with
+      | Ok p -> p.name = "" && p.wire_api = Prov.Responses && p.auth = None
+      | Error _ -> false)
+     && (match
+           dec
+             [
+               ("future", T.Integer 1L);
+               ("future", T.Float 1.5);
+               ("include_internal_metadata", T.Boolean true);
+               ("name", s "x");
+             ]
+         with
+         | Ok p -> p.name = "x" && not p.include_internal_metadata
+         | Error _ -> false)
+     (* full table incl datetime spellings and map last-wins *)
+     && (match
+           dec
+             [
+               ("name", s "x");
+               ("base_url", dt "2026-01-01");
+               ("credential_file", dt "2026-01-02");
+               ("wire_api", s "responses");
+               ("query_params", tbl [ ("a", s "1"); ("a", s "2"); ("b", dt "2026-01-03") ]);
+               ("request_max_retries", T.Integer 0L);
+               ("requires_openai_auth", T.Boolean true);
+               ("capabilities", tbl [ ("remote_compaction", s "unsupported") ]);
+               ("aws", tbl [ ("region", s "us") ]);
+             ]
+         with
+         | Ok p ->
+             p.base_url = Some "2026-01-01"
+             && p.credential_file = Some "2026-01-02"
+             && p.query_params
+                = Some [ ("a", "2"); ("b", "2026-01-03") ]
+             && p.request_max_retries = Some 0L
+             && p.requires_openai_auth
+         | Error _ -> false)
+     (* every known field duplicated is duplicate-field before
+        the second (ill-typed) value; ill-typed first wins *)
+     && List.for_all
+          (fun field ->
+            dec [ (field, s "x"); (field, T.Float 1.5) ]
+            = Error (Printf.sprintf "duplicate field `%s`" field)
+            || field = "auth" || field = "gateway_oauth" || field = "aws"
+            || field = "capabilities" || field = "wire_api"
+            || List.mem field
+                 [
+                   "query_params"; "http_headers"; "env_http_headers";
+                   "request_max_retries"; "stream_max_retries";
+                   "stream_idle_timeout_ms";
+                   "websocket_connect_timeout_ms";
+                   "requires_openai_auth"; "supports_websockets";
+                   "supports_standalone_web_search";
+                 ])
+          Prov.model_provider_field_names
+     && dec [ ("name", s "a"); ("name", s "b") ]
+        = Error "duplicate field `name`"
+     && dec [ ("base_url", s "a"); ("base_url", s "b") ]
+        = Error "duplicate field `base_url`"
+     && dec [ ("wire_api", s "responses"); ("wire_api", s "chat") ]
+        = Error "duplicate field `wire_api`"
+     && dec [ ("auth", tbl [ ("command", s "c") ]); ("auth", T.Integer 1L) ]
+        = Error "duplicate field `auth`"
+     && dec [ ("aws", tbl []); ("aws", tbl []) ]
+        = Error "duplicate field `aws`"
+     && dec [ ("capabilities", tbl []); ("capabilities", tbl []) ]
+        = Error "duplicate field `capabilities`"
+     && dec
+          [
+            ( "gateway_oauth",
+              tbl [ ("credential_export", tbl [ ("command", s "c") ]) ] );
+            ("gateway_oauth", tbl []);
+          ]
+        = Error "duplicate field `gateway_oauth`"
+     && dec [ ("query_params", tbl []); ("query_params", tbl []) ]
+        = Error "duplicate field `query_params`"
+     && dec
+          [ ("request_max_retries", T.Integer 1L);
+            ("request_max_retries", T.Integer 2L) ]
+        = Error "duplicate field `request_max_retries`"
+     && dec
+          [ ("requires_openai_auth", T.Boolean true);
+            ("requires_openai_auth", T.Boolean false) ]
+        = Error "duplicate field `requires_openai_auth`"
+     && dec [ ("name", T.Integer 1L); ("name", s "x") ]
+        = Error
+            "invalid type: integer `1`, expected a string for key `name`"
+     (* document order: earlier ill-typed beats later duplicate
+        and vice versa *)
+     && dec
+          [
+            ("requires_openai_auth", s "x");
+            ("name", s "a");
+            ("name", s "b");
+          ]
+        = Error
+            "invalid type: string \"x\", expected a boolean for key \
+             `requires_openai_auth`"
+     && dec
+          [
+            ("name", s "a");
+            ("name", s "b");
+            ("requires_openai_auth", s "x");
+          ]
+        = Error "duplicate field `name`"
+     (* u64 / map / wire / shape wordings *)
+     && dec [ ("stream_max_retries", T.Integer (-1L)) ]
+        = Error
+            "invalid value: integer `-1`, expected u64 for key \
+             `stream_max_retries`"
+     && dec [ ("query_params", tbl [ ("a", T.Integer 1L) ]) ]
+        = Error
+            "invalid type: integer `1`, expected a string for key \
+             `query_params.a`"
+     && dec [ ("query_params", tbl [ ("a", s "1"); ("a", T.Integer 1L) ]) ]
+        = Error
+            "invalid type: integer `1`, expected a string for key \
+             `query_params.a`"
+     && dec [ ("http_headers", s "x") ]
+        = Error
+            "invalid type: string \"x\", expected a map for key \
+             `http_headers`"
+     && dec [ ("wire_api", T.Integer 1L) ]
+        = Error
+            "invalid type: integer `1`, expected a string for key \
+             `wire_api`"
+     && dec [ ("wire_api", s "chat") ]
+        = Error Prov.chat_wire_api_removed_error
+     && Mp.decode_provider (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected struct ModelProviderInfo"
+     (* gateway duplicate key fails both untagged variants *)
+     && dec
+          [
+            ( "gateway_oauth",
+              tbl
+                [
+                  ("authorization_url", s "https://a");
+                  ("authorization_url", s "https://b");
+                  ("token_url", s "https://t");
+                  ("client_id", s "id");
+                ] );
+          ]
+        = Error Prov.gateway_oauth_expecting
+     (* encode: declaration order, None skipping, skip field
+        never encodes, hand-built map duplicate last wins *)
+     && (match dec [ ("name", s "x") ] with
+         | Ok p ->
+             Mp.encode_provider p
+             = tbl
+                 [
+                   ("name", s "x");
+                   ("wire_api", s "responses");
+                   ("requires_openai_auth", T.Boolean false);
+                   ("supports_websockets", T.Boolean false);
+                   ("supports_standalone_web_search", T.Boolean false);
+                 ]
+         | Error _ -> false)
+     && (let p =
+           {
+             Prov.default_provider with
+             name = "x";
+             include_internal_metadata = true;
+             query_params = Some [ ("a", "1"); ("a", "2") ];
+           }
+         in
+         match T.get "query_params" (Mp.encode_provider p) with
+         | Some (T.Table entries) -> entries = [ ("a", s "2") ]
+         | _ -> false)
+     && (match dec [ ("name", s "x"); ("base_url", s "https://e") ] with
+         | Ok p -> (
+             match Mp.decode_provider (Mp.encode_provider p) with
+             | Ok q -> q.name = "x" && q.base_url = Some "https://e"
+             | Error _ -> false)
+         | Error _ -> false)
+     (* derived Debug incl include_internal_metadata, gateway
+        delivery-only form, capabilities exact *)
+     && Mp.provider_debug Prov.default_provider
+        = "ModelProviderInfo { name: \"\", base_url: None, \
+           model_catalog_url: None, usage_url: None, env_key: None, \
+           env_key_instructions: None, experimental_bearer_token: None, \
+           auth: None, gateway_oauth: None, aws: None, project_id: None, \
+           location: None, credential_file: None, wire_api: Responses, \
+           capabilities: None, query_params: None, http_headers: None, \
+           env_http_headers: None, request_max_retries: None, \
+           stream_max_retries: None, stream_idle_timeout_ms: None, \
+           websocket_connect_timeout_ms: None, requires_openai_auth: \
+           false, supports_websockets: false, \
+           supports_standalone_web_search: false, \
+           include_internal_metadata: false }"
+     && (match
+           dec
+             [
+               ("name", s "x");
+               ( "gateway_oauth",
+                 tbl [ ("credential_export", tbl [ ("command", s "c") ]) ] );
+               ( "capabilities",
+                 tbl [ ("remote_compaction", s "v2") ] );
+             ]
+         with
+         | Ok p ->
+             let dbg = Mp.provider_debug p in
+             let contains needle =
+               let rec go i =
+                 i + String.length needle <= String.length dbg
+                 && (String.sub dbg i (String.length needle) = needle
+                     || go (i + 1))
+               in
+               go 0
+             in
+             contains
+               "gateway_oauth: Some(GatewayOAuthConfig { delivery: \
+                Header { name: \"Authorization\", scheme: \"Bearer\" }, \
+                .. })"
+             && contains
+                  "capabilities: Some(ModelProviderCapabilities { \
+                   cyber_access_programs: None, external_web_access: \
+                   None, remote_compaction: Some(V2), \
+                   tool_search_fallback: false })"
+         | Error _ -> false));
+  check "round86 model provider wiring through config decode"
+    (let tbl entries = T.Table entries in
+     let s v = T.String v in
+     let dt v = T.Datetime (v, T.Local_date) in
+     let err_of entries =
+       match Ty.decode (tbl entries) with
+       | Error e -> Some (e.Ty.path, e.Ty.message)
+       | Ok _ -> None
+     in
+     let provider entries =
+       [ ("model_providers", tbl [ ("x", tbl entries) ]) ]
+     in
+     let ok entries =
+       match Ty.decode (tbl entries) with Ok _ -> true | Error _ -> false
+     in
+     (* valid full document; unknown / skip keys ignored *)
+     ok
+       (provider
+          [
+            ("name", s "x");
+            ("base_url", s "https://e");
+            ("future", T.Integer 1L);
+            ("future", T.Float 1.5);
+            ("include_internal_metadata", T.Boolean true);
+            ("credential_file", dt "2026-01-01");
+            ("auth", tbl [ ("command", s "c"); ("cwd", dt "2026-01-02") ]);
+            ("capabilities", tbl [ ("tool_search_fallback", T.Boolean true) ]);
+          ])
+     (* duplicated known fields at every level, struct path *)
+     && err_of (provider [ ("name", s "x"); ("name", s "y") ])
+        = Some ([ "model_providers"; "x" ], "duplicate field `name`")
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ("base_url", s "https://a");
+               ("base_url", s "https://b");
+             ])
+        = Some ([ "model_providers"; "x" ], "duplicate field `base_url`")
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ("auth", tbl [ ("command", s "a"); ("command", s "b") ]);
+             ])
+        = Some
+            ([ "model_providers"; "x"; "auth" ], "duplicate field `command`")
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ("aws", tbl [ ("region", s "a"); ("region", s "b") ]);
+             ])
+        = Some
+            ([ "model_providers"; "x"; "aws" ], "duplicate field `region`")
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ( "aws",
+                 tbl
+                   [
+                     ( "credential_export",
+                       tbl [ ("command", s "a"); ("command", s "b") ] );
+                   ] );
+             ])
+        = Some
+            ( [ "model_providers"; "x"; "aws"; "credential_export" ],
+              "duplicate field `command`" )
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ( "capabilities",
+                 tbl
+                   [
+                     ("remote_compaction", s "v2");
+                     ("remote_compaction", s "unsupported");
+                   ] );
+             ])
+        = Some
+            ( [ "model_providers"; "x"; "capabilities" ],
+              "duplicate field `remote_compaction`" )
+     (* ill-typed first sighting beats the duplicate *)
+     && err_of (provider [ ("name", T.Integer 1L); ("name", s "x") ])
+        = Some
+            ( [ "model_providers"; "x"; "name" ],
+              "invalid type: integer `1`, expected a string" )
+     (* remote_compaction derive wording incl datetime *)
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ("capabilities", tbl [ ("remote_compaction", dt "2026-01-01") ]);
+             ])
+        = Some
+            ( [ "model_providers"; "x"; "capabilities"; "remote_compaction" ],
+              "unknown variant `2026-01-01`, expected `unsupported` or \
+               `v2`" )
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ( "capabilities",
+                 tbl [ ("remote_compaction", T.Integer 1L) ] );
+             ])
+        = Some
+            ( [ "model_providers"; "x"; "capabilities"; "remote_compaction" ],
+              "invalid type: integer `1`, expected enum \
+               RemoteCompactionSupport" )
+     (* auth_refresh shape names its own struct *)
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ("aws", tbl [ ("auth_refresh", T.Integer 1L) ]);
+             ])
+        = Some
+            ( [ "model_providers"; "x"; "aws"; "auth_refresh" ],
+              "invalid type: integer `1`, expected struct \
+               AwsAuthRefreshConfig" )
+     (* missing command / nonzero timeout paths *)
+     && err_of (provider [ ("name", s "x"); ("auth", tbl []) ])
+        = Some ([ "model_providers"; "x"; "auth" ], "missing field `command`")
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ( "auth",
+                 tbl [ ("command", s "c"); ("timeout_ms", T.Integer 0L) ] );
+             ])
+        = Some
+            ( [ "model_providers"; "x"; "auth"; "timeout_ms" ],
+              "invalid value: integer `0`, expected a nonzero u64" )
+     && err_of
+          (provider
+             [ ("name", s "x"); ("request_max_retries", T.Integer (-1L)) ])
+        = Some
+            ( [ "model_providers"; "x"; "request_max_retries" ],
+              "invalid value: integer `-1`, expected u64" )
+     (* gateway duplicate key is the untagged expecting wording *)
+     && err_of
+          (provider
+             [
+               ("name", s "x");
+               ( "gateway_oauth",
+                 tbl
+                   [
+                     ("authorization_url", s "https://a");
+                     ("authorization_url", s "https://b");
+                     ("token_url", s "https://t");
+                     ("client_id", s "id");
+                   ] );
+             ])
+        = Some
+            ( [ "model_providers"; "x"; "gateway_oauth" ],
+              "choose one gateway credential source: credential_export or \
+               OAuth settings (authorization_url, token_url, and \
+               client_id)" )
+     (* map duplicate keys last-wins, datetime values decode *)
+     && (match
+           Ty.decode
+             (tbl
+                (provider
+                   [
+                     ("name", s "x");
+                     ( "query_params",
+                       tbl [ ("a", s "1"); ("a", s "2"); ("b", dt "2026-01-01") ] );
+                   ]))
+         with
+         | Ok cfg -> (
+             match cfg.Ty.model_providers with
+             | [ p ] ->
+                 p.Ty.query_params = [ ("a", "2"); ("b", "2026-01-01") ]
+             | _ -> false)
+         | Error _ -> false)
+     (* duplicated provider id: every sighting decodes, last wins *)
+     && (match
+           Ty.decode
+             (tbl
+                [
+                  ( "model_providers",
+                    tbl
+                      [
+                        ("x", tbl [ ("name", s "first") ]);
+                        ("x", tbl [ ("name", s "second") ]);
+                      ] );
+                ])
+         with
+         | Ok cfg -> (
+             match cfg.Ty.model_providers with
+             | [ p ] -> p.Ty.name = "second"
+             | _ -> false)
+         | Error _ -> false)
+     && err_of
+          [
+            ( "model_providers",
+              tbl
+                [
+                  ("x", tbl [ ("name", T.Integer 1L) ]);
+                  ("x", tbl [ ("name", s "second") ]);
+                ] );
+          ]
+        = Some
+            ( [ "model_providers"; "x"; "name" ],
+              "invalid type: integer `1`, expected a string" ));
+
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

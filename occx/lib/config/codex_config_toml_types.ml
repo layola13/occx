@@ -820,6 +820,22 @@ let check_entries_in_document_order entries check_one =
       check_one k v)
     (Ok ()) entries
 
+(* Same walk with duplicate-known-field tracking (round 86):
+   a second sighting of a known field is duplicate-field at
+   the struct path before its value decodes; unknown keys
+   stay ignored repeated. *)
+let check_entries_in_document_order_dup path known entries check_one =
+  let rec go seen = function
+    | [] -> Ok ()
+    | (k, v) :: rest ->
+        if List.mem k known && List.mem k seen then
+          err path (Printf.sprintf "duplicate field `%s`" k)
+        else
+          let* () = check_one k v in
+          go (if List.mem k known then k :: seen else seen) rest
+  in
+  go [] entries
+
 let ignore_decoded r = match r with Ok _ -> Ok () | Error _ as e -> e
 
 type config_toml = {
@@ -992,9 +1008,19 @@ let decode_approval_policy root =
 
 let string_map_of_value path = function
   | T.Table entries ->
+      (* HashMap<String, String/RedactedString>: every sighting
+         decodes (datetime as its string spelling), last wins *)
       let rec go acc = function
-        | [] -> Ok (List.rev acc)
-        | (k, T.String s) :: rest -> go ((k, s) :: acc) rest
+        | [] -> Ok acc
+        | (k, T.String s) :: rest | (k, T.Datetime (s, _)) :: rest ->
+            let acc =
+              if List.mem_assoc k acc then
+                List.map
+                  (fun (k', v') -> if k' = k then (k, s) else (k', v'))
+                  acc
+              else acc @ [ (k, s) ]
+            in
+            go acc rest
         | (k, v) :: _ -> invalid_type (path @ [ k ]) v "a string"
       in
       go [] entries
@@ -1603,11 +1629,12 @@ let decode_model_provider id raw =
             else Ok ()
         | v -> invalid_type (cpath @ [ k ]) v "a nonzero u64"
       in
-      let credential_export_check cpath v =
+      let credential_export_check ?(struct_name = "CredentialExportConfig") cpath v =
         match v with
         | T.Table cfg_entries ->
             let* () =
-              check_entries_in_document_order cfg_entries (fun k v ->
+              check_entries_in_document_order_dup cpath
+                [ "command"; "args"; "timeout_ms" ] cfg_entries (fun k v ->
                   let one = T.Table [ (k, v) ] in
                   match k with
                   | "command" ->
@@ -1619,15 +1646,16 @@ let decode_model_provider id raw =
             in
             if List.mem_assoc "command" cfg_entries then Ok ()
             else err cpath "missing field `command`"
-        | v ->
-            invalid_type cpath v "struct CredentialExportConfig"
+        | v -> invalid_type cpath v ("struct " ^ struct_name)
       in
       let auth_check v =
         match v with
         | T.Table auth_entries ->
             let apath = path @ [ "auth" ] in
             let* () =
-              check_entries_in_document_order auth_entries (fun k v ->
+              check_entries_in_document_order_dup apath
+                [ "command"; "args"; "timeout_ms"; "refresh_interval_ms"; "cwd" ]
+                auth_entries (fun k v ->
                   let one = T.Table [ (k, v) ] in
                   match k with
                   | "command" ->
@@ -1640,7 +1668,7 @@ let decode_model_provider id raw =
                         (opt_int_at ~expected:"u64" apath one k)
                   | "cwd" -> (
                       match v with
-                      | T.String _ -> Ok ()
+                      | T.String _ | T.Datetime _ -> Ok ()
                       | v -> invalid_type (apath @ [ k ]) v "path string")
                   | _ -> Ok ())
             in
@@ -1654,13 +1682,18 @@ let decode_model_provider id raw =
         match v with
         | T.Table aws_entries ->
             let wpath = path @ [ "aws" ] in
-            check_entries_in_document_order aws_entries (fun k v ->
+            check_entries_in_document_order_dup wpath
+              [ "profile"; "region"; "credential_export"; "auth_refresh" ]
+              aws_entries (fun k v ->
                 let one = T.Table [ (k, v) ] in
                 match k with
                 | "profile" | "region" ->
                     ignore_decoded (opt_string_at wpath one k)
-                | "credential_export" | "auth_refresh" ->
+                | "credential_export" ->
                     credential_export_check (wpath @ [ k ]) v
+                | "auth_refresh" ->
+                    credential_export_check
+                      ~struct_name:"AwsAuthRefreshConfig" (wpath @ [ k ]) v
                 | _ -> Ok ())
         | v ->
             invalid_type (path @ [ "aws" ]) v
@@ -1699,9 +1732,15 @@ let decode_model_provider id raw =
         in
         let keys_ok allowed entries =
           List.for_all (fun (k, _) -> List.mem k allowed) entries
+          && List.length entries
+             = List.length
+                 (List.sort_uniq compare (List.map fst entries))
         in
         let delivery_ok = function
-          | T.Table entries -> (
+          | T.Table entries
+            when List.length entries
+                 = List.length
+                     (List.sort_uniq compare (List.map fst entries)) -> (
               match List.assoc_opt "kind" entries with
               | Some kind -> (
                   match string_value kind with
@@ -1723,7 +1762,10 @@ let decode_model_provider id raw =
           | _ -> false
         in
         let openai_delivery_ok = function
-          | T.Table entries ->
+          | T.Table entries
+            when List.length entries
+                 = List.length
+                     (List.sort_uniq compare (List.map fst entries)) ->
               keys_ok [ "kind"; "name" ] entries
               && (match List.assoc_opt "kind" entries with
                   | Some kind -> string_value kind = Some "header"
@@ -1734,7 +1776,13 @@ let decode_model_provider id raw =
           | _ -> false
         in
         let credential_export_ok = function
-          | T.Table entries ->
+          | T.Table entries
+            when List.for_all
+                   (fun key ->
+                     List.length
+                       (List.filter (fun (k, _) -> k = key) entries)
+                     <= 1)
+                   [ "command"; "args"; "timeout_ms" ] ->
               (match List.assoc_opt "command" entries with
                | Some command -> is_string command
                | None -> false)
@@ -1815,26 +1863,45 @@ let decode_model_provider id raw =
         match v with
         | T.Table caps_entries ->
             let cpath = path @ [ "capabilities" ] in
-            check_entries_in_document_order caps_entries (fun k v ->
+            check_entries_in_document_order_dup cpath
+              [ "cyber_access_programs"; "external_web_access";
+                "remote_compaction" ]
+              caps_entries (fun k v ->
                 let one = T.Table [ (k, v) ] in
                 match k with
                 | "cyber_access_programs" | "external_web_access" ->
                     ignore_decoded (opt_bool_at cpath one k)
                 | "remote_compaction" -> (
+                    (* derive enum: datetime is its string spelling,
+                       non-string is "expected enum <Name>" *)
                     match v with
-                    | T.String s ->
+                    | T.String s | T.Datetime (s, _) ->
                         if List.mem s [ "unsupported"; "v2" ] then Ok ()
                         else
                           unknown_variant (cpath @ [ k ]) s
                             [ "unsupported"; "v2" ]
-                    | _ -> invalid_unit_variant (cpath @ [ k ]))
+                    | v ->
+                        invalid_type (cpath @ [ k ]) v
+                          "enum RemoteCompactionSupport")
                 | _ -> Ok ())
         | v ->
             invalid_type (path @ [ "capabilities" ]) v
               "struct ModelProviderCapabilities"
       in
       let* () =
-        check_entries_in_document_order entries (fun k v ->
+        check_entries_in_document_order_dup path
+          [
+            "name"; "base_url"; "model_catalog_url"; "usage_url";
+            "env_key"; "env_key_instructions";
+            "experimental_bearer_token"; "auth"; "gateway_oauth"; "aws";
+            "project_id"; "location"; "credential_file"; "wire_api";
+            "capabilities"; "query_params"; "http_headers";
+            "env_http_headers"; "request_max_retries";
+            "stream_max_retries"; "stream_idle_timeout_ms";
+            "websocket_connect_timeout_ms"; "requires_openai_auth";
+            "supports_websockets"; "supports_standalone_web_search";
+          ]
+          entries (fun k v ->
             let one = T.Table [ (k, v) ] in
             match k with
             | "name" | "base_url" | "env_key" | "env_key_instructions"
@@ -1868,7 +1935,7 @@ let decode_model_provider id raw =
                 ignore_decoded (string_map_of_value (path @ [ k ]) v)
             | "credential_file" -> (
                 match v with
-                | T.String _ -> Ok ()
+                | T.String _ | T.Datetime _ -> Ok ()
                 | v -> invalid_type (path @ [ k ]) v "path string")
             | "requires_openai_auth" | "supports_websockets"
             | "supports_standalone_web_search" ->
@@ -1925,7 +1992,7 @@ let decode_model_provider id raw =
       let* _ =
         match T.get "credential_file" raw with
         | None -> Ok None
-        | Some (T.String s) -> Ok (Some s)
+        | Some (T.String s) | Some (T.Datetime (s, _)) -> Ok (Some s)
         | Some v ->
             invalid_type (path @ [ "credential_file" ]) v "path string"
       in
@@ -1988,7 +2055,7 @@ let decode_model_provider id raw =
             let* () =
               match T.get "cwd" auth with
               | None -> Ok ()
-              | Some (T.String _) -> Ok ()
+              | Some (T.String _) | Some (T.Datetime _) -> Ok ()
               | Some v -> invalid_type (apath @ [ "cwd" ]) v "path string"
             in
             if T.get "command" auth = None then
@@ -2005,17 +2072,19 @@ let decode_model_provider id raw =
             let wpath = path @ [ "aws" ] in
             let* _ = opt_string_at wpath aws "profile" in
             let* _ = opt_string_at wpath aws "region" in
-            let sub_table key =
+            let sub_table key struct_name =
               match T.get key aws with
               | None -> Ok ()
               | Some (T.Table _ as cfg) ->
                   credential_export_at (wpath @ [ key ]) cfg
               | Some v ->
                   invalid_type (wpath @ [ key ]) v
-                    "struct CredentialExportConfig"
+                    ("struct " ^ struct_name)
             in
-            let* () = sub_table "credential_export" in
-            sub_table "auth_refresh"
+            let* () =
+              sub_table "credential_export" "CredentialExportConfig"
+            in
+            sub_table "auth_refresh" "AwsAuthRefreshConfig"
         | Some v ->
             invalid_type (path @ [ "aws" ]) v
               "struct ModelProviderAwsAuthInfo"
@@ -2037,13 +2106,14 @@ let decode_model_provider id raw =
             let* _ = opt_bool_at cpath caps "external_web_access" in
             (match T.get "remote_compaction" caps with
              | None -> Ok ()
-             | Some (T.String s) ->
+             | Some (T.String s) | Some (T.Datetime (s, _)) ->
                  if List.mem s [ "unsupported"; "v2" ] then Ok ()
                  else
                    unknown_variant (cpath @ [ "remote_compaction" ]) s
                      [ "unsupported"; "v2" ]
-             | Some _ ->
-                 invalid_unit_variant (cpath @ [ "remote_compaction" ]))
+             | Some v ->
+                 invalid_type (cpath @ [ "remote_compaction" ]) v
+                   "enum RemoteCompactionSupport")
         | Some v ->
             invalid_type (path @ [ "capabilities" ]) v
               "struct ModelProviderCapabilities"
@@ -2071,11 +2141,19 @@ let decode_map root key decode_one =
   match T.get key root with
   | None -> Ok []
   | Some (T.Table entries) ->
+      (* HashMap map: every sighting decodes, last wins *)
       let rec go acc = function
-        | [] -> Ok (List.rev acc)
+        | [] -> Ok (List.map snd acc)
         | (name, v) :: rest ->
             let* decoded = decode_one name v in
-            go (decoded :: acc) rest
+            let acc =
+              if List.mem_assoc name acc then
+                List.map
+                  (fun (n, d) -> if n = name then (name, decoded) else (n, d))
+                  acc
+              else acc @ [ (name, decoded) ]
+            in
+            go acc rest
       in
       go [] entries
   | Some v -> invalid_type [ key ] v "a map"
@@ -2093,7 +2171,7 @@ let decode_model_providers root =
     | Some (T.Table entries) -> entries
     | _ -> []
   in
-  let raw_of id = List.assoc_opt id entries in
+  let raw_of id = List.assoc_opt id (List.rev entries) in
   let has_field id field =
     match raw_of id with
     | Some (T.Table fields) -> List.mem_assoc field fields
