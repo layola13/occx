@@ -846,3 +846,86 @@ let chatwidget_plan_exec_review_registry_pin =
   && List.length chatwidget_plan_exec_review_clusters = 3
   && registered_total_after_chatwidget_plan_exec_review = 641
   && residual_after_chatwidget_plan_exec_review = 6_766
+
+(* ---- eighth expansion: chatwidget questions + guardian
+   + MCP startup (tui line, 2026-12-26) ----
+   Census chunk = questions 45 + question turn-end 10 +
+   question notifications 4 + guardian 15 + MCP startup
+   32 = 106, classified in
+   codex_unit_test_chatwidget_question_guardian_mcp_census:
+   pure semantic 83, mock IO 4 (reconnect/desktop/mention
+   lookup/snapshot replay harness), render frame 8,
+   snapshot golden 11, platform blocked 0 (no windows/
+   macOS arm in this chunk).  Census alone does not
+   reduce the residual.  Executable pins this round: 91
+   in codex_unit_test_chatwidget_question_guardian_mcp_checks
+   (questions 41, turn-end 8, notifications 4, guardian
+   12, MCP startup 26), fail-open first: unavailable/
+   blocked/disconnected send keeps the answer with skip
+   only under an enabled delivery lock, blank never
+   submits, oversized JSON-escaped reply rejected whole,
+   titles never attach skills, empty-title recall never
+   queues a command, blocked/archived views never recall
+   over a draft, guardian approval silent vs denial/
+   timeout surfacing with recent-denial recording, and
+   pending MCP startup neither blocks queued input nor
+   unblocks foreground review/shell/compaction.  Snapshot/
+   render entries pinned on state/wording only.
+   Registered 641 -> 732, residual 6,766 -> 6,675; no
+   cross-track sums.  Rest of chunk stays frozen by
+   census category (frame/golden format, vim/history
+   editor rendering) or as unpinned pure semantic
+   (markdown transcript equality, spacing layout), not
+   fake-cleared.  True difference fixed (assertions not
+   weakened): Codex_async_question_state.truncate_text
+   kept a bare 30-grapheme prefix for notification
+   titles where upstream text_formatting::truncate_text
+   keeps max-3 + "..." (27 + "..." at limit 30, "he..."
+   at limit 5); now delegates to
+   Codex_precision_table_text.truncate_text and the prior
+   wrong pin was corrected to the upstream value.  New
+   production state machine
+   codex_chatwidget_question_guardian_mcp_state.
+   ococ overlap registered only; no replacement. *)
+
+let chatwidget_question_guardian_mcp_clusters =
+  [ { upstream_file = "src/chatwidget/tests/questions_tests.rs";
+      upstream_tests = 41; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget question guardian mcp";
+      note = "delivery/skip/blank/oversized/blocked fail-closed" };
+    { upstream_file =
+        "src/chatwidget/tests/question_turn_end_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit chatwidget question guardian mcp";
+      note = "no merge into main draft; only own-turn error retires" };
+    { upstream_file =
+        "src/chatwidget/tests/question_notifications_tests.rs";
+      upstream_tests = 4; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget question guardian mcp";
+      note = "notify once, settings, 27+ellipsis title bound" };
+    { upstream_file = "src/chatwidget/tests/guardian.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit chatwidget question guardian mcp";
+      note = "approval silent; denial/timeout surface; ring cap" };
+    { upstream_file = "src/chatwidget/tests/mcp_startup.rs";
+      upstream_tests = 26; verdict = Consistent;
+      occx_check = "unit chatwidget question guardian mcp";
+      note = "pending neither blocks queue nor unblocks foreground" } ]
+
+let chatwidget_question_guardian_mcp_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_question_guardian_mcp_clusters
+
+let registered_total_after_chatwidget_question_guardian_mcp =
+  registered_total_after_chatwidget_plan_exec_review
+  + chatwidget_question_guardian_mcp_mapped_tests
+
+let residual_after_chatwidget_question_guardian_mcp =
+  upstream_denominator
+  - registered_total_after_chatwidget_question_guardian_mcp
+
+let chatwidget_question_guardian_mcp_registry_pin =
+  chatwidget_question_guardian_mcp_mapped_tests = 91
+  && List.length chatwidget_question_guardian_mcp_clusters = 5
+  && registered_total_after_chatwidget_question_guardian_mcp = 732
+  && residual_after_chatwidget_question_guardian_mcp = 6_675

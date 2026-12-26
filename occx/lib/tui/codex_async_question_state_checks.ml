@@ -661,6 +661,6 @@ let all_scenarios =
    (state_tests.rs). *)
 let async_question_state_pin =
   let module Q = Codex_async_question_state in
-  Q.truncate_text "hello world" 5 = "hello"
+  Q.truncate_text "hello world" 5 = "he..."
   && Q.truncate_text "hello" 10 = "hello"
   && Q.trim "  hi\t" = "hi"

@@ -323,17 +323,13 @@ let prepare_question_replay host editor queue confirmed =
     clear_question_notification host;
     (saved, effects @ [ Clear_pending_questions ])
 
-let truncate_text text max_graphemes =
-  let cps = Codex_text.codepoints text in
-  if List.length cps <= max_graphemes then text
-  else
-    let rec take n = function
-      | [] -> []
-      | _ when n = 0 -> []
-      | cp :: rest -> cp :: take (n - 1) rest
-    in
-    String.concat ""
-      (List.map snd (take max_graphemes cps))
+(* text_formatting::truncate_text: overflow keeps
+   max-3 graphemes + "..." (max >= 3), a bare prefix
+   below 3; exactly-at-limit is unchanged.  The earlier
+   bare-prefix form made a 30-grapheme question
+   notification title 30 chars of title with no
+   ellipsis where upstream shows 27 + "...". *)
+let truncate_text = Codex_precision_table_text.truncate_text
 
 (* Rust str::trim: Unicode White_Space both ends (the
    async-question title trim in chatwidget/questions.rs

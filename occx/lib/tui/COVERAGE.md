@@ -9798,3 +9798,60 @@ occx/lib/tui/ files changed; not pushed.
 selftest 1191 checks ok (1108 baseline + 81 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface eighth expansion (tui line, 2026-12-26)
+
+Main-path chunk after chatwidget plan + exec + review:
+questions 45 + question turn-end 10 + question
+notifications 4 + guardian 15 + MCP startup 32 = 106 of
+7,407, classified in
+codex_unit_test_chatwidget_question_guardian_mcp_census:
+pure semantic 83, mock IO 4 (reconnect/desktop/mention
+lookup/snapshot replay harness), render frame 8,
+snapshot golden 11, platform blocked 0 (no windows/
+macOS arm in this chunk).  Census alone does not reduce
+the residual.  Executable semantic pins this round: 91
+in codex_unit_test_chatwidget_question_guardian_mcp_checks
+(questions 41, turn-end 8, notifications 4, guardian 12,
+MCP startup 26), fail-open first: unavailable/blocked/
+disconnected send keeps the answer and skip obeys the
+delivery lock, blank answers never submit, oversized
+replies rejected whole with JSON-escaped length counting
+toward the 1<<20 limit, question titles never attach
+skills and empty-title recall never queues a command,
+blocked/archived views never recall over a draft,
+receipt cannot turn visible next into send, guardian
+approval silent vs denial/timeout surfacing with
+recent-denial ring (dedup, cap 10, newest first), and
+pending MCP startup neither blocks queued follow-up/
+slash/compaction nor unblocks foreground review/shell/
+compaction, with lag settlement (explicit cancellation,
+failure-after-lag incomplete-not-interrupted, identical
+failure recheck, late/completed failure no reopen/no
+carry-over, next start reactivates).  Snapshot/render
+entries pinned on state/wording only (lion D).
+Registered 641 -> 732, residual 6,766 -> 6,675; no
+cross-track sums.  Rest of chunk stays frozen by census
+category (frame/golden format, vim/history editor
+rendering, spacing layout) or as unpinned pure semantic
+(markdown transcript equality), not fake-cleared.  New
+production state machine
+codex_chatwidget_question_guardian_mcp_state.  True
+difference fixed (assertions not weakened):
+Codex_async_question_state.truncate_text kept a bare
+30-grapheme prefix for async-question notification
+titles where upstream text_formatting::truncate_text
+keeps max-3 graphemes + "..." (27 + "..." at limit 30;
+"he..." at limit 5); now delegates to
+Codex_precision_table_text.truncate_text and the prior
+wrong pin corrected to the upstream value.  Journey
+criteria: empty/error states via blank/oversized/
+disconnected/blocked question pins and MCP lag arms;
+overlay gate via archived/blocked recall pins; PTY
+spinner/overlay frame pins remain the first-expansion
+set, none re-counted.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 1284 checks ok (1191 baseline + 91 pins + census
++ verdicts registry; dune build -j 2, separate build
+dir).

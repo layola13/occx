@@ -5285,4 +5285,12 @@ let () =
     Codex_unit_test_chatwidget_plan_exec_review_checks.all_pins;
   check "unit test verdicts chatwidget plan exec review registry"
     Codex_unit_test_verdicts.chatwidget_plan_exec_review_registry_pin;
+  check "unit chatwidget question guardian mcp census registry"
+    Codex_unit_test_chatwidget_question_guardian_mcp_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget question guardian mcp " ^ name) ok)
+    Codex_unit_test_chatwidget_question_guardian_mcp_checks.all_pins;
+  check "unit test verdicts chatwidget question guardian mcp registry"
+    Codex_unit_test_verdicts.chatwidget_question_guardian_mcp_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
