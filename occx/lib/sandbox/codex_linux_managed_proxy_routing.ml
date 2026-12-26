@@ -413,17 +413,55 @@ let receive_listener channel =
             Error e)
   with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)
 
-(* detach_bridge_stdio: /dev/null onto 0/1/2 with the upstream
-   fallback ladder reduced to its success shape. *)
+(* detach_bridge_stdio: /dev/null onto 0/1/2 with the full
+   upstream fallback ladder -- a /dev/null open failure still
+   redirects bridge output away from the inherited stdio, and
+   temporary descriptors above stdio are closed on every arm. *)
 let detach_bridge_stdio () =
-  let null_read = Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0 in
-  let null_write = Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0 in
-  Unix.dup2 null_read Unix.stdin;
-  Unix.dup2 null_write Unix.stdout;
-  Unix.dup2 null_write Unix.stderr;
   let fd_of (d : Unix.file_descr) : int = Obj.magic d in
-  if fd_of null_read > 2 then Unix.close null_read;
-  if fd_of null_write > 2 then Unix.close null_write
+  let close_temp fd =
+    if fd_of fd > 2 then try Unix.close fd with _ -> ()
+  in
+  let redirect_bridge_output source =
+    Unix.dup2 source Unix.stdout;
+    Unix.dup2 source Unix.stderr
+  in
+  match
+    (try Ok (Unix.openfile "/dev/null" [ Unix.O_RDONLY ] 0)
+     with Unix.Unix_error (e, _, _) -> Error e)
+  with
+  | Error open_error ->
+      if fcntl_getfd 0 < 0 then
+        raise (Unix.Unix_error (open_error, "open", "/dev/null"))
+      else redirect_bridge_output Unix.stdin
+  | Ok null_read -> (
+      match
+        (try Ok (Unix.openfile "/dev/null" [ Unix.O_WRONLY ] 0)
+         with Unix.Unix_error (e, _, _) -> Error e)
+      with
+      | Error _ ->
+          (try Unix.dup2 null_read Unix.stdin
+           with Unix.Unix_error (e, fn, arg) ->
+             close_temp null_read;
+             raise (Unix.Unix_error (e, fn, arg)));
+          (try redirect_bridge_output null_read
+           with Unix.Unix_error (e, fn, arg) ->
+             close_temp null_read;
+             raise (Unix.Unix_error (e, fn, arg)));
+          close_temp null_read
+      | Ok null_write ->
+          (try
+             Unix.dup2 null_read Unix.stdin;
+             Unix.dup2 null_write Unix.stdout;
+             Unix.dup2 null_write Unix.stderr
+           with Unix.Unix_error (e, fn, arg) ->
+             close_temp null_read;
+             close_temp null_write;
+             raise (Unix.Unix_error (e, fn, arg)));
+          (* Success-path temp closes propagate upstream. *)
+          if fd_of null_read > 2 then Unix.close null_read;
+          if fd_of null_write > 2 then Unix.close null_write;
+          ())
 
 (* move_fd_above_stdio (proxy_lifecycle.rs). *)
 external move_fd_above_stdio : int -> int = "caml_codex_move_fd_above_stdio"
@@ -937,21 +975,23 @@ let tcp_dispatch_splice args ~fd_numbers =
    CLOEXEC before any workload exec. *)
 let tcp_receive_validate fds =
   match fds with
-  | [ a; b; c ] ->
-      if
-        a <= 2 || b <= 2 || c <= 2 || a = b || a = c || b = c
-      then Error "invalid transparent TCP descriptors"
-      else
-        let rec claim = function
-          | [] -> Ok fds
-          | fd :: rest -> (
+  | [ _; _; _ ] ->
+      (* Upstream interleaves the per-descriptor check and the
+         CLOEXEC claim: on a later duplicate/stdio rejection the
+         earlier descriptors are already claimed. *)
+      let rec go claimed = function
+        | [] -> Ok fds
+        | fd :: rest ->
+            if fd <= 2 || List.mem fd claimed then
+              Error "invalid transparent TCP descriptors"
+            else
               try
                 fcntl_setfd fd 1 (* FD_CLOEXEC *);
-                claim rest
+                go (fd :: claimed) rest
               with Unix.Unix_error (e, _, _) ->
-                Error (Unix.error_message e))
-        in
-        claim fds
+                Error (Unix.error_message e)
+      in
+      go [] fds
   | _ -> Error "invalid transparent TCP descriptors"
 
 (* resolver_readable: bind onto the existing target so ordinary
@@ -971,6 +1011,46 @@ let resolver_readable ~can_read ~include_platform_defaults ~denied ~logical
                    Codex_bwrap.linux_platform_default_read_roots)))
     [ logical; target ]
 
+(* Rust Path::to_str: the whole spelling must be valid UTF-8. *)
+let resolver_target_is_utf8 text =
+  let len = String.length text in
+  let cont i = i < len && Char.code text.[i] land 0xc0 = 0x80 in
+  let rec go i =
+    if i >= len then true
+    else
+      let c = Char.code text.[i] in
+      if c < 0x80 then go (i + 1)
+      else if c >= 0xc2 && c <= 0xdf then cont (i + 1) && go (i + 2)
+      else if c = 0xe0 then
+        i + 1 < len
+        && Char.code text.[i + 1] >= 0xa0
+        && Char.code text.[i + 1] <= 0xbf
+        && cont (i + 2) && go (i + 3)
+      else if c >= 0xe1 && c <= 0xec then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c = 0xed then
+        i + 1 < len
+        && Char.code text.[i + 1] >= 0x80
+        && Char.code text.[i + 1] <= 0x9f
+        && cont (i + 2) && go (i + 3)
+      else if c >= 0xee && c <= 0xef then
+        cont (i + 1) && cont (i + 2) && go (i + 3)
+      else if c = 0xf0 then
+        i + 1 < len
+        && Char.code text.[i + 1] >= 0x90
+        && Char.code text.[i + 1] <= 0xbf
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c >= 0xf1 && c <= 0xf3 then
+        cont (i + 1) && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else if c = 0xf4 then
+        i + 1 < len
+        && Char.code text.[i + 1] >= 0x80
+        && Char.code text.[i + 1] <= 0x8f
+        && cont (i + 2) && cont (i + 3) && go (i + 4)
+      else false
+  in
+  go 0
+
 let resolver_mount_decision ~can_read ~include_platform_defaults ~denied =
   try
     let target = Unix.realpath resolv_conf_path in
@@ -980,5 +1060,7 @@ let resolver_mount_decision ~can_read ~include_platform_defaults ~denied =
             ~logical:resolv_conf_path ~target))
       || not (Codex_sandbox_policy.is_file target)
     then Error resolver_denied_message
+    else if not (resolver_target_is_utf8 target) then
+      Error non_utf8_resolver_path
     else Ok (target, resolver_mount_contents)
   with Unix.Unix_error (e, _, _) -> Error (Unix.error_message e)

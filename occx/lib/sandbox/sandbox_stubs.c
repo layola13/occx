@@ -138,6 +138,7 @@ CAMLprim value caml_codex_clear_cloexec(value fdv) {
   int fd = Int_val(fdv);
   int flags = fcntl(fd, F_GETFD);
   if (flags < 0) uerror("fcntl(F_GETFD)", Nothing);
+  if ((flags & FD_CLOEXEC) == 0) CAMLreturn(Val_unit);
   if (fcntl(fd, F_SETFD, flags & ~FD_CLOEXEC) < 0)
     uerror("fcntl(F_SETFD)", Nothing);
   CAMLreturn(Val_unit);
@@ -410,16 +411,23 @@ CAMLprim value caml_codex_listener_info(value fdv) {
   int fd = Int_val(fdv);
   int type = -1, protocol = -1, acceptconn = 0;
   socklen_t len = sizeof(int);
-  getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len);
+  /* Upstream propagates sockopt/local_addr OS errors instead of
+     reporting the InvalidData shape wording. */
+  if (getsockopt(fd, SOL_SOCKET, SO_TYPE, &type, &len) < 0)
+    uerror("getsockopt(SO_TYPE)", Nothing);
   len = sizeof(int);
-  getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, &protocol, &len);
+  if (getsockopt(fd, SOL_SOCKET, SO_PROTOCOL, &protocol, &len) < 0)
+    uerror("getsockopt(SO_PROTOCOL)", Nothing);
   len = sizeof(int);
-  getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &acceptconn, &len);
+  if (getsockopt(fd, SOL_SOCKET, SO_ACCEPTCONN, &acceptconn, &len) < 0)
+    uerror("getsockopt(SO_ACCEPTCONN)", Nothing);
   struct sockaddr_storage addr;
   socklen_t alen = sizeof(addr);
   char ip[64] = "-";
   int port = 0, family = -1;
-  if (getsockname(fd, (struct sockaddr *)&addr, &alen) == 0) {
+  if (getsockname(fd, (struct sockaddr *)&addr, &alen) < 0)
+    uerror("getsockname", Nothing);
+  if (1) {
     family = addr.ss_family;
     if (family == AF_INET) {
       struct sockaddr_in *sin = (struct sockaddr_in *)&addr;

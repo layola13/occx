@@ -1241,7 +1241,7 @@ let verify_fd_mounts markers =
   Codex_linux_helper_mounts.verify_fd_mounts markers
 
 (* exec_util.rs make_files_inheritable *)
-let make_files_inheritable fds = List.iter Codex_bwrap.clear_cloexec fds
+let make_files_inheritable = Codex_linux_helper_mounts.make_files_inheritable
 
 let close_fd fd =
   try Unix.close (Obj.magic fd : Unix.file_descr) with _ -> ()

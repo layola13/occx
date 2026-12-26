@@ -9641,3 +9641,66 @@ green; selftest 615 checks, all pass (610 + 5 new round-84
 checks), interception probes 543/543 blocked.  Remaining
 absent-by-name 0, guardian absent-by-name 0, plan-only 0.
 No push (integrator).
+
+Round 85 (2026-12-26, completeness deepening, sandbox line):
+New codex_linux_launcher_proxy_lifecycle_tcp_namespace_
+boundary_semantics.ml (semantic class name): exec_util.rs +
+launcher.rs + proxy_lifecycle.rs + tcp_namespace.rs +
+tcp_net_setup.rs + lib.rs/main.rs re-embodied under upstream
+names, cross-checking the linux-helper-mounts, bwrap,
+managed-proxy-routing and linux-sandbox production copies:
+52 bodies -- exec-util 6, launcher 14, proxy-lifecycle 14,
+tcp-namespace 8, tcp-net-setup 8, lib/main 2.  52
+negative/constraint probes, all pass; platform_verified =
+false.  Upstream allowances kept exactly, never tightened: a
+system bwrap without --argv0 or fd binds is still selected,
+capability flags may sit on stderr alone as substrings,
+--unshare-pid after the separator inserts no --as-pid-1, an
+already-clear FD_CLOEXEC is a no-op, a descriptor above stdio
+moves unmoved, uid 0 keeps exactly CAP_SETFCAP, platform
+defaults satisfy the resolver readable check, and dispatch
+without the setup argument is a silent no-op.  Registered
+subset: unshare/ioctl/capset effects, SCM_RIGHTS transport,
+--help capture, OnceLock caching and exec enter as host
+inputs.
+
+Production fail-open deviations fixed: (1)
+tcp_receive_validate checked all three descriptors before
+claiming any; upstream interleaves check and CLOEXEC claim,
+so earlier descriptors are claimed even when a later
+duplicate/stdio descriptor is rejected.  (2)
+resolver_mount_decision never applied the non-UTF-8
+resolver-target refusal.  (3) detach_bridge_stdio was its
+success shape only; a /dev/null open failure raised instead
+of the fallback ladder redirecting bridge output off the
+inherited stdio.  (4) system_bwrap_launcher_of_capabilities
+kept the program spelling; upstream absolutizes and lexically
+normalizes it so it cannot resolve against a later cwd.  (5)
+The clear_cloexec stub always issued F_SETFD and
+linux_sandbox make_files_inheritable bypassed the
+panic-wording transcription.  (6) listener_info swallowed
+getsockopt/getsockname failures into the InvalidData wording
+where upstream propagates the OS error.
+
+Negative interception probes expanded 543 to 559 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+linux launcher/exec-util/proxy-lifecycle/tcp-namespace/
+tcp-net-setup shaped attempts -- launcher-exec/exec-util/
+proxy-lifecycle/tcp-namespace/tcp-net-setup/
+mount-verification/as-pid-1/digest-exit/listener-handoff/
+detach-stdio/resolver-mount/dispatch-splice env spellings,
+launcher and tcp-namespace writers, node and read-only
+python -- on top of the round-49..84 five hundred forty
+three.  All 559 blocked in this VM; environment-unavailable
+stays an explicit skip, never a pass, and platform_verified
+stays false.  ococ overlap registered only: ococ has no
+bubblewrap launcher selection, listener handoff or
+transparent-TCP namespace code.  Build:
+TMPDIR=~/workspace/.tmp-cache/sandbox85/tmp dune build -j2
+--build-dir ~/workspace/.build-sandbox-r85 selftest exe
+green; selftest 620 checks, all pass (615 + 5 new round-85
+checks), interception probes 559/559 blocked.  Remaining
+absent-by-name 0, guardian absent-by-name 0, plan-only 0.
+No push (integrator).

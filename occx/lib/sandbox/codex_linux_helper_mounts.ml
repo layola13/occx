@@ -1405,12 +1405,56 @@ let system_bwrap_capabilities_of_help ~stdout ~stderr =
         supports_perms = has "--perms";
         supports_fd_binds = has "--bind-fd" && has "--ro-bind-fd" }
 
+(* AbsolutePathBuf::from_absolute_path: expand a leading ~,
+   absolutize against the current directory and lexically
+   normalize (. dropped, .. pops, never above the root), so the
+   exec spelling cannot resolve against a later cwd. *)
+let absolutize_program program =
+  let expanded =
+    if program = "~" then
+      match Sys.getenv_opt "HOME" with
+      | Some home -> home
+      | None -> program
+    else if
+      String.length program > 1 && program.[0] = '~' && program.[1] = '/'
+    then
+      match Sys.getenv_opt "HOME" with
+      | Some home ->
+          let rest = String.sub program 2 (String.length program - 2) in
+          let rec trim text =
+            if String.length text > 0 && text.[0] = '/' then
+              trim (String.sub text 1 (String.length text - 1))
+            else text
+          in
+          home ^ "/" ^ trim rest
+      | None -> program
+    else program
+  in
+  let absolute =
+    if is_absolute expanded then expanded
+    else
+      let cwd = try Sys.getcwd () with _ -> "/" in
+      cwd ^ "/" ^ expanded
+  in
+  let parts = String.split_on_char '/' absolute in
+  let rec go acc = function
+    | [] -> List.rev acc
+    | ("" | ".") :: rest -> go acc rest
+    | ".." :: rest -> (
+        match acc with [] -> go [] rest | _ :: acc' -> go acc' rest)
+    | part :: rest -> go (part :: acc) rest
+  in
+  "/" ^ String.concat "/" (go [] parts)
+
 let system_bwrap_launcher_of_capabilities program capabilities =
   if not (is_file program) then None
   else
     match capabilities with
     | Some { supports_argv0; supports_perms = true; supports_fd_binds } ->
-        Some { program; supports_argv0; supports_fd_binds }
+        Some
+          { program = absolutize_program program;
+            supports_argv0;
+            supports_fd_binds }
     | _ -> None
 
 type bubblewrap_launcher =
