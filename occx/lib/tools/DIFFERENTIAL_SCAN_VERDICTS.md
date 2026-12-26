@@ -2706,3 +2706,73 @@ parallel load, green on rerun), all dune -j 2.  ococ overlap: none
 (opencode has no windows dangerous-command,
 desktop-bundle or PowerShell literal-lowering
 surface to reuse); registered only.
+
+## Unit-test surface seventh round (tools, 2026-12-26)
+
+Denominator expands further into shell-command:
+parse_command.rs 83 and
+command_safety/powershell_parser.rs 6, 89 named cases,
+all truly run in the new
+codex_shell_command_parse_upstream_unit_test_selftest
+(93/93: 89 named + 4 resident probes).  The tools
+unit-test registry rises 481 -> 570 named cases, pinned
+570/570 in this denominator.  Still unregistered in
+shell-command (28 of 202): shell_snapshot_tests 28;
+plus core/src/tools remainder, codex-mcp and other
+crates.  Occurrence caliber unchanged (frozen,
+equivalent-deduction residual about 14,714).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| parse_command classification (read/list/search/unknown, cd, pipelines, small formatting, fd/find, PowerShell Get-Content) | 83 | pure semantic, fail-open priority (mutating xargs/sed, complex Get-Content not classified) | 一致 after fix 1 |
+| powershell_parser process cases (multiple requests, stop-parsing, param, named blocks, using, trap) | 6 | platform blocked (cfg(windows) real parser child); semantic outcome truly run via direct lowering | 一致, process protocol registered not fake-wired |
+
+Fixes (tools partition only):
+1. shlex split/try_quote in codex_shell_snapshot_body
+   were Python-shlex semantics labelled 1.3.  Split:
+   backslash inside double quotes escaped any char (so
+   a quoted Windows path lost its separators), hash
+   comments and backslash-newline continuations were
+   not handled, and carriage return separated words.
+   Now: double-quote backslash escapes only dollar,
+   backtick, double quote, backslash and newline and
+   is literal otherwise; hash at a word boundary
+   comments to end of line; line continuations are
+   removed; separators are space/tab/newline.
+   Quote: the bare set included @ % = , (Python), so
+   --color=always and sed ranges rendered unquoted
+   where upstream single-quotes them; words with a
+   single quote or backslash now double-quote when no
+   expansion trigger is present (python -c script and
+   Windows path render as upstream), else single-quote.
+   Bare set is alphanumerics plus _ . / : - + (plus
+   pinned by tail offsets; at/percent quoting and
+   caret positioning inside single quotes are inferred
+   from the crate rules, not directly pinned here).
+
+Wiring rechecked: parse_command is reached from the
+tool registry/event summary path; direct PowerShell
+lowering is reached from the dangerous-command scan.
+The real Windows parser child process (spawn, JSON
+request/response ids, retry-once cache) and standalone
+CLI stdin dispatch remain root/host-owned, registered,
+not fake-wired.
+
+Resident negative probes added: mutating stage
+collapses a read summary to unknown (rm compound,
+xargs rm pipeline, sed -i); PowerShell top-level
+regions (process/clean/dynamicparam/using/param/trap/
+begin) stay opaque; Windows-path powershell.exe arm
+stripped; gc alias cannot smuggle a second command
+past the read classification.  Prior probes unchanged.
+
+Selftest: codex_shell_command_parse_upstream_unit_
+test_selftest 93/93, codex_shell_command_upstream_
+unit_test_selftest 102/102, codex_tools_upstream_
+unit_test_selftest 113/113, codex_apply_patch_
+upstream_unit_test_selftest 72/72, codex_tools_
+selftest 2204/2204, all dune -j 2.  ococ overlap:
+none (opencode has no exploration classification or
+PowerShell parser-process surface to reuse); the
+shlex split/quote pair is a candidate only if ococ
+grows a POSIX quoting consumer.  Registered only.

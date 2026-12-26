@@ -267,12 +267,16 @@ let utf8_decode_at s i =
 
 (* ---- shlex 1.3 split / try_quote (executable) ---- *)
 
-(* split: whitespace separates; '...' literal; "..."
-   backslash escapes the next char; backslash outside
-   quotes escapes the next char; '#' is ordinary.
-   Unterminated quote or trailing backslash -> None.
-   Adjacent fragments join; empty quotes are a real
-   empty word. *)
+(* split (shlex 1.3): space, tab and newline separate;
+   single-quoted spans are literal; inside double quotes
+   backslash escapes only dollar, backtick, double quote,
+   backslash and newline (line continuation, removed) and
+   is literal before any other char; backslash outside
+   quotes escapes the next char (newline is a removed
+   line continuation); a hash at a word boundary starts a
+   comment to end of line.  Unterminated quote or trailing
+   backslash yields None.  Adjacent fragments join; empty
+   quotes are a real empty word. *)
 let shlex_split input =
   let n = String.length input in
   let words = ref [] in
@@ -280,7 +284,7 @@ let shlex_split input =
   let has_word = ref false in
   let i = ref 0 in
   let ok = ref true in
-  let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+  let is_ws c = c = ' ' || c = '\t' || c = '\n' in
   let flush () =
     if !has_word then begin
       words := Buffer.contents cur :: !words;
@@ -293,6 +297,11 @@ let shlex_split input =
     if is_ws c then begin
       flush ();
       incr i
+    end
+    else if c = '#' && not !has_word then begin
+      while !i < n && input.[!i] <> '\n' do
+        incr i
+      done
     end
     else if c = '\'' then begin
       has_word := true;
@@ -318,8 +327,16 @@ let shlex_split input =
           incr i
         end
         else if ch = '\\' && !i + 1 < n then begin
-          Buffer.add_char cur input.[!i + 1];
-          i := !i + 2
+          let next = input.[!i + 1] in
+          if next = '\n' then i := !i + 2
+          else if List.mem next [ '$'; '`'; '"'; '\\' ] then begin
+            Buffer.add_char cur next;
+            i := !i + 2
+          end
+          else begin
+            Buffer.add_char cur ch;
+            incr i
+          end
         end
         else begin
           Buffer.add_char cur ch;
@@ -329,9 +346,10 @@ let shlex_split input =
       if not !closed then ok := false
     end
     else if c = '\\' then begin
-      has_word := true;
       if !i + 1 >= n then ok := false
+      else if input.[!i + 1] = '\n' then i := !i + 2
       else begin
+        has_word := true;
         Buffer.add_char cur input.[!i + 1];
         i := !i + 2
       end
@@ -348,19 +366,42 @@ let shlex_split input =
     Some (List.rev !words)
   end
 
-(* try_quote: NUL -> Error; empty -> ''; only
-   [A-Za-z0-9_@%+=:,./-] passes through bare; otherwise
-   single-quoted with '\'' for each quote. *)
+(* try_quote (shlex 1.3): NUL is an error; empty word is
+   two single quotes; only alphanumerics and _ . / : - +
+   pass through bare (so equals, comma, at, percent
+   and non-ASCII are quoted).  A word containing a single
+   quote or backslash but no double-quote expansion
+   trigger is double-quoted with backslash escapes;
+   anything else is single-quoted. *)
 let shlex_try_quote s =
   if String.contains s '\000' then None
   else if s = "" then Some "''"
   else
     let safe c =
       is_ascii_alphabetic c || is_ascii_digit c
-      || String.contains "_@%+=:,./-" c
+      || String.contains "_./:-+" c
     in
     let rec all i = i >= String.length s || (safe s.[i] && all (i + 1)) in
     if all 0 then Some s
+    else if
+      (String.contains s '\'' || String.contains s '\\')
+      && String.for_all
+           (fun c ->
+             let code = Char.code c in
+             code >= 0x20 && code < 0x7f
+             && not (List.mem c [ '$'; '`'; '"'; '!'; '^' ]))
+           s
+    then begin
+      let buf = Buffer.create (String.length s + 2) in
+      Buffer.add_char buf '"';
+      String.iter
+        (fun c ->
+          if c = '\\' || c = '"' then Buffer.add_char buf '\\';
+          Buffer.add_char buf c)
+        s;
+      Buffer.add_char buf '"';
+      Some (Buffer.contents buf)
+    end
     else
       let buf = Buffer.create (String.length s + 2) in
       Buffer.add_char buf '\'';

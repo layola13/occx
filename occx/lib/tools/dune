@@ -584,3 +584,8 @@
  (name codex_shell_command_upstream_unit_test_selftest)
  (modules codex_shell_command_upstream_unit_test_selftest)
  (libraries codex_tools unix))
+
+(test
+ (name codex_shell_command_parse_upstream_unit_test_selftest)
+ (modules codex_shell_command_parse_upstream_unit_test_selftest)
+ (libraries codex_tools unix))
