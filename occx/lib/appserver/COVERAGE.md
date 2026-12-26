@@ -9289,3 +9289,55 @@ one unrelated sigterm check flaked once and passed on rerun);
   (13 windows / 1 macOS native arms, 0 conversions).
 - Selftest: 1712 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut9-appserver).
+
+## Unit-test transcription round 10 (goal budget cap)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host.  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream ext/goal/src/api.rs
+  (set_thread_goal Keep/Set budget resolution, new-goal
+  default, validation trigger), ext/goal/src/tool.rs
+  (validate_goal_budget positivity then cap wording),
+  request_processors/thread_goal_processor.rs
+  (max_goal_token_budget supply, load/ephemeral guard
+  order), config/src/config_toml.rs (GoalsToml
+  Option<NonZeroU64>) and core/src/config/mod.rs
+  (i64-overflow config error) into
+  `codex_appserver_unit_goal_budget_cap_semantics.ml`.
+  Lion four-class: pure semantic = cap/default/keep
+  resolution, validation trigger and wording; mock IO =
+  in-process session probes; blocked = live goal runtime
+  continuation/budget-limited transitions and the 14
+  native census arms; implementation detail = exact
+  config-load wording for a zero/negative/non-integer
+  maximum (upstream startup deserialize failure; here the
+  fresh-read config rejects goal/set) and the fresh
+  user-config read standing in for the thread/server
+  config snapshot.
+- Frozen first: 7 new checks, 3 passed pre-fix (blocked
+  registry, pure resolution, guard order), 4 production
+  failures clustered fail-open: [goals]
+  max_goal_token_budget was never consumed, so an
+  over-maximum budget executed and landed, a new goal got
+  no default budget, explicit null cleared instead of
+  resolving to the maximum, and a malformed maximum was
+  silently ignored.  Fixed fail-closed with upstream
+  guard order: decode, goals gate, id parse, load,
+  ephemeral, objective, positivity, cap, no-goal;
+  status-only and objective-keep updates keep an
+  over-maximum stored budget (validation runs only with
+  an objective or budget update, on the supplied value);
+  removing the config restores clear/large budgets.
+  Remaining: thread-config snapshot supply and live goal
+  runtime effects stay behind these decisions; ococ
+  overlap registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1719 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut10*;
+  one update-loop socket check flaked under parallel
+  load, green on re-run and on the HEAD baseline).

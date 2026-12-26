@@ -74,6 +74,8 @@ module Settings_value_wiring =
   Codex_appserver_unit_settings_value_semantics
 module Feature_gate_wiring =
   Codex_appserver_unit_feature_disabled_gate_semantics
+module Goal_budget_wiring =
+  Codex_appserver_unit_goal_budget_cap_semantics
 
 
 type command_session = {
@@ -3878,11 +3880,25 @@ let dispatch ctx id wire raw_params =
                      invalid id
                        "goal objective must be at most 4000 characters"
                  | _ -> (
+                     (* [goals] max_goal_token_budget (unit
+                        round 10): cap + default, malformed
+                        maximum fails closed instead of
+                        dropping the cap *)
                      match
-                       if objective <> None || budget_update <> None
+                       Goal_budget_wiring.max_of_config
+                         (user_config_json ctx)
+                     with
+                     | Error message -> invalid id message
+                     | Ok maximum -> (
+                     match
+                       if
+                         Goal_budget_wiring.validation_applies
+                           ~objective_present:(objective <> None)
+                           ~budget_update_present:
+                             (budget_update <> None)
                        then
-                         Queue_goal_wiring.validate_goal_budget
-                           budget_value
+                         Goal_budget_wiring.validate_budget
+                           ~maximum budget_value
                        else Ok ()
                      with
                      | Error message -> invalid id message
@@ -3915,12 +3931,15 @@ let dispatch ctx id wire raw_params =
                                         | Some goal -> goal.status
                                         | None -> "active"));
                                  token_budget =
-                                   (match budget_update with
-                                    | None -> (
-                                        match existing with
-                                        | Some goal -> goal.token_budget
+                                   Goal_budget_wiring
+                                   .resolved_budget ~maximum
+                                     ~existing_goal:(existing <> None)
+                                     ~existing_budget:
+                                       (match existing with
+                                        | Some goal ->
+                                            goal.token_budget
                                         | None -> None)
-                                    | Some value -> value);
+                                     ~budget_update;
                                  tokens_used =
                                    (match existing with
                                     | Some goal -> goal.tokens_used
@@ -3964,7 +3983,7 @@ let dispatch ctx id wire raw_params =
                                       ( "goal",
                                         Store.goal_json thread.Store.id
                                           goal );
-                                    ]))))))))
+                                    ])))))))))
   | "thread/goal/get" -> (
       (* strict decode (deepening88): threadId required String
          before load, as goal/clear already decoded; a

@@ -38153,6 +38153,248 @@ for line in sys.stdin:
       && not
            (any_fg M.plugin_sharing_not_enabled_error share_enabled_fg)));
 
+  (* unit-test round 10: thread/goal/set configured maximum
+     token budget ([goals] max_goal_token_budget) caps and
+     defaults the stored budget fail-closed in upstream
+     guard order; explicit null resolves to the maximum,
+     status-only updates keep an over-maximum budget *)
+  (let module M =
+     Codex_appserver.Codex_appserver_unit_goal_budget_cap_semantics
+   in
+   let contains_gb needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_gb needle lines = List.exists (contains_gb needle) lines in
+   check "unit goal-budget blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 5);
+   check
+     "unit goal-budget cap default keep resolution and validation trigger"
+     (M.invalid_request_error_code = -32600
+      && M.validate_budget ~maximum:(Some 100) (Some 100) = Ok ()
+      && M.validate_budget ~maximum:(Some 100) (Some 101)
+         = Error (M.budget_exceeds_error 101 100)
+      && M.validate_budget ~maximum:(Some 100) (Some 0)
+         = Error M.budget_positive_error
+      && M.validate_budget ~maximum:None (Some 100000) = Ok ()
+      && M.validate_budget ~maximum:(Some 100) None = Ok ()
+      && M.validation_applies ~objective_present:true
+           ~budget_update_present:false
+      && M.validation_applies ~objective_present:false
+           ~budget_update_present:true
+      && not
+           (M.validation_applies ~objective_present:false
+              ~budget_update_present:false)
+      && M.resolved_budget ~maximum:(Some 100) ~existing_goal:false
+           ~existing_budget:None ~budget_update:None
+         = Some 100
+      && M.resolved_budget ~maximum:(Some 100) ~existing_goal:true
+           ~existing_budget:None ~budget_update:None
+         = None
+      && M.resolved_budget ~maximum:(Some 100) ~existing_goal:true
+           ~existing_budget:(Some 500) ~budget_update:None
+         = Some 500
+      && M.resolved_budget ~maximum:(Some 100) ~existing_goal:true
+           ~existing_budget:(Some 50) ~budget_update:(Some None)
+         = Some 100
+      && M.resolved_budget ~maximum:None ~existing_goal:true
+           ~existing_budget:(Some 50) ~budget_update:(Some None)
+         = None
+      && M.resolved_budget ~maximum:(Some 100) ~existing_goal:false
+           ~existing_budget:None ~budget_update:(Some (Some 42))
+         = Some 42);
+   let home_gb =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-gb-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_gb 0o755 with Unix.Unix_error _ -> ());
+   let write_gb name text =
+     let oc = open_out (Filename.concat home_gb name) in
+     output_string oc text;
+     close_out oc
+   in
+   let remove_gb name =
+     try Sys.remove (Filename.concat home_gb name) with _ -> ()
+   in
+   write_gb "config.toml" "[goals]\nmax_goal_token_budget = 100\n";
+   let session_gb =
+     S.create_session { S.default_config with codex_home = home_gb }
+   in
+   ignore
+     (feed session_gb
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-gb","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_gb {|{"method":"initialized"}|});
+   let rpc_gb id method_ params =
+     feed session_gb
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let thread_id_gb lines =
+     let text = String.concat "\n" lines in
+     let marker = {|"thread":{"id":"|} in
+     let rec find i =
+       if i + String.length marker > String.length text then ""
+       else if String.sub text i (String.length marker) = marker then
+         let start = i + String.length marker in
+         let rec stop j =
+           if j >= String.length text || text.[j] = '"' then j
+           else stop (j + 1)
+         in
+         String.sub text start (stop start - start)
+       else find (i + 1)
+     in
+     find 0
+   in
+   let tid_gb =
+     thread_id_gb
+       (rpc_gb 10 "thread/start"
+          {|{"cwd":"/tmp","approvalPolicy":"untrusted","sandbox":"read-only"}|})
+   in
+   let over_gb =
+     rpc_gb 11 "thread/goal/set"
+       (Printf.sprintf
+          {|{"threadId":"%s","objective":"over-gb","tokenBudget":101}|}
+          tid_gb)
+   in
+   let get_after_over_gb =
+     rpc_gb 12 "thread/goal/get"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_gb)
+   in
+   check
+     "negative probe goal budget over configured maximum rejects, no goal lands"
+     (tid_gb <> ""
+      && any_gb {|"code":-32600|} over_gb
+      && any_gb (M.budget_exceeds_error 101 100) over_gb
+      && any_gb {|"goal":null|} get_after_over_gb
+      && not (any_gb "over-gb" get_after_over_gb));
+   let default_gb =
+     rpc_gb 13 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","objective":"real-gb"}|}
+          tid_gb)
+   in
+   let null_gb =
+     rpc_gb 14 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","tokenBudget":null}|} tid_gb)
+   in
+   let fifty_gb =
+     rpc_gb 15 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","tokenBudget":50}|} tid_gb)
+   in
+   let keep_gb =
+     rpc_gb 16 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","objective":"real-gb-2"}|}
+          tid_gb)
+   in
+   check
+     "goal budget defaults to maximum, null resolves to maximum, keep preserves"
+     (any_gb {|"tokenBudget":100|} default_gb
+      && any_gb {|"tokenBudget":100|} null_gb
+      && not (any_gb {|"tokenBudget":null|} null_gb)
+      && any_gb {|"tokenBudget":50|} fifty_gb
+      && any_gb {|"objective":"real-gb-2"|} keep_gb
+      && any_gb {|"tokenBudget":50|} keep_gb);
+   let unknown_gb =
+     rpc_gb 20 "thread/goal/set"
+       {|{"threadId":"00000000-0000-4000-8000-0000000000aa","objective":"x-gb","tokenBudget":101}|}
+   in
+   let empty_objective_gb =
+     rpc_gb 21 "thread/goal/set"
+       (Printf.sprintf
+          {|{"threadId":"%s","objective":"  ","tokenBudget":101}|}
+          tid_gb)
+   in
+   let zero_gb =
+     rpc_gb 22 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","tokenBudget":0}|} tid_gb)
+   in
+   check
+     "negative probe goal budget guard order load then objective then positivity then cap"
+     (any_gb "thread not found" unknown_gb
+      && not (any_gb "exceeds the maximum" unknown_gb)
+      && any_gb "goal objective must not be empty" empty_objective_gb
+      && not (any_gb "exceeds the maximum" empty_objective_gb)
+      && any_gb M.budget_positive_error zero_gb);
+   remove_gb "config.toml";
+   let five_hundred_gb =
+     rpc_gb 30 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","tokenBudget":500}|} tid_gb)
+   in
+   write_gb "config.toml" "[goals]\nmax_goal_token_budget = 100\n";
+   let status_only_gb =
+     rpc_gb 31 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","status":"paused"}|} tid_gb)
+   in
+   let objective_keep_gb =
+     rpc_gb 32 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","objective":"real-gb-3"}|}
+          tid_gb)
+   in
+   let over_existing_gb =
+     rpc_gb 33 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","tokenBudget":101}|} tid_gb)
+   in
+   let get_existing_gb =
+     rpc_gb 34 "thread/goal/get"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_gb)
+   in
+   check
+     "goal status/objective keep over-maximum budget, over-cap set leaves it intact"
+     (any_gb {|"tokenBudget":500|} five_hundred_gb
+      && any_gb {|"status":"paused"|} status_only_gb
+      && any_gb {|"tokenBudget":500|} status_only_gb
+      && any_gb {|"tokenBudget":500|} objective_keep_gb
+      && any_gb (M.budget_exceeds_error 101 100) over_existing_gb
+      && any_gb {|"objective":"real-gb-3"|} get_existing_gb
+      && any_gb {|"tokenBudget":500|} get_existing_gb);
+   write_gb "config.toml" "[goals]\nmax_goal_token_budget = 0\n";
+   let zero_max_gb =
+     rpc_gb 40 "thread/goal/set"
+       (Printf.sprintf
+          {|{"threadId":"%s","objective":"should-not-land-gb","tokenBudget":10}|}
+          tid_gb)
+   in
+   write_gb "config.toml"
+     "[goals]\nmax_goal_token_budget = \"lots\"\n";
+   let string_max_gb =
+     rpc_gb 41 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","tokenBudget":10}|} tid_gb)
+   in
+   write_gb "config.toml"
+     "[goals]\nmax_goal_token_budget = 99999999999999999999\n";
+   let huge_max_gb =
+     rpc_gb 42 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","tokenBudget":10}|} tid_gb)
+   in
+   remove_gb "config.toml";
+   let get_invalid_gb =
+     rpc_gb 43 "thread/goal/get"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_gb)
+   in
+   let clear_gb =
+     rpc_gb 44 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","tokenBudget":null}|} tid_gb)
+   in
+   let big_gb =
+     rpc_gb 45 "thread/goal/set"
+       (Printf.sprintf {|{"threadId":"%s","tokenBudget":100000}|}
+          tid_gb)
+   in
+   check
+     "negative probe malformed goal maximum fails closed, removal restores clear and large budget"
+     (any_gb M.max_config_invalid_error zero_max_gb
+      && any_gb M.max_config_invalid_error string_max_gb
+      && any_gb M.max_config_error huge_max_gb
+      && any_gb {|"objective":"real-gb-3"|} get_invalid_gb
+      && not (any_gb "should-not-land-gb" get_invalid_gb)
+      && any_gb {|"tokenBudget":null|} clear_gb
+      && any_gb {|"tokenBudget":100000|} big_gb));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
