@@ -3699,5 +3699,8 @@ let () =
   List.iter
     (fun (name, ok) -> check ("unit exec output probe: " ^ name) ok)
     (Codex_cli_unit_exec_output_probes.probes ());
+  List.iter
+    (fun (name, ok) -> check ("unit main probe: " ^ name) ok)
+    (Codex_cli_unit_main_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

@@ -11760,3 +11760,57 @@ lib helpers above, so cases run production semantics.
 selftest 3,069 checks, 0 failures (dune -j 2, isolated build
 dir + TMPDIR under ~/workspace/.tmp-cache/cli-r3).
 ococ overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 4: cli main.rs pure surface (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 154; remaining was 293.  This round pins
++110 executably in codex_cli_unit_main_probes (resident in
+selftest, negative neighbours pinned): cli/src/main.rs
+110/124 -- profile-v2 5 (loader overrides, rejected for
+config-management, allowed for runtime, import prompt,
+non-plain name parse rejection), worktree guard 2 (all 6
+supported positions, all 8 snapshot rejection lines exact),
+exec resume parse 2, approve-for-me/permission conflicts 9
+(interactive preset expansion exact, help scope/alias
+hiding, root-to-exec propagation, later sandbox/approval
+partial overrides, root-permission preservation for
+resume/fork, conflict trio), debug/queue/tcp-tunnel/
+responses 5 (queue local-options help snapshot exact),
+plugin namespace 8 (marketplace top-level rejection),
+update/archive/delete 3 (archive scoped-flag merge,
+delete --force UUID wording), sandbox parse 8 (launcher
+trailing command, uninstall separator, permission-profile
+singular/legacy/short/config forms, profile-control
+requirement), resume/fork finalize 21 (picker/last/session/
+prompt selection, --last conflict, merged option flags,
+no-daemon/no-alt-screen both positions), app-server/
+strict-config/exec-server 9 (forward registration
+requirements, root strict-config rejection wording),
+remote-mode guards 9, app-server transport/auth 18
+(code-mode host URL rejection table with credential
+redaction, listen ws/stdio/unix/off/invalid, stdio
+conflict, daemon subcommands, proxy sock resolution,
+capability/signed-bearer flags, removed insecure flag),
+features 11 (enable/disable parse, toggle overrides incl.
+legacy/removed keys, unknown/compound strict-config
+errors).  Cumulative pinned: 264 of 447; remaining 183
+stay assertion-transcribed only.  Lion classes: pure
+parse/guard/finalize semantics 110; blocked 14 in cluster
+(interactive TUI future size = implementation detail,
+windows update resolution = platform, updater http
+client factory 3 = ConfigBuilder/http-client config+
+provider tracks, format_exit_messages 9 = tui
+AppExitInfo surface), not fake-pinned.  No production
+deviation found: all guard rejections already matched
+upstream (fail-open sweep clean); two first-run probe
+failures were probe-side representation (socket_path arg
+id, listen default kept as declared clap default with
+absence meaning stdio in the driver), fixed in the probe
+without loosening upstream assertions.  Auto-review
+preset is pinned as flag occurrence plus the exact
+three-override production expansion, matching occx's
+representation of upstream's materialised raw_overrides.
+selftest 3,179 checks, 0 failures (dune -j 2, isolated
+build dir + TMPDIR under ~/workspace/.tmp-cache/cli-r4).
+ococ overlap: none found.  New-write share: 100%.
