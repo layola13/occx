@@ -2846,6 +2846,7 @@ type field_check =
   | FDeriveEnum of string * string list
   | FEnumAlias of string * string list * string list
   | FEnumAtParent of string list
+  | FDeriveEnumAtParent of string * string list
   | FStringList
   | FPathList
   | FStringMap
@@ -3059,6 +3060,11 @@ and check_value path check value =
   | FEnumAlias (name, _, _), v -> invalid_type path v ("enum " ^ name)
   | FEnumAtParent variants, v ->
       check_value (parent_path path) (FEnum variants) v
+  (* derive enum flattened into the parent struct (round 75:
+     TuiNotificationSettings notification_method /
+     notification_condition): derive wording, parent path *)
+  | FDeriveEnumAtParent (name, variants), v ->
+      check_value (parent_path path) (FDeriveEnum (name, variants)) v
   | FStringList, T.Array xs -> check_string_elements path xs
   | FStringList, v -> invalid_type path v "a sequence"
   | FIntList expected, T.Array xs ->
@@ -3578,7 +3584,8 @@ and check_value path check value =
   | FWebSearchTool, T.Table entries ->
       let fields =
         [
-          ("context_size", FEnum [ "low"; "medium"; "high" ]);
+          ("context_size",
+           FDeriveEnum ("WebSearchContextSize", [ "low"; "medium"; "high" ]));
           ("allowed_domains", FStringList);
           ( "location",
             FTable
@@ -4239,8 +4246,10 @@ let tui_fields =
     ("default_cloud_environments", FNestedStringMap);
     ("notifications", FNotifications);
     ( "notification_method",
-      FEnumAtParent [ "auto"; "osc9"; "osc777"; "bel" ] );
-    ("notification_condition", FEnumAtParent [ "unfocused"; "always" ]);
+      FDeriveEnumAtParent
+        ("NotificationMethod", [ "auto"; "osc9"; "osc777"; "bel" ]) );
+    ( "notification_condition",
+      FDeriveEnumAtParent ("NotificationCondition", [ "unfocused"; "always" ]) );
     ("animations", FBool);
     ("screen_reader_detection_done", FBool);
     ( "effects",
@@ -4276,17 +4285,21 @@ let tui_fields =
     ("max_conversation_width", FConversationWidth);
     ("sidebar_width_percent", FInt "u8");
     ("mouse_scroll_speed", FMouseScrollSpeed);
-    ("copy_on_select", FEnum [ "auto"; "always"; "never" ]);
+    ("copy_on_select",
+     FDeriveEnum ("CopyOnSelect", [ "auto"; "always"; "never" ]));
     ("copy_on_select_clear_selection", FBool);
-    ("right_click_paste", FEnum [ "auto"; "on"; "off" ]);
-    ("alternate_screen", FEnum [ "auto"; "always"; "never" ]);
+    ("right_click_paste",
+     FDeriveEnum ("RightClickPaste", [ "auto"; "on"; "off" ]));
+    ("alternate_screen",
+     FDeriveEnum ("AltScreenMode", [ "auto"; "always"; "never" ]));
     ("status_line", FStringList);
     ("status_line_provider", FStatusLineProvider);
     ("status_line_use_colors", FBool);
     ("terminal_title", FStringList);
     ("theme", FString);
     ("pet", FString);
-    ("pet_anchor", FEnum [ "composer"; "screen-bottom" ]);
+    ("pet_anchor",
+     FDeriveEnum ("TuiPetAnchor", [ "composer"; "screen-bottom" ]));
     ( "session_picker_view",
       FDeriveEnum ("SessionPickerViewMode", [ "comfortable"; "dense" ]) );
     ( "agents_overview_grouping",
@@ -4320,14 +4333,17 @@ let tools_toml_check =
         ( "image_generation",
           FTable
             ( "ImageGenerationToolConfig",
-              [ ("storage", FEnum [ "codex_home"; "workspace" ]) ] ) );
+              [ ( "storage",
+                    FDeriveEnum
+                      ("ImageGenerationStorage", [ "codex_home"; "workspace" ]) ) ] ) );
         ("history", FBool);
         ( "notes",
           FTable
             ( "NotesToolConfig",
               [
                 ("enabled", FBool);
-                ("recent", FEnum [ "none"; "names"; "content" ]);
+                ("recent",
+                 FDeriveEnum ("RecentNotes", [ "none"; "names"; "content" ]));
               ] ) );
       ] )
 

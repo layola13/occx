@@ -20683,5 +20683,317 @@ all "inv" (fun src -> err src = gateway_err)
          | Error _ -> false));
 
 
+
+  check "round75 tui tools enums decode wording"
+    (let module M = Codex_config.Codex_config_tui_tools_enums_toml in
+     let unknown variants v =
+       "unknown variant `" ^ v ^ "`, expected "
+       ^ (match variants with
+          | [ one ] -> "`" ^ one ^ "`"
+          | [ first; second ] -> "`" ^ first ^ "` or `" ^ second ^ "`"
+          | many ->
+              "one of "
+              ^ String.concat ", " (List.map (fun x -> "`" ^ x ^ "`") many))
+     in
+     (* per enum: every variant decodes / round-trips through
+        to_string, of_string, encode and Debug; bogus, empty and
+        datetime spellings are unknown variants;
+        integer/boolean/float/sequence/map shapes carry the
+        derive "expected enum <Name>" wording *)
+     let enum_arms name variants decode to_string of_string encode debug
+         debugs =
+       List.for_all2
+         (fun v d ->
+           (match decode (T.String v) with
+            | Ok decoded ->
+                to_string decoded = v && debug decoded = d
+                && encode decoded = T.String v
+                && decode (encode decoded) = Ok decoded
+            | Error _ -> false)
+           && (match of_string v with
+               | Some decoded -> to_string decoded = v
+               | None -> false))
+         variants debugs
+       && decode (T.String "bogus") = Error (unknown variants "bogus")
+       && decode (T.String "") = Error (unknown variants "")
+       && decode (T.Datetime ("2026-01-02", T.Local_date))
+          = Error (unknown variants "2026-01-02")
+       && decode (T.Integer 2L)
+          = Error ("invalid type: integer `2`, expected enum " ^ name)
+       && decode (T.Boolean true)
+          = Error ("invalid type: boolean `true`, expected enum " ^ name)
+       && decode (T.Float 1.5)
+          = Error
+              ("invalid type: floating point `1.5`, expected enum " ^ name)
+       && decode (T.Array [])
+          = Error ("invalid type: sequence, expected enum " ^ name)
+       && decode (T.Table [])
+          = Error ("invalid type: map, expected enum " ^ name)
+     in
+     enum_arms "NotificationMethod" [ "auto"; "osc9"; "osc777"; "bel" ]
+       M.decode_notification_method M.notification_method_to_string
+       M.notification_method_of_string M.encode_notification_method
+       M.notification_method_debug [ "Auto"; "Osc9"; "Osc777"; "Bel" ]
+     && enum_arms "NotificationCondition" [ "unfocused"; "always" ]
+          M.decode_notification_condition M.notification_condition_to_string
+          M.notification_condition_of_string M.encode_notification_condition
+          M.notification_condition_debug [ "Unfocused"; "Always" ]
+     && enum_arms "TuiPetAnchor" [ "composer"; "screen-bottom" ]
+          M.decode_tui_pet_anchor M.tui_pet_anchor_to_string
+          M.tui_pet_anchor_of_string M.encode_tui_pet_anchor
+          M.tui_pet_anchor_debug [ "Composer"; "ScreenBottom" ]
+     && enum_arms "RightClickPaste" [ "auto"; "on"; "off" ]
+          M.decode_right_click_paste M.right_click_paste_to_string
+          M.right_click_paste_of_string M.encode_right_click_paste
+          M.right_click_paste_debug [ "Auto"; "On"; "Off" ]
+     && enum_arms "CopyOnSelect" [ "auto"; "always"; "never" ]
+          M.decode_copy_on_select M.copy_on_select_to_string
+          M.copy_on_select_of_string M.encode_copy_on_select
+          M.copy_on_select_debug [ "Auto"; "Always"; "Never" ]
+     && enum_arms "AltScreenMode" [ "auto"; "always"; "never" ]
+          M.decode_alt_screen_mode M.alt_screen_mode_to_string
+          M.alt_screen_mode_of_string M.encode_alt_screen_mode
+          M.alt_screen_mode_debug [ "Auto"; "Always"; "Never" ]
+     && enum_arms "ImageGenerationStorage" [ "codex_home"; "workspace" ]
+          M.decode_image_generation_storage
+          M.image_generation_storage_to_string
+          M.image_generation_storage_of_string
+          M.encode_image_generation_storage M.image_generation_storage_debug
+          [ "CodexHome"; "Workspace" ]
+     && enum_arms "RecentNotes" [ "none"; "names"; "content" ]
+          M.decode_recent_notes M.recent_notes_to_string
+          M.recent_notes_of_string M.encode_recent_notes M.recent_notes_debug
+          [ "None"; "Names"; "Content" ]
+     && enum_arms "WebSearchContextSize" [ "low"; "medium"; "high" ]
+          M.decode_web_search_context_size M.web_search_context_size_to_string
+          M.web_search_context_size_of_string
+          M.encode_web_search_context_size M.web_search_context_size_debug
+          [ "Low"; "Medium"; "High" ]
+     (* case / Rust-name / underscore spellings are not aliases *)
+     && M.decode_notification_method (T.String "Osc9")
+        = Error
+            "unknown variant `Osc9`, expected one of `auto`, `osc9`, \
+             `osc777`, `bel`"
+     && M.decode_notification_method (T.String "osc_9")
+        = Error
+            "unknown variant `osc_9`, expected one of `auto`, `osc9`, \
+             `osc777`, `bel`"
+     && M.decode_tui_pet_anchor (T.String "screen_bottom")
+        = Error
+            "unknown variant `screen_bottom`, expected `composer` or \
+             `screen-bottom`"
+     && M.decode_right_click_paste (T.String "true")
+        = Error
+            "unknown variant `true`, expected one of `auto`, `on`, `off`"
+     && M.decode_copy_on_select (T.String "Always")
+        = Error
+            "unknown variant `Always`, expected one of `auto`, `always`, \
+             `never`"
+     && M.decode_alt_screen_mode (T.String "inline")
+        = Error
+            "unknown variant `inline`, expected one of `auto`, `always`, \
+             `never`"
+     && M.decode_image_generation_storage (T.String "codex-home")
+        = Error
+            "unknown variant `codex-home`, expected `codex_home` or \
+             `workspace`"
+     && M.decode_recent_notes (T.String "paths")
+        = Error
+            "unknown variant `paths`, expected one of `none`, `names`, \
+             `content`"
+     && M.decode_web_search_context_size (T.String "Medium")
+        = Error
+            "unknown variant `Medium`, expected one of `low`, `medium`, \
+             `high`");
+
+  check "round75 tui tools enums defaults display"
+    (let module M = Codex_config.Codex_config_tui_tools_enums_toml in
+     M.default_notification_method = M.Notification_auto
+     && M.default_notification_condition = M.Unfocused
+     && M.default_tui_pet_anchor = M.Composer
+     && M.default_right_click_paste = M.Paste_auto
+     && M.default_copy_on_select = M.Copy_auto
+     && M.default_alt_screen_mode = M.Alt_auto
+     && M.default_image_generation_storage = M.Storage_codex_home
+     && M.default_recent_notes = M.Recent_none
+     (* defaults encode to their variant strings *)
+     && M.encode_notification_method M.default_notification_method
+        = T.String "auto"
+     && M.encode_notification_condition M.default_notification_condition
+        = T.String "unfocused"
+     && M.encode_tui_pet_anchor M.default_tui_pet_anchor
+        = T.String "composer"
+     && M.encode_right_click_paste M.default_right_click_paste
+        = T.String "auto"
+     && M.encode_copy_on_select M.default_copy_on_select = T.String "auto"
+     && M.encode_alt_screen_mode M.default_alt_screen_mode = T.String "auto"
+     && M.encode_image_generation_storage M.default_image_generation_storage
+        = T.String "codex_home"
+     && M.encode_recent_notes M.default_recent_notes = T.String "none"
+     (* Display exists only for these four upstream and prints the
+        canonical spelling for every variant *)
+     && List.map M.notification_method_display
+          [ M.Notification_auto; M.Osc9; M.Osc777; M.Bel ]
+        = [ "auto"; "osc9"; "osc777"; "bel" ]
+     && List.map M.notification_condition_display
+          [ M.Unfocused; M.Condition_always ]
+        = [ "unfocused"; "always" ]
+     && List.map M.alt_screen_mode_display
+          [ M.Alt_auto; M.Alt_always; M.Alt_never ]
+        = [ "auto"; "always"; "never" ]
+     && List.map M.web_search_context_size_display
+          [ M.Context_low; M.Context_medium; M.Context_high ]
+        = [ "low"; "medium"; "high" ]);
+
+  check "round75 tui tools enums config wiring"
+    (let err_path src =
+       match T.parse src with
+       | Error _ -> Some ([ "parse" ], "parse error")
+       | Ok root -> (
+           match Ty.decode root with
+           | Ok _ -> None
+           | Error e -> Some (e.Ty.path, e.Ty.message))
+     in
+     let module Prof = Codex_config.Codex_config_profile_toml in
+     (* flattened notification pair: derive wording at the [tui]
+        parent path, datetime arm *)
+     err_path "[tui]\nnotification_method=7\n"
+     = Some
+         ( [ "tui" ],
+           "invalid type: integer `7`, expected enum NotificationMethod" )
+     && err_path "[tui]\nnotification_method=2026-01-02\n"
+        = Some
+            ( [ "tui" ],
+              "unknown variant `2026-01-02`, expected one of `auto`, \
+               `osc9`, `osc777`, `bel`" )
+     && err_path "[tui]\nnotification_condition=true\n"
+        = Some
+            ( [ "tui" ],
+              "invalid type: boolean `true`, expected enum \
+               NotificationCondition" )
+     && err_path
+          "[tui]\nnotification_method='osc777'\n\
+           notification_condition='always'\n"
+        = None
+     (* plain [tui] fields: derive wording at the field path *)
+     && err_path "[tui]\ncopy_on_select=2\n"
+        = Some
+            ( [ "tui"; "copy_on_select" ],
+              "invalid type: integer `2`, expected enum CopyOnSelect" )
+     && err_path "[tui]\nright_click_paste=[]\n"
+        = Some
+            ( [ "tui"; "right_click_paste" ],
+              "invalid type: sequence, expected enum RightClickPaste" )
+     && err_path "[tui]\nalternate_screen=1.5\n"
+        = Some
+            ( [ "tui"; "alternate_screen" ],
+              "invalid type: floating point `1.5`, expected enum \
+               AltScreenMode" )
+     && err_path "[tui]\npet_anchor={}\n"
+        = Some
+            ( [ "tui"; "pet_anchor" ],
+              "invalid type: map, expected enum TuiPetAnchor" )
+     && err_path "[tui]\npet_anchor=2026-01-02\n"
+        = Some
+            ( [ "tui"; "pet_anchor" ],
+              "unknown variant `2026-01-02`, expected `composer` or \
+               `screen-bottom`" )
+     && err_path
+          "[tui]\ncopy_on_select='never'\nright_click_paste='off'\n\
+           alternate_screen='always'\npet_anchor='screen-bottom'\n"
+        = None
+     (* [tools] fields: derive wording; context_size stays inside
+        the untagged web-search wording *)
+     && err_path "[tools.image_generation]\nstorage=2\n"
+        = Some
+            ( [ "tools"; "image_generation"; "storage" ],
+              "invalid type: integer `2`, expected enum \
+               ImageGenerationStorage" )
+     && err_path "[tools.image_generation]\nstorage=2026-01-02\n"
+        = Some
+            ( [ "tools"; "image_generation"; "storage" ],
+              "unknown variant `2026-01-02`, expected `codex_home` or \
+               `workspace`" )
+     && err_path "[tools.notes]\nrecent=true\n"
+        = Some
+            ( [ "tools"; "notes"; "recent" ],
+              "invalid type: boolean `true`, expected enum RecentNotes" )
+     && err_path "[tools.notes]\nrecent=2026-01-02\n"
+        = Some
+            ( [ "tools"; "notes"; "recent" ],
+              "unknown variant `2026-01-02`, expected one of `none`, \
+               `names`, `content`" )
+     && err_path "[tools.web_search]\ncontext_size=2\n"
+        = Some
+            ( [ "tools"; "web_search" ],
+              "data did not match any variant of untagged enum \
+               WebSearchToolConfigInput" )
+     && err_path
+          "[tools.image_generation]\nstorage='workspace'\n\
+           [tools.notes]\nrecent='content'\n\
+           [tools.web_search]\ncontext_size='low'\n"
+        = None
+     (* profiles.*.tools carries the same wording *)
+     && err_path "[profiles.p.tools.image_generation]\nstorage=[]\n"
+        = Some
+            ( [ "profiles"; "p"; "tools"; "image_generation"; "storage" ],
+              "invalid type: sequence, expected enum \
+               ImageGenerationStorage" )
+     && err_path "[profiles.p.tools.notes]\nrecent=2\n"
+        = Some
+            ( [ "profiles"; "p"; "tools"; "notes"; "recent" ],
+              "invalid type: integer `2`, expected enum RecentNotes" )
+     (* typed ToolsToml decoder carries the same wording, incl.
+        the datetime arm, and still decodes valid values *)
+     && Prof.decode_tools_config
+          (T.Table
+             [
+               ( "image_generation",
+                 T.Table [ ("storage", T.Boolean true) ] );
+             ])
+        = Error
+            "invalid type: boolean `true`, expected enum \
+             ImageGenerationStorage"
+     && Prof.decode_tools_config
+          (T.Table
+             [
+               ( "notes",
+                 T.Table
+                   [ ("recent", T.Datetime ("2026-01-02", T.Local_date)) ] );
+             ])
+        = Error
+            "unknown variant `2026-01-02`, expected one of `none`, \
+             `names`, `content`"
+     && Prof.decode_tools_config
+          (T.Table
+             [
+               ( "web_search",
+                 T.Table [ ("context_size", T.Integer 2L) ] );
+             ])
+        = Error
+            "data did not match any variant of untagged enum \
+             WebSearchToolConfigInput"
+     && (match
+           Prof.decode_tools_config
+             (T.Table
+                [
+                  ( "image_generation",
+                    T.Table [ ("storage", T.String "workspace") ] );
+                  ("notes", T.Table [ ("recent", T.String "names") ]);
+                  ( "web_search",
+                    T.Table [ ("context_size", T.String "medium") ] );
+                ])
+         with
+         | Ok tools ->
+             tools.Prof.tools_image_generation = Some Prof.Storage_workspace
+             && (match tools.Prof.tools_notes with
+                 | Some n -> n.Prof.notes_recent = Some Prof.Recent_names
+                 | None -> false)
+             && (match tools.Prof.tools_web_search with
+                 | Some ws -> ws.Prof.ws_context_size = Some Prof.Context_medium
+                 | None -> false)
+         | Error _ -> false));
+
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

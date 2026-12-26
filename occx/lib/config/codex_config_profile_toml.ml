@@ -82,37 +82,13 @@ let decode_string_list = function
       go [] xs
   | v -> Ext.bc_invalid v "a sequence"
 
-(* Plain serde enum: unknown-variant lists the canonical
-   variants only (aliases accepted by [of_string] are not
-   listed); a non-string is the unit-variant wording.
-   ApprovalsReviewer is a derive enum and carries the derive
-   "expected enum ApprovalsReviewer" wording instead
-   (round 67); round 74 moved SandboxMode / ReasoningSummary /
-   Verbosity / Personality / WebSearchMode to decode_derive_enum
-   below, the remaining decode_enum callers (web-search context
-   size, notes recent, image-generation storage) keep their
-   wording pending their own pins. *)
-let decode_enum variants of_string = function
-  | T.String s -> (
-      match of_string s with
-      | Some v -> Ok v
-      | None ->
-          Error
-            (Printf.sprintf "unknown variant `%s`, expected %s" s
-               (match variants with
-               | [ one ] -> Printf.sprintf "`%s`" one
-               | [ first; second ] ->
-                   Printf.sprintf "`%s` or `%s`" first second
-               | many ->
-                   "one of "
-                   ^ String.concat ", "
-                       (List.map (Printf.sprintf "`%s`") many))))
-  | _ -> Error "invalid type: unit variant, expected string only"
-
 (* Derive enums (round 73): SessionPickerViewMode and
    WindowsSandboxModeToml carry the derive "expected enum
    <Name>" wording and accept a datetime spelling as an
-   unknown variant, unlike decode_enum above. *)
+   unknown variant.  Round 75 moved the last plain
+   decode_enum callers (web-search context size, notes
+   recent, image-generation storage) here too and removed
+   decode_enum. *)
 let decode_derive_enum name variants of_string = function
   | T.String s | T.Datetime (s, _) -> (
       match of_string s with
@@ -371,7 +347,8 @@ let decode_web_search_tool value =
               fun acc v ->
                 let* decoded =
                   opt
-                    (decode_enum [ "low"; "medium"; "high" ]
+                    (decode_derive_enum "WebSearchContextSize"
+                       [ "low"; "medium"; "high" ]
                        web_search_context_size_of_string)
                     v
                 in
@@ -473,7 +450,7 @@ let decode_notes_tool value =
         fun acc v ->
           let* decoded =
             opt
-              (decode_enum [ "none"; "names"; "content" ]
+              (decode_derive_enum "RecentNotes" [ "none"; "names"; "content" ]
                  recent_notes_of_string)
               v
           in
@@ -531,8 +508,8 @@ let decode_image_generation value =
     [
       ( "storage",
         fun _acc v ->
-          decode_enum [ "codex_home"; "workspace" ]
-            image_generation_storage_of_string v );
+          decode_derive_enum "ImageGenerationStorage"
+            [ "codex_home"; "workspace" ] image_generation_storage_of_string v );
     ]
     Storage_codex_home value
 

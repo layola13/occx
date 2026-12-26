@@ -10369,3 +10369,71 @@ image-generation storage and notes recent, browser-use /
 auto-review / realtime and other nested tables) keep their
 unit-variant wording pending their own pins; schemars shapes
 stay with the schema track.
+
+## Completeness deepening round 75 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(345 total).  One new semantic file
+(codex_config_tui_tools_enums_toml.ml, 308 lines).
+
+Cluster: config/src/types.rs NotificationMethod /
+NotificationCondition / TuiPetAnchor / RightClickPaste /
+CopyOnSelect, protocol/src/config_types.rs AltScreenMode /
+WebSearchContextSize, config/src/config_toml.rs
+ImageGenerationStorage / RecentNotes typed serde surface
+(previously only field-check table arms and, for the three tools
+enums, decode_enum in Codex_config_profile_toml).  Exact pins in
+three new checks (~230 assertion arms: every variant of all nine
+enums decodes, round-trips through to_string / of_string /
+encode and prints derived Debug; bogus, empty, Rust-name/case/
+underscore and datetime spellings are unknown variants listing
+canonical spellings in declaration order; integer/boolean/float/
+sequence/map shapes carry the derive "expected enum <Name>"
+wording for all nine; derived Defaults Auto / Unfocused /
+Composer / Auto / Auto / Auto / CodexHome / None and their
+encodings; Display for the four enums that derive or implement
+it upstream, every variant; [tui] wiring path+wording for all
+six incl. the flattened notification pair at the parent path and
+datetime arms, [tools] storage / recent wiring incl. datetime
+arms, context_size staying inside the untagged
+WebSearchToolConfigInput wording, profiles.*.tools storage /
+recent, and the typed ToolsToml decoder incl. valid decode of
+all three tools fields).
+
+Production fixes from the deepened pins: all nine are derive
+enums, but the wiring sites used the custom string-only
+"unit variant" wording (FEnum / FEnumAtParent in the field-check
+tables, decode_enum in Codex_config_profile_toml), so a
+non-string value reported the wrong error and a datetime spelling
+was not an unknown variant; all now report "expected enum
+<Name>" (FDeriveEnum in the tables, new FDeriveEnumAtParent
+keeping the flattened notification pair's parent path,
+decode_derive_enum in the profile module, whose decode_enum had
+no remaining callers and was removed).  The typed
+decode/encode/Debug/Default/Display bodies had no bodies; all
+added in the new file with upstream semantics, reusing the
+Codex_config_profile_toml variant types for the tools enums.
+
+ococ overlap registration (registration only, no linking):
+ococ has no TUI / tools config-enum TOML surface.  Nothing
+verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 345, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: WebSearchContextSize derives no Default
+upstream and none is invented here; TuiPetAnchor /
+RightClickPaste / CopyOnSelect / ImageGenerationStorage /
+RecentNotes derive no Display upstream and none is invented
+here; the loader-state generic validation wording ("expected a
+string for `pet_anchor`" etc.) is a separate surface and stays
+as is; the remaining FEnum fields (browser-use / auto-review /
+realtime / responses process_mode and other nested tables) keep
+their unit-variant wording pending their own pins; schemars
+shapes stay with the schema track.
