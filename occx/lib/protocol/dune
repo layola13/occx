@@ -151,6 +151,7 @@
   codex_network_policy_absent_wire_negative_probes
   codex_error_intersection_unit_transcription_probes
   codex_protocol_event_unit_depth_probes
+  codex_model_unit_depth_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

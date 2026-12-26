@@ -1215,6 +1215,29 @@ let mcp_media_data_url data mime_type =
 (* Projects one MCP ContentBlock using its wire discriminator
    and Codex metadata. Resource/resource-link blocks become
    their compact JSON text. *)
+(* Strict serde form (unit-test round 4): McpContent is a
+   tagged derive enum and McpMedia a derive struct, so a
+   duplicated known field, both mime spellings at once
+   (alias of one field), or a present wrong-typed mime
+   fails the block decode and convert_mcp_content_to_items
+   degrades it to inert JSON text, never a media item. *)
+let mcp_block_duplicate block names =
+  match block with
+  | J.Object fields ->
+      List.exists
+        (fun name ->
+          List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+        names
+  | _ -> false
+
+let mcp_media_mime block =
+  match (J.find "mimeType" block, J.find "mime_type" block) with
+  | Some _, Some _ -> Error "duplicate field `mime_type`"
+  | (None | Some J.Null), (None | Some J.Null) -> Ok None
+  | Some (J.String mime), _ | _, Some (J.String mime) -> Ok (Some mime)
+  | Some _, _ | _, Some _ ->
+      Error "invalid type for `mimeType`, expected a string"
+
 let from_content_block block =
   let meta = J.find "_meta" block in
   let meta_bool key =
@@ -1222,8 +1245,14 @@ let from_content_block block =
     | Some m -> J.find key m = Some (J.Bool true)
     | None -> false
   in
+  if mcp_block_duplicate block [ "type" ] then
+    Error "duplicate field `type`"
+  else
   match J.opt_string block "type" with
   | Some "text" -> (
+      if mcp_block_duplicate block [ "text" ] then
+        Error "duplicate field `text`"
+      else
       match J.opt_string block "text" with
       | Some text ->
           Ok
@@ -1232,13 +1261,12 @@ let from_content_block block =
              else Mcp_text text)
       | None -> Error "missing text")
   | Some "image" -> (
-      match J.opt_string block "data" with
-      | Some data ->
-          let mime =
-            match J.opt_string block "mimeType" with
-            | Some _ as m -> m
-            | None -> J.opt_string block "mime_type"
-          in
+      if mcp_block_duplicate block [ "data"; "mimeType"; "mime_type" ]
+      then Error "duplicate field in image block"
+      else
+      match (J.opt_string block "data", mcp_media_mime block) with
+      | _, Error e -> Error e
+      | Some data, Ok mime ->
           let detail =
             match meta with
             | Some m -> (
@@ -1252,17 +1280,16 @@ let from_content_block block =
           Ok
             (Mcp_image
                { image_url = mcp_media_data_url data mime; detail })
-      | None -> Error "missing data")
+      | None, Ok _ -> Error "missing data")
   | Some "audio" -> (
-      match J.opt_string block "data" with
-      | Some data ->
-          let mime =
-            match J.opt_string block "mimeType" with
-            | Some _ as m -> m
-            | None -> J.opt_string block "mime_type"
-          in
+      if mcp_block_duplicate block [ "data"; "mimeType"; "mime_type" ]
+      then Error "duplicate field in audio block"
+      else
+      match (J.opt_string block "data", mcp_media_mime block) with
+      | _, Error e -> Error e
+      | Some data, Ok mime ->
           Ok (Mcp_audio (mcp_media_data_url data mime))
-      | None -> Error "missing data")
+      | None, Ok _ -> Error "missing data")
   | Some ("resource_link" | "resource") ->
       Ok (Mcp_text (J.to_string block))
   | _ -> Error "unknown MCP content type"

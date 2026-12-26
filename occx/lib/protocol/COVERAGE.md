@@ -11972,3 +11972,59 @@ pre-round total: 20 depth probes + 3 count pins + 1
 binary-entry gate; first run 3,805 ok / 2 FAIL as above,
 runs CPU-starved by concurrent tracks).  Remaining primary
 body occurrences 0 (unchanged).
+
+Unit-test surface round 4 (protocol line, denominator 399
+unchanged): assertion-depth re-verification of the next
+largest remaining named cluster, protocol/src/models.rs
+(63 cases).  Every upstream assertion was re-read against
+the Dec-24 byte-surface pins; the sub-assertions and
+adversarial variants they did not cover are transcribed in
+codex_model_unit_depth_probes.ml (17 checks, lion four-way:
+pure semantics 17, mock IO 0 -- the tempdir cases pin only
+the legacy-policy projection, blocked 0 in this cluster,
+implementation detail 0).  Fail-open probes: forged
+permission profiles (unknown type/access spellings,
+duplicate type managed-then-disabled, relative-path grants,
+zero/fractional/string glob depth, legacy-shape widening
+with unknown fields or a string enabled), additional-
+permission overlays (present-but-empty file_system is not
+empty, wrong-typed network enabled and duplicated overlay
+fields error, unknown extra fields ignored as upstream),
+sandbox-permission near-miss spellings error instead of
+guessing an escalation, MCP metadata exactness
+(encryptedContent only boolean true, imageDetail only exact
+lowercase variants, otherwise plain text / default high),
+malformed known response items error rather than degrading
+to Other (only an unknown tag is Other), compaction alias
+re-serializes canonically, context compaction missing
+payload is None, unknown web-search action is Other.
+First run: 3,826 ok / 2 FAIL, frozen as two clusters, both
+real production gaps fixed in production bodies only:
+base-instructions provenance took a duplicated model field
+first-wins (now duplicate-field error in
+Codex_models.base_instructions_of_json), and MCP media
+blocks with a wrong-typed mime, both mime spellings at
+once, or duplicated data/text fields still became media
+items (now the block decode fails in
+Codex_executed_tool_calls_metadata.from_content_block and
+degrades to inert JSON text, upstream McpContent/McpMedia
+derive semantics; missing/null mime still falls back to
+application/octet-stream and the mime_type alias counts).
+Wiring registry 14 points, every registered point has a
+caller, plus the model_depth_gate sub-path re-exported from
+the binary protocol entry.  ococ overlap registered only;
+nothing reused.  Remaining depth tail: 221 named cases
+(284 - 63), plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.
+
+Selftest (unit-test round 4): TMPDIR=
+~/workspace/.tmp-cache/protocol-unit4 dune build -j 2
+--build-dir ~/workspace/.tmp-cache/protocol-unit4/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then the
+exe under the same TMPDIR; full protocol selfcheck: 3,828
+ok, 0 FAIL, "all self-checks passed" (+21 over the 3,807
+pre-round total: 17 depth probes + 3 count pins + 1
+binary-entry gate; first run 3,826 ok / 2 FAIL as above,
+runs CPU-starved by concurrent tracks).  Remaining primary
+body occurrences 0 (unchanged).

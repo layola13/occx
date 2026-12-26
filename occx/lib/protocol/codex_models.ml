@@ -602,6 +602,11 @@ let base_instructions_of_json j =
   (match J.find "provenance" j with
    | None | Some J.Null -> Ok None
    | Some (J.Object _ as p) -> (
+       (* serde tagged-enum form: a duplicated tag or model
+          field is a duplicate-field error, never first-wins *)
+       match check_no_duplicate_fields p [ "type"; "model" ] with
+       | Error e -> Error e
+       | Ok () -> (
        match J.opt_string p "type" with
        | Some "custom" -> Ok (Some Provenance_custom)
        | Some "model" ->
@@ -609,7 +614,7 @@ let base_instructions_of_json j =
            Ok (Some (Provenance_model { model }))
        | Some other ->
            Error ("unknown variant `" ^ other ^ "` for `provenance`")
-       | None -> Error "missing field `type` for `provenance`")
+       | None -> Error "missing field `type` for `provenance`"))
    | Some _ -> type_error "provenance" "a struct")
   >>= fun provenance -> Ok { text; provenance }
 

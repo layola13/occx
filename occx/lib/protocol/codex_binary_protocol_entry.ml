@@ -2222,3 +2222,7 @@ let network_policy_absent_wire_gate_entry =
 (* Protocol-event unit-depth gate (unit-test round 3 wiring). *)
 let protocol_event_depth_gate_entry =
   Codex_protocol_event_unit_depth_probes.protocol_event_depth_gate
+
+(* Model unit-depth gate (unit-test round 4 wiring). *)
+let model_depth_gate_entry =
+  Codex_model_unit_depth_probes.model_depth_gate
