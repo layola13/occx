@@ -1090,7 +1090,15 @@ let dynamic_tools_error raw =
       loop [] [] specs
   | _ -> None
 
-let handle_thread_start session id params =
+let rec handle_thread_start session id params =
+  match
+    Codex_appserver_unit_thread_start_decode_semantics.start_gate_error
+      params
+  with
+  | Some message -> [ respond_error id (R.invalid_request message) ]
+  | None -> handle_thread_start_gated session id params
+
+and handle_thread_start_gated session id params =
   let p = P.thread_start_params_of_json params in
   let raw = match params with Some json -> json | None -> J.Object [] in
   (* sandbox + permissions conflict, verbatim (thread_start_inner) *)

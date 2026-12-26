@@ -36721,6 +36721,143 @@ for line in sys.stdin:
       | [ (_, "/tmp", Some "read-only", Some `Untrusted) ] -> true
       | _ -> false));
 
+
+  (* unit-test round 4 (appserver): thread/start params decode
+     semantic 1:1; malformed approval/sandbox/ephemeral/trust
+     overrides reject instead of creating a thread under the
+     resolved defaults *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_unit_thread_start_decode_semantics
+   in
+   let contains_ts needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_ts needle lines = List.exists (contains_ts needle) lines in
+   let err_ts = function Error message -> message | Ok () -> "" in
+   let decode_ts json =
+     match J.parse json with
+     | Ok value -> M.thread_start_of_raw (Some value)
+     | Error _ -> Error "parse"
+   in
+   check "unit tstart blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 6);
+   check
+     "unit tstart decode granular/serviceTier-null/feature-source ok, \
+      bogus enums reject"
+     (decode_ts
+        {|{"approvalPolicy":{"granular":{"sandbox_approval":true,"rules":false,"mcp_elicitations":true}},"serviceTier":null,"sandbox":"read-only","historyMode":"paginated","sessionStartSource":"clear","threadSource":"some_feature","personality":"friendly","selectedCapabilityRoots":[{"id":"r1","location":{"type":"environment","environmentId":"local","path":"/tmp"}}]}|}
+      = Ok ()
+      && M.thread_start_of_raw None = Ok ()
+      && contains_ts "unknown variant `bogus` for `sandbox`"
+           (err_ts (decode_ts {|{"sandbox":"bogus"}|}))
+      && contains_ts "unknown variant `bogus` for `historyMode`"
+           (err_ts (decode_ts {|{"historyMode":"bogus"}|}))
+      && contains_ts "unknown variant `bogus` for `sessionStartSource`"
+           (err_ts (decode_ts {|{"sessionStartSource":"bogus"}|})));
+   check
+     "negative probe unit tstart defaulted bools reject null, \
+      capability root rejects malformed location"
+     (contains_ts "expected a boolean"
+        (err_ts (decode_ts {|{"allowProviderModelFallback":null}|}))
+      && contains_ts "expected a boolean"
+           (err_ts (decode_ts {|{"isolatedDynamicTools":null}|}))
+      && contains_ts "unknown variant `bogus` for `type`"
+           (err_ts
+              (decode_ts
+                 {|{"selectedCapabilityRoots":[{"id":"r1","location":{"type":"bogus","environmentId":"local","path":"/tmp"}}]}|}))
+      && contains_ts "missing field `path`"
+           (err_ts
+              (decode_ts
+                 {|{"selectedCapabilityRoots":[{"id":"r1","location":{"type":"environment","environmentId":"local"}}]}|})));
+   let home_ts =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-ts-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_ts 0o755 with Unix.Unix_error _ -> ());
+   let session_ts =
+     S.create_session { S.default_config with codex_home = home_ts }
+   in
+   ignore
+     (feed session_ts
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-ts","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_ts {|{"method":"initialized"}|});
+   let rpc_ts id params =
+     feed session_ts
+       (Printf.sprintf {|{"id":%d,"method":"thread/start","params":%s}|}
+          id params)
+   in
+   let bad_starts_ts =
+     List.mapi
+       (fun index params -> rpc_ts (10 + index) params)
+       [
+         {|{"approvalPolicy":"bogus"}|};
+         {|{"approvalPolicy":42}|};
+         {|{"approvalsReviewer":"bogus"}|};
+         {|{"sandbox":"bogus"}|};
+         {|{"sandbox":42}|};
+         {|{"permissions":42}|};
+         {|{"cwd":42}|};
+         {|{"model":42}|};
+         {|{"ephemeral":"yes"}|};
+         {|{"daybreakEnabled":"yes"}|};
+         {|{"disableImplicitProjectTrust":"yes"}|};
+         {|{"runtimeWorkspaceRoots":["/tmp",42]}|};
+         {|{"environments":"x"}|};
+         {|{"config":[]}|};
+         {|{"dynamicTools":{}}|};
+         {|{"serviceTier":42}|};
+         {|42|};
+       ]
+   in
+   check
+     "negative probe malformed thread/start overrides reject, no \
+      thread created or started"
+     (List.for_all
+        (fun lines ->
+          any_ts "Invalid request" lines
+          && not (any_ts {|"method":"thread/started"|} lines)
+          && not (any_ts {|"result"|} lines))
+        bad_starts_ts);
+   let bad_roots_ts =
+     rpc_ts 38 {|{"runtimeWorkspaceRoots":["relative/path"]}|}
+   in
+   let bad_cap_ts =
+     rpc_ts 39
+       {|{"selectedCapabilityRoots":[{"id":"r1","location":{"type":"environment","environmentId":"local","path":"relative"}}]}|}
+   in
+   check
+     "negative probe thread/start relative runtimeWorkspaceRoots \
+      and capability-root path reject, no thread started"
+     (any_ts
+        "invalid runtimeWorkspaceRoots: path is not absolute: \
+         relative/path"
+        bad_roots_ts
+      && not (any_ts {|"method":"thread/started"|} bad_roots_ts)
+      && any_ts "path `relative` is not absolute" bad_cap_ts
+      && not (any_ts {|"method":"thread/started"|} bad_cap_ts));
+   let none_mode_ts = rpc_ts 41 {|{"multiAgentMode":"none"}|} in
+   check
+     "unit tstart multiAgentMode none is the upstream wire alias \
+      for custom empty, start succeeds"
+     (any_ts {|"method":"thread/started"|} none_mode_ts);
+   let good_ts =
+     rpc_ts 40
+       {|{"sandbox":"read-only","approvalPolicy":"untrusted","cwd":"/tmp"}|}
+   in
+   check
+     "unit tstart valid start still creates exactly one thread \
+      after malformed batch"
+     (any_ts {|"method":"thread/started"|} good_ts
+      && any_ts {|"approvalPolicy":"untrusted"|} good_ts));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

@@ -8926,3 +8926,59 @@ one unrelated sigterm check flaked once and passed on rerun);
   original sticky untrusted/read-only//tmp); full appserver
   selftest 1661 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/utest-appserver3).
+
+## Unit-test transcription round 4 (thread/start decode)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 cases gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader).  All 14
+  stay blocked (13 windows / 1 macOS), none fake-converted;
+  re-scan each arm on a native windows/macOS host, convert
+  only then.
+- Transcribed semantic-1:1 from upstream
+  app-server-protocol v2/thread.rs (ThreadStartParams /
+  ThreadStartSource), v2/shared.rs (SandboxMode,
+  AskForApproval, ApprovalsReviewer), v2/thread_data.rs
+  (ThreadHistoryMode, ThreadSource try-from-string),
+  protocol/src/config_types.rs (Personality, MultiAgentMode
+  wire) and protocol/src/capabilities.rs
+  (SelectedCapabilityRoot) into
+  `codex_appserver_unit_thread_start_decode_semantics.ml`.
+  Lion four-class: pure semantic = serde decode of
+  ThreadStartParams + roots/capability absolute-path arms;
+  mock IO = in-process session probes; blocked = live
+  model/MCP execution behind a valid thread/start + 14
+  native census arms; implementation detail = serde error
+  positions + dynamic-tool normalize internals.
+- Frozen first: 7 new checks, type-level probes (17
+  malformed overrides) already passed pre-fix -- the generic
+  typed decoder (codex_params decode_client_params) rejects
+  them before dispatch, now pinned.  2 production failures
+  clustered: relative runtimeWorkspaceRoots accepted and
+  stored verbatim (upstream native_runtime_workspace_roots
+  rejects "invalid runtimeWorkspaceRoots: path is not
+  absolute: {path}"), relative selectedCapabilityRoots
+  location.path accepted (upstream
+  deserialize_path_uri_from_api_path rejects "path `{path}`
+  is not absolute" at decode; file:// and Windows/UNC
+  spellings stay accepted), and multiAgentMode "none"
+  false-rejected (upstream MultiAgentModeWire::None =
+  Custom("")).  Fixed fail-closed: start_gate_error wired
+  in codex_server.ml handle_thread_start before conflict
+  check/project lookup/trust persistence/thread creation;
+  "none" alias in codex_params.ml decode_enum beside the
+  SandboxPolicy post-check (also covers turn/start and
+  thread/settings/update).  Remaining: thread/resume and
+  thread/settings/update runtimeWorkspaceRoots relative
+  arms not yet gated (same upstream helper); config values
+  and dynamicTools normalize stay behind these decisions;
+  ococ overlap registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1668 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/utest-appserver4).

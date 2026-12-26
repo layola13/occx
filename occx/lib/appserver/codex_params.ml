@@ -873,6 +873,13 @@ and decode_enum (d : T.type_def) (json : J.t) : (J.t, string) result =
                  use permissionProfile for restricted reads"
           | _ -> Ok normalized
       in
+      (* MultiAgentMode hand-written wire (config_types.rs):
+         MultiAgentModeWire::None deserializes to Custom(""),
+         so the string "none" is a valid alias, not an unknown
+         variant. *)
+      if e.name = "MultiAgentMode" && json = J.String "none" then
+        Ok (J.Object [ ("custom", J.String "") ])
+      else
       match e.tagging with
       | T.Untagged ->
           let rec try_variants = function
