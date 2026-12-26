@@ -4313,6 +4313,40 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("unit transcription round12 legacy permissions depth: " ^ name)
+        ok)
+    Codex_protocol.Codex_legacy_permissions_unit_depth_probes.checks;
+  check "unit transcription round12 transcribed case count"
+    (Codex_protocol.Codex_legacy_permissions_unit_depth_probes
+     .transcribed_case_count
+     = 0);
+  check "unit transcription round12 blocked case count"
+    (Codex_protocol.Codex_legacy_permissions_unit_depth_probes
+     .blocked_case_count
+     = 0);
+  check "unit transcription round12 check count"
+    (Codex_protocol.Codex_legacy_permissions_unit_depth_probes.check_count
+     = 29);
+  check "binary entry legacy permissions depth gate declines forged status"
+    (Entry.legacy_permissions_depth_gate_entry
+       (J.Object
+          [
+            ("type", J.String "item_completed");
+            ("turn_id", J.String "turn");
+            ("completed_at_ms", J.int64 2L);
+            ( "item",
+              J.Object
+                [
+                  ("type", J.String "DynamicToolCall");
+                  ("id", J.String "d1");
+                  ("tool", J.String "t");
+                  ("status", J.String "done");
+                ] );
+          ])
+     = []);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

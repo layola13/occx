@@ -1102,6 +1102,7 @@ let with_materialized_project_roots ctx
 type deny_read_violation =
   | Violation_missing_required_deny
   | Violation_readable_path of string
+  | Violation_invalid_required_deny of string
 
 (* validate: the first conflicting readable concrete path is
    reported even when a required entry is also missing;
@@ -1117,19 +1118,23 @@ let deny_read_validate ctx ~required (selected : Models.file_system_sandbox_poli
   (* DenyReadValidator::new prepares strict (ReturnError);
      a preparation error is a violation, never no-matcher
      (fix round 14). *)
+  (* DenyReadValidator::new errors on a malformed required
+     deny glob before any validation (unit-test round 12:
+     the old fail-closed matcher still validated a selected
+     policy with no readable concrete grant). *)
   let matcher =
     if has_context_read_denials ctx required then
       match
         Extra.prepare_read_deny_matcher_with_behavior
           Extra.Invalid_glob_return_error ctx required
       with
-      | Ok m -> Some m
-      | Error _ ->
-          Some
-            { Extra.denied_roots = []; deny_globs = [];
-              invalid_pattern = true }
-    else None
+      | Ok m -> Ok (Some m)
+      | Error e -> Error (Violation_invalid_required_deny e)
+    else Ok None
   in
+  match matcher with
+  | Error violation -> Error violation
+  | Ok matcher ->
   let violating_root =
     List.find_map
       (fun (entry : Models.file_system_sandbox_entry) ->

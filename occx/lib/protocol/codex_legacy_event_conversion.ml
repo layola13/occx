@@ -355,16 +355,19 @@ let agent_message_as_legacy_events item =
              (J.obj
                 [ ( "item_id",
                     some (string_default item "id") );
-                  ( "prompt_wellbeing_results",
-                    some
-                      (array_default decision
-                         "prompt_wellbeing_results") );
+                  ( "promptWellbeingResults",
+                    match get decision "promptWellbeingResults" with
+                    | Some (J.Array _ as results) -> Some results
+                    | _ -> None );
                   ( "moderated",
                     some
                       (J.Bool
                          (J.bool_or decision "moderated"
                             false)) );
-                  ("display", opt_field decision "display")
+                  ( "display",
+                    match get decision "display" with
+                    | Some J.Null | None -> None
+                    | Some display -> Some display )
                 ])) ]
   | _ -> List.map (fun text -> make text None) texts
 
@@ -462,9 +465,8 @@ let dynamic_tool_call_as_legacy_request_event item turn_id
 
 let dynamic_tool_call_as_legacy_response_event item turn_id
     completed_at_ms =
-  if J.opt_string item "status" = Some "in_progress" then
-    None
-  else
+  match J.opt_string item "status" with
+  | Some ("completed" | "failed") ->
     Some
       (event "dynamic_tool_call_response"
          [ ("call_id", some (string_default item "id"));
@@ -482,6 +484,7 @@ let dynamic_tool_call_as_legacy_response_event item turn_id
            ( "duration",
              some (duration_or_zero item) )
          ])
+  | _ -> None
 
 (* Collab: v2-private tools (send_message/followup_task/
    interrupt_agent/list_agents) never emit legacy
@@ -605,9 +608,8 @@ let collab_as_legacy_begin_event item started_at_ms =
     | _ -> None
 
 let collab_as_legacy_end_event item completed_at_ms =
-  if J.opt_string item "status" = Some "in_progress" then
-    None
-  else
+  match J.opt_string item "status" with
+  | Some ("completed" | "failed" | "interrupted") -> (
     let tool = J.opt_string item "tool" in
     if collab_private_tool tool then None
     else
@@ -748,7 +750,8 @@ let collab_as_legacy_end_event item completed_at_ms =
                          (collab_agent_status item
                             receiver_thread_id) ) ]))
             receiver
-      | _ -> None
+      | _ -> None)
+  | _ -> None
 
 let sub_agent_activity_as_legacy_event item occurred_at_ms =
   event "sub_agent_activity"
@@ -793,8 +796,7 @@ let file_change_as_legacy_begin_event item turn_id =
    status == completed. *)
 let file_change_as_legacy_end_event item turn_id =
   match J.opt_string item "status" with
-  | None -> None
-  | Some status ->
+  | Some ("completed" | "failed" | "declined" as status) ->
       Some
         (event "patch_apply_end"
            [ ( "environment_cwd",
@@ -808,6 +810,7 @@ let file_change_as_legacy_end_event item turn_id =
              ( "changes",
                some (get_or item "changes" (J.Object [])) );
              ("status", some (J.String status)) ])
+  | _ -> None
 
 (* McpInvocation.arguments is None iff arguments is
    JSON null. *)
@@ -846,7 +849,7 @@ let mcp_as_legacy_end_event item turn_id =
         Some (J.Object [ ("Ok", r) ])
     | Some r, _ when r <> J.Null ->
         Some (J.Object [ ("Ok", r) ])
-    | _, Some error ->
+    | _, Some (J.Object _ as error) ->
         Some
           (J.Object
              [ ( "Err",

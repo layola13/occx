@@ -600,6 +600,24 @@ let protect_ambient_metadata probe ~is_macos ~is_linux root projection =
                   match probe.symlink_metadata a with
                   | Ok (true, _) -> true
                   | _ -> false))
+         (match resolved with
+          | Ok [ protected ] ->
+              protected.Enforcement.wr_read_only_subpaths
+          | _ -> [])
+    || projection = Linux_mounts
+       && List.exists
+         (fun sub ->
+           let rec take_until_root = function
+             | [] -> []
+             | ancestor :: _ when ancestor = root.Enforcement.wr_root ->
+                 []
+             | ancestor :: rest -> ancestor :: take_until_root rest
+           in
+           ancestors_inclusive sub |> take_until_root
+           |> List.exists (fun a ->
+                  match probe.symlink_metadata a with
+                  | Ok (true, _) -> true
+                  | _ -> false))
          root.Enforcement.wr_read_only_subpaths
   in
   match resolved with
@@ -649,6 +667,44 @@ let seatbelt_allows_grant entries name target =
 (* resolve_for_seatbelt denial folding: literal denials keep
    every spelling (logical, physical prefixes with literal
    suffix, subtree target); Entry links are protected. *)
+let seatbelt_utf8_deny_error =
+  "Seatbelt deny-read paths must be valid UTF-8"
+
+(* Rust str validity: entry.to_str() is None on any invalid
+   UTF-8 sequence (overlong, surrogate, out of range, or
+   truncated). *)
+let is_valid_utf8 s =
+  let n = String.length s in
+  let cont i = i < n && Char.code s.[i] land 0xC0 = 0x80 in
+  let byte i = Char.code s.[i] land 0x3F in
+  let rec go i =
+    if i >= n then true
+    else
+      let b0 = Char.code s.[i] in
+      if b0 < 0x80 then go (i + 1)
+      else if b0 >= 0xC2 && b0 <= 0xDF && cont (i + 1) then
+        go (i + 2)
+      else if b0 >= 0xE0 && b0 <= 0xEF && cont (i + 1) && cont (i + 2)
+      then
+        let cp =
+          ((b0 land 0x0F) lsl 12) lor (byte (i + 1) lsl 6)
+          lor byte (i + 2)
+        in
+        cp >= 0x800 && not (cp >= 0xD800 && cp <= 0xDFFF)
+        && go (i + 3)
+      else if
+        b0 >= 0xF0 && b0 <= 0xF4 && cont (i + 1) && cont (i + 2)
+        && cont (i + 3)
+      then
+        let cp =
+          ((b0 land 0x07) lsl 18) lor (byte (i + 1) lsl 12)
+          lor (byte (i + 2) lsl 6) lor byte (i + 3)
+        in
+        cp >= 0x10000 && cp <= 0x10FFFF && go (i + 4)
+      else false
+  in
+  go 0
+
 let seatbelt_denial_of_unreadable probe ~is_linux path =
   match probe.normalize_system_aliases path with
   | Error e -> Error e
@@ -665,6 +721,8 @@ let seatbelt_denial_of_unreadable probe ~is_linux path =
           List.iter
             (fun (entry, protection) ->
               (* entry.to_str() must be Some upstream *)
+              if not (is_valid_utf8 entry) then
+                utf8_error := Some seatbelt_utf8_deny_error;
               match protection with
               | Protection_entry -> protected := entry :: !protected
               | Protection_subtree ->
@@ -675,24 +733,32 @@ let seatbelt_denial_of_unreadable probe ~is_linux path =
            | Some e -> Error e
            | None ->
                let spelling_error = ref None in
-               List.iter
-                 (fun prefix ->
-                   match probe.canonicalize prefix with
-                   | Ok physical when physical = prefix -> ()
-                   | Ok physical -> (
-                       match strip_prefix_path ~prefix logical with
-                       | Some suffix ->
-                           spellings :=
-                             join_path physical suffix :: !spellings
-                       | None -> spelling_error := Some "strip_prefix")
-                   | Error kind when absent_kind kind -> ()
-                   | Error kind ->
-                       spelling_error :=
-                         Some
-                           (Printf.sprintf
-                              "cannot resolve denied path %s: %s" prefix
-                              kind))
-                 (ancestors_inclusive logical);
+               (* Upstream breaks at the first prefix that
+                  canonicalizes to itself; shallower prefixes
+                  are never probed. *)
+               let rec walk = function
+                 | [] -> ()
+                 | prefix :: rest -> (
+                     match probe.canonicalize prefix with
+                     | Ok physical when physical = prefix -> ()
+                     | Ok physical ->
+                         (match strip_prefix_path ~prefix logical with
+                          | Some suffix ->
+                              spellings :=
+                                join_path physical suffix :: !spellings
+                          | None ->
+                              spelling_error := Some "strip_prefix");
+                         walk rest
+                     | Error kind when absent_kind kind -> walk rest
+                     | Error kind ->
+                         spelling_error :=
+                           Some
+                             (Printf.sprintf
+                                "cannot resolve denied path %s: %s"
+                                prefix kind);
+                         walk rest)
+               in
+               walk (ancestors_inclusive logical);
                (match !spelling_error with
                 | Some e -> Error e
                 | None ->
@@ -701,9 +767,6 @@ let seatbelt_denial_of_unreadable probe ~is_linux path =
                         { sd_named = logical; sd_target = !target;
                           sd_spellings =
                             List.sort_uniq String.compare !spellings } ))))
-
-let seatbelt_utf8_deny_error =
-  "Seatbelt deny-read paths must be valid UTF-8"
 
 (* ============================================================
    5. Executor-context policy operations (target.rs) *)
@@ -910,12 +973,14 @@ let access_can_read = function
 
 let access_can_write = function Access_write -> true | _ -> false
 
-(* AccessMode ordering for max(): Deny < Read < Write in the
-   derived Ord upstream (declaration order). *)
+(* AccessMode ordering for max(): Read < Write < Deny in the
+   derived Ord upstream (declaration order), so an equally
+   specific deny wins (unit-test round 12 fix: the inverted
+   rank let a write grant beat an equal-depth deny). *)
 let access_rank = function
-  | Access_deny -> 0
-  | Access_read -> 1
-  | Access_write -> 2
+  | Access_read -> 0
+  | Access_write -> 1
+  | Access_deny -> 2
 
 let path_access_matcher_new ~kind ~resolved_entries ~is_opaque context
     policy =

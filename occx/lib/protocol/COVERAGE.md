@@ -12466,3 +12466,63 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; first run 4,011 ok / 2 FAIL as above,
 runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 12 (protocol line, denominator 399
+unchanged): strict / absent-wire surface of the last
+remaining zero-upstream-test protocol files (legacy_events,
+permissions/deny_read_validator, permissions/enforcement,
+permissions/path_access, permissions/protected_targets): 0
+upstream cases transcribed (these files have none), 29
+checks in codex_legacy_permissions_unit_depth_probes.ml
+(lion four-way: pure semantics 24, mock IO 5 with the
+protected-targets filesystem probe injected, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+a moderated answer must never lose its wellbeing results
+or split into unmoderated events, an unknown-status item
+must never fabricate a completion, null MCP result+error
+must never fabricate an Err, an equally specific deny must
+never lose to a write grant, an invalid required deny glob
+must never validate, and a metadata symlink fold must
+never leave a Linux-mount root writable through a link
+ancestor.  First run: 4,037 ok / 9 FAIL, frozen as eight
+clusters (the binary-entry gate shared the unknown-status
+root).  All were real production gaps fixed in production
+bodies only: the moderated legacy event dropped
+promptWellbeingResults under a snake_case always-present
+field (now the wire name, omitted when None, display
+omitted when null); dynamic/collab/file-change end events
+fabricated completions for absent or forged statuses (now
+only the upstream terminal spellings emit, collab
+interrupted included); MCP end fabricated Err("") from
+null result+error; deny_read_validate validated against a
+malformed required deny glob when the selected policy had
+no readable concrete grant (new
+Violation_invalid_required_deny, matching
+DenyReadValidator::new erroring before validation); the
+callback PathAccessMatcher access_rank was inverted
+against the upstream Ord (read < write < deny), letting an
+equal-depth write beat a deny; protect_ambient_metadata
+checked only the pre-fold read-only subpaths for the
+Linux cannot-mount fallback, missing folded exclusions
+under symlink ancestors; the Seatbelt spelling walk never
+broke at the first self-canonical prefix and never
+rejected non-UTF-8 denial entries.  Wiring registry 20
+points, every registered point has a caller, plus the
+legacy_permissions_depth_gate sub-path re-exported from
+the binary protocol entry.  ococ overlap registered only;
+nothing reused.  Remaining: depth tail 0 named cases, plus
+the 1 macOS-blocked case from round 2 awaiting a native
+host; the zero-test protocol-file strict-probe surface is
+now exhausted (items/display strict since round 73); no
+denominator change, no cross-track sum.
+
+Selftest (unit-test round 12): TMPDIR=
+~/workspace/.tmp-cache/ut12-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut12-protocol/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+4,046 ok, 0 FAIL, "all self-checks passed" (+33 over the
+4,013 pre-round total: 29 depth probes + 3 count pins +
+1 binary-entry gate; first run 4,037 ok / 9 FAIL as above,
+runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

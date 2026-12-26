@@ -2254,3 +2254,7 @@ let zero_test_wire_depth_gate_entry =
 (* Environment/hooks unit-depth gate (unit-test round 11 wiring). *)
 let environment_hooks_depth_gate_entry =
   Codex_environment_hooks_unit_depth_probes.environment_hooks_depth_gate
+
+(* Legacy/permissions unit-depth gate (unit-test round 12 wiring). *)
+let legacy_permissions_depth_gate_entry =
+  Codex_legacy_permissions_unit_depth_probes.legacy_permissions_depth_gate
