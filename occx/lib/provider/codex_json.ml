@@ -105,6 +105,27 @@ let get_list key j =
 let as_string = function Str s -> Some s | _ -> None
 let as_list = function Arr xs -> Some xs | _ -> None
 
+(* serde_json Number::as_u64: canonical non-negative integer
+   spelling only ("-0" is u64 zero), full u64 range carried in
+   int64 bit patterns; fractions, exponents, signs, leading
+   zeros and overflow are absent. *)
+let as_u64 = function
+  | Num "-0" -> Some 0L
+  | Num n
+    when n <> ""
+         && String.for_all (fun c -> c >= '0' && c <= '9') n
+         && (String.length n = 1 || n.[0] <> '0') ->
+      let rec go i acc =
+        if i >= String.length n then Some acc
+        else
+          let digit = Int64.of_int (Char.code n.[i] - Char.code '0') in
+          let limit = Int64.unsigned_div (Int64.sub (-1L) digit) 10L in
+          if Int64.unsigned_compare acc limit > 0 then None
+          else go (i + 1) (Int64.add (Int64.mul acc 10L) digit)
+      in
+      go 0 0L
+  | _ -> None
+
 (* ---------- printer ---------- *)
 
 let escape_into buf s =
@@ -152,6 +173,54 @@ let rec print_into buf = function
 let to_string j =
   let buf = Buffer.create 256 in
   print_into buf j;
+  Buffer.contents buf
+
+(* serde_json::Value Display (Value::to_string): the Value map
+   is a BTreeMap (no preserve_order), so object keys print
+   sorted with duplicate keys collapsed last-wins, recursively;
+   float numbers re-spell ryu-style ("1e2" prints "100.0"),
+   integer spellings pass through ("-0" is zero). *)
+let value_display j =
+  let number n =
+    if n = "-0" then "0"
+    else if String.exists (fun c -> c = '.' || c = 'e' || c = 'E') n then
+      match float_of_string_opt n with
+      | Some f when Float.is_finite f -> float_to_string f
+      | _ -> n
+    else n
+  in
+  let rec go buf = function
+    | Null -> Buffer.add_string buf "null"
+    | Bool b -> Buffer.add_string buf (if b then "true" else "false")
+    | Num n -> Buffer.add_string buf (number n)
+    | Str s -> escape_into buf s
+    | Arr xs ->
+        Buffer.add_char buf '[';
+        List.iteri
+          (fun i x ->
+            if i > 0 then Buffer.add_char buf ',';
+            go buf x)
+          xs;
+        Buffer.add_char buf ']'
+    | Obj fields ->
+        let collapsed =
+          List.fold_left
+            (fun acc (k, v) -> (k, v) :: List.remove_assoc k acc)
+            [] fields
+          |> List.sort (fun (a, _) (b, _) -> String.compare a b)
+        in
+        Buffer.add_char buf '{';
+        List.iteri
+          (fun i (k, v) ->
+            if i > 0 then Buffer.add_char buf ',';
+            escape_into buf k;
+            Buffer.add_char buf ':';
+            go buf v)
+          collapsed;
+        Buffer.add_char buf '}'
+  in
+  let buf = Buffer.create 256 in
+  go buf j;
   Buffer.contents buf
 
 (* Pretty printer, 2-space indent, byte-matching

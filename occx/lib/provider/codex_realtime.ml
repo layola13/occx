@@ -118,18 +118,39 @@ let parse_error_event parsed =
         | Some error -> (
             match J.get_string "message" error with
             | Some m -> Some m
-            | None -> Some (J.to_string error))
+            | None -> Some (J.value_display error))
         | None -> None)
   in
   Option.map (fun m -> Error_event m) message
 
-let int_field names parsed =
-  List.find_map
-    (fun name ->
-      match J.get_int64 name parsed with
-      | Some v -> Some (Int64.to_int v)
-      | None -> None)
-    names
+(* protocol_v1/v2 audio fields: Value::as_u64 then u32/u16
+   try_from — negatives, fractions, exponents and values above
+   the width are absent, never wrapped or masked. *)
+let u32_field name parsed =
+  match J.get name parsed with
+  | Some v -> (
+      match J.as_u64 v with
+      | Some n when Int64.unsigned_compare n 4294967295L <= 0 ->
+          Some (Int64.to_int n)
+      | _ -> None)
+  | None -> None
+
+(* channels present-but-invalid does not fall back to
+   num_channels: upstream .get("channels").or_else(...) picks
+   the present value, then as_u64/u16 conversion decides. *)
+let channels_field parsed =
+  let raw =
+    match J.get "channels" parsed with
+    | Some _ as v -> v
+    | None -> J.get "num_channels" parsed
+  in
+  match raw with
+  | Some v -> (
+      match J.as_u64 v with
+      | Some n when Int64.unsigned_compare n 65535L <= 0 ->
+          Some (Int64.to_int n)
+      | _ -> None)
+  | None -> None
 
 let parse_item_done_id parsed =
   match J.get "item" parsed with
@@ -148,8 +169,8 @@ let parse_event_v1 payload =
             ( (match J.get_string "delta" parsed with
                | Some d -> Some d
                | None -> J.get_string "data" parsed),
-              int_field [ "sample_rate" ] parsed,
-              int_field [ "channels"; "num_channels" ] parsed )
+              u32_field "sample_rate" parsed,
+              channels_field parsed )
           with
           | Some data, Some sample_rate, Some num_channels ->
               Some
@@ -158,7 +179,7 @@ let parse_event_v1 payload =
                      data;
                      sample_rate;
                      num_channels;
-                     samples_per_channel = int_field [ "samples_per_channel" ] parsed;
+                     samples_per_channel = u32_field "samples_per_channel" parsed;
                      item_id = None;
                    })
           | _ -> None)
@@ -217,7 +238,7 @@ let extract_input_transcript arguments =
             (fun key ->
               match J.get_string key obj with
               | Some value ->
-                  let trimmed = String.trim value in
+                  let trimmed = Codex_api_error.unicode_trim value in
                   if trimmed <> "" then Some trimmed else None
               | None -> None)
             tool_argument_keys
@@ -291,13 +312,13 @@ let parse_event_v2 payload =
                    {
                      data;
                      sample_rate =
-                       Option.value (int_field [ "sample_rate" ] parsed)
+                       Option.value (u32_field "sample_rate" parsed)
                          ~default:realtime_audio_sample_rate;
                      num_channels =
                        Option.value
-                         (int_field [ "channels"; "num_channels" ] parsed)
+                         (channels_field parsed)
                          ~default:default_audio_channels;
-                     samples_per_channel = int_field [ "samples_per_channel" ] parsed;
+                     samples_per_channel = u32_field "samples_per_channel" parsed;
                      item_id = J.get_string "item_id" parsed;
                    }))
       | "conversation.item.input_audio_transcription.delta" ->

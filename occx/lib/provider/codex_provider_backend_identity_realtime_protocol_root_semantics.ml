@@ -946,8 +946,8 @@ let error_event parsed =
         | Some (J.Obj _ as error) -> (
             match field_string "message" error with
             | Some _ as m -> m
-            | None -> Some (J.to_string error))
-        | Some error -> Some (J.to_string error)
+            | None -> Some (J.value_display error))
+        | Some error -> Some (J.value_display error)
         | None -> None)
   in
   Option.map (fun m -> variant_with "Error" [ ("message", J.str m) ]) message
@@ -955,12 +955,7 @@ let error_event parsed =
 (* as_u64 then width conversion: non-negative integers only,
    exact u32/u16 bounds. *)
 let u64_field name parsed =
-  match field name parsed with
-  | Some (J.Num n) -> (
-      match Int64.of_string_opt n with
-      | Some v when v >= 0L -> Some v
-      | _ -> None)
-  | _ -> None
+  match field name parsed with Some v -> J.as_u64 v | None -> None
 
 let u32_of_u64 = function
   | Some v when v <= 4294967295L -> Some (Int64.to_int v)

@@ -18880,6 +18880,22 @@ let () =
         = None
      && X.production_agrees () && X.registry_count = 193);
 
+  check "r77 realtime protocol strictness execution"
+    (let module X =
+       P.Codex_provider_realtime_protocol_strictness_execution_semantics
+     in
+     let module R = P.Codex_realtime in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       X.probes;
+     R.parse_event_v1
+       "{\"type\":\"conversation.output_audio.delta\",\"delta\":\"AA==\",\"sample_rate\":-1,\"channels\":1}"
+     = None
+     && R.parse_event_v1
+          "{\"type\":\"error\",\"error\":{\"z\":1,\"a\":2}}"
+        = Some (R.Error_event "{\"a\":2,\"z\":1}")
+     && X.production_agrees () && X.registry_count = 160);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

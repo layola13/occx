@@ -9435,3 +9435,47 @@ text stays the local missing-id wording (registered, not
 silently claimed). Overlap registered only: the two usage
 copies above and the bridge Completed shaping; nothing
 replaced. ococ overlap unchanged.
+
+## Completeness deepening round 77: realtime protocol strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_realtime_protocol_strictness_execution_semantics
+605) executes the codex-api realtime_websocket
+protocol_common/protocol_v1/protocol_v2/protocol_frameless_bidi
+wire strictness surface earlier rounds left partly fail-open —
+payload Value gate (duplicate type last-wins, missing/non-string
+type drops), audio as_u64 then u32/u16 try_from (v1 requires
+sample_rate/channels, v2 defaults 24000/1, present-but-invalid
+channels never falls back to num_channels, samples_per_channel
+absent on invalid), session/error fallback chains with serde
+Value Display for the error value (BTreeMap sorted keys,
+duplicate keys collapsed, ryu float respelling), transcript/
+handoff routing per parser, v2 background_agent/remain_silent
+item-done with extract_input_transcript key priority and Rust
+Unicode trim, and frameless delegation/turn shapes. 160
+registry entries. Production deviations fixed: Codex_realtime
+int_field accepted negative and over-width sample_rate/
+channels/samples_per_channel and fell back from invalid
+channels to num_channels; the error fallback in both realtime
+copies printed raw JSON instead of Value Display; transcript
+extraction trimmed ASCII only; the backend-identity copy read
+u64 fields with OCaml spellings (Codex_json.as_u64 and
+value_display added, both copies use them). DEMO
+web_search/default tool supply and the permissions bridge
+untouched. Missing remains 0: no registry entry was removed
+or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider77 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r77
+(provider selftest target) passes; codex_provider_selftest
+719 ok lines, all self-checks passed (1 new: realtime protocol
+strictness gate/audio/session/error/routing/extract/frameless/
+copy). Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; ConversationItemAdded
+carries the raw item value (duplicate keys/order not
+normalized to the upstream Value map), and value_display
+float respelling covers finite spellings only (registered,
+not silently claimed). Overlap registered only: the two
+realtime parse copies above; nothing replaced. ococ overlap
+unchanged.
