@@ -9916,3 +9916,64 @@ pushed.
 selftest 1387 checks ok (1284 baseline + 101 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface tenth expansion (tui line, 2026-12-26)
+
+Main-path chunk after chatwidget app_server + usage +
+startup_submission: popups_and_settings 99 of 7,407,
+classified in
+codex_unit_test_chatwidget_popups_settings_census:
+pure semantic 47, mock IO 2 (tempdir config harness),
+snapshot golden 50, platform blocked 0 (no
+windows/macOS arm in this chunk).  Census alone does
+not reduce the residual.  Executable semantic pins this
+round: 99 in
+codex_unit_test_chatwidget_popups_settings_checks,
+fail-open first: experimental plan mode ignored on
+startup, disabled plugins never open (check
+disabled/failed/stale arms), marketplace upgrade/remove
+exactly-once events with backend failure wording,
+admin-disabled plugins never install or toggle,
+admin-installed has no uninstall, remote plugins
+without an uninstall identity never uninstall, local
+share context read-only, description fallback blank
+suppresses later fields, search/tab/toggle interaction
+(space never toggles uninstalled or during search,
+configured Tab hides hint, stale toggle results
+ignored, failed toggle reverts), apps partial snapshots
+never replace the full cache, failure keeps full /
+falls back to installed / generic failure without
+leaking backend status, inaccessible or disabled apps
+never callable mentions, stale-account connector and
+model replies rejected whole, model refresh rejects
+obsolete/account-boundary/error/empty/identical
+replies while preserving highlight by slug, dismissal,
+reasoning submenu and service-tier controls, reasoning
+shortcuts raise/lower one step, reach Max in default
+and plan modes, never silently enter Ultra (verbatim
+notice), clear armed quit, ignored with model popup
+open, advanced-only requires explicit selection while
+single non-advanced applies automatically, Ultra warns
+only at >=8 multi-agent threads, and feedback never
+shares before every disclosure page renders or when no
+destination exists (verbatim notices).  Snapshot
+entries pinned on state/wording only (lion D); golden
+format stays frozen, not fake-cleared.  Registered
+833 -> 932, residual 6,574 -> 6,475; no cross-track
+sums.  New production state machine
+codex_chatwidget_popups_settings_state.  No true
+difference found in reused production code this round
+(assertions not weakened); the missing executable
+surface was the popups/settings decision layer itself,
+now transcribed.  Journey criteria: empty/error states
+via no-match search, empty marketplace, apps failure
+and empty model choices pins; overlay gate via
+admin-disabled, protected feedback consent and
+model-popup reasoning shortcut pins; PTY
+spinner/overlay frame pins remain the first-expansion
+set, none re-counted.  ococ overlap registered only;
+no replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 1488 checks ok (1387 baseline + 99 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).

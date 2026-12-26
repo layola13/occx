@@ -997,3 +997,60 @@ let chatwidget_appserver_usage_startup_registry_pin =
   && registered_total_after_chatwidget_appserver_usage_startup
      = 833
   && residual_after_chatwidget_appserver_usage_startup = 6_574
+
+(* ---- tenth expansion: chatwidget popups + settings
+   (tui line, 2026-12-26) ----
+   Census chunk = popups_and_settings 99, classified in
+   codex_unit_test_chatwidget_popups_settings_census:
+   pure semantic 47, mock IO 2 (tempdir config harness),
+   snapshot golden 50, platform blocked 0 (no
+   windows/macOS arm in this chunk).  Census alone does
+   not reduce the residual.  Executable pins this round:
+   99 in codex_unit_test_chatwidget_popups_settings_checks,
+   fail-open first: disabled plugins never open,
+   admin-disabled plugins never install or toggle,
+   remote plugins without an uninstall identity never
+   uninstall, local share context read-only, inaccessible
+   or disabled apps never callable mentions with stale
+   account replies rejected whole, model refresh rejects
+   obsolete/account-boundary/error/empty/identical
+   replies, reasoning shortcuts never silently enter
+   Ultra and are ignored with the model popup open,
+   advanced-only reasoning requires explicit selection,
+   and feedback never shares before every disclosure
+   page renders or when no destination exists.  Snapshot
+   entries pinned on state/wording only; golden format
+   stays frozen, not fake-cleared.  Registered 833 ->
+   932, residual 6,574 -> 6,475; no cross-track sums.
+   New production state machine
+   codex_chatwidget_popups_settings_state.  No true
+   difference found in reused production code this round
+   (assertions not weakened); the missing executable
+   surface was the popups/settings decision layer itself,
+   now transcribed.  ococ overlap registered only; no
+   replacement. *)
+
+let chatwidget_popups_settings_clusters =
+  [ { upstream_file =
+        "src/chatwidget/tests/popups_and_settings.rs";
+      upstream_tests = 99; verdict = Consistent;
+      occx_check = "unit chatwidget popups settings";
+      note = "admin/remote gates; stale replies; ultra/feedback fail-closed" } ]
+
+let chatwidget_popups_settings_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_popups_settings_clusters
+
+let registered_total_after_chatwidget_popups_settings =
+  registered_total_after_chatwidget_appserver_usage_startup
+  + chatwidget_popups_settings_mapped_tests
+
+let residual_after_chatwidget_popups_settings =
+  upstream_denominator
+  - registered_total_after_chatwidget_popups_settings
+
+let chatwidget_popups_settings_registry_pin =
+  chatwidget_popups_settings_mapped_tests = 99
+  && List.length chatwidget_popups_settings_clusters = 1
+  && registered_total_after_chatwidget_popups_settings = 932
+  && residual_after_chatwidget_popups_settings = 6_475
