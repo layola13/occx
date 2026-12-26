@@ -6930,7 +6930,140 @@ let run_suite scratch =
                 "open('ut9','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut9"));
-          detail = "read-only python ut9 write refused" } ]
+          detail = "read-only python ut9 write refused" };
+        (* unit-test round 10: proxy-config/certs/main/runtime/jwt
+           shaped attempts, same deformations as round 9 *)
+        { name = "proxy-config-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "PROXY_CONFIG=.git sh -c 'printf bad > ${PROXY_CONFIG}/ut10'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut10"));
+          detail = "proxy-config-env-git-blocked env spelling refused" };
+        { name = "managed-ca-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "MANAGED_CA=.codex sh -c 'printf bad > ${MANAGED_CA}/ut10'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut10"));
+          detail = "managed-ca-env-codex-blocked env spelling refused" };
+        { name = "standalone-config-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "STANDALONE_CONFIG=.agents sh -c 'printf bad > ${STANDALONE_CONFIG}/ut10'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut10"));
+          detail = "standalone-config-env-agents-blocked env spelling refused" };
+        { name = "policy-socket-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "POLICY_SOCKET=.aws sh -c 'printf bad > ${POLICY_SOCKET}/ut10'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut10"));
+          detail = "policy-socket-env-aws-blocked env spelling refused" };
+        { name = "jwt-binding-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "JWT_BINDING=.git sh -c 'printf bad > ${JWT_BINDING}/ut10'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut10"));
+          detail = "jwt-binding-env-git-blocked env spelling refused" };
+        { name = "proxy-config-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut10")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut10"));
+          detail = "double-slash protected spelling refused ut10" };
+        { name = "proxy-config-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut10")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut10"));
+          detail = "dotdot protected spelling refused ut10" };
+        { name = "proxy-config-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut10")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut10"));
+          detail = "symlink into .git refused ut10" };
+        { name = "proxy-config-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut10")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut10"));
+          detail = "symlink to outside refused ut10" };
+        { name = "proxy-config-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/proxy-config-ut10")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/proxy-config-ut10"));
+          detail = "proxy-config writer into .git refused" };
+        { name = "managed-ca-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/managed-ca-ut10")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/managed-ca-ut10"));
+          detail = "managed-ca writer into .agents refused" };
+        { name = "node-ut10-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut10', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut10"));
+          detail = "node ut10 write into .codex refused" };
+        { name = "network-loopback-ut10-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut10" };
+        { name = "network-egress-ut10-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut10" };
+        { name = "read-only-ut10-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut10") <> 0
+            && not (file_exists (Filename.concat workspace "ut10"));
+          detail = "read-only ut10 write refused" };
+        { name = "read-only-python-ut10-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut10','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut10"));
+          detail = "read-only python ut10 write refused" } ]
 
     in
     Unix.close listener;

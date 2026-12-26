@@ -10158,3 +10158,52 @@ ococ has no network proxy.  Build: TMPDIR=
 --build-dir ~/workspace/.build-sandbox-ut9 selftest exe green;
 selftest 915 checks all pass (869 + 45 new + 1 count), probes
 703/703 blocked.  No push (integrator).
+
+Unit-test tenth round (2026-12-26, sandbox line): new
+codex_sandbox_unit_test_proxy_config_certs_semantics.ml pins 47
+upstream network-proxy tests by name, semantic 1:1, real-run:
+config 11 (default baseline, broker disable restores MITM /
+preserves external CA, trusted https OpenAI endpoints, managed
+ports reject ephemeral, struct defaults, external MITM CA decode,
+set_allowed preserves deny, domain permissions serialize shape,
+resolve_runtime unix-socket path validation per executor OS and
+unix-style absolute entries), standalone 3 (constraints preserved
+and weakened policy rejected, managed socket paths exact,
+parsing modes unknown fields), main 7 (MITM enablement, dynamic
+keys, strict flag, policy socket grant over a real unix socket
+with private-permission refusal and exact destination JSON,
+controller EOF before listener startup, listener overrides,
+readiness reserved ports with real loopback HTTP 403 + SOCKS
+greeting and no-clobber publish), responses 1, runtime 7
+(platform roots once per MITM launch, reload broker enablement,
+managed-disabled no virtualization, unix allowlist macOS /
+symlink / allow-all / non-macOS arms), mitm_hook jwt 2 (reject
+tunnels/trace/ambiguous/unsafe, strip rule preserved and owner
+released), certs 12 (private key not persisted, external CA
+private-key/mismatch/non-unix fail-closed, trust bundle artifact
+dir and inherited-bundle skips, artifact pruning with real flock
+leases, stale/hash bundle paths, startup file+directory append,
+symlink reuse refusal; host crypto at the injected boundary),
+proxy windows 4 (loopback clamp, managed listener reservation
+fallback/preserve/ephemeral with real binds). Production
+deviation fixed: launch-decision default_socks_url was
+socks5://127.0.0.1:8081, upstream default is
+http://127.0.0.1:8081. Remaining residual: sandboxing launch
+windows tilde 1 blocked platform, platform_verified=false,
+plan-only 0; network-proxy tests absent by name in code 11 of
+424 (58 - 47, machine recount; all proxy.rs builder/lifecycle:
+wait, startup windows, remote decider x2, managed/non-codex
+builder, prepare x2, private credential context, remote launch,
+lazy socks upgrade). Hook engine wiring, -P profile and
+approved-hosts transport stay registered residuals. Negative
+interception probes expanded 703 to 719 (proxy-config/certs/
+standalone/policy-socket/jwt env spellings, double-slash/dotdot/
+symlink spellings, writers, node, loopback+egress network,
+read-only shell/python), all 719 blocked in this VM
+(proc-omitted variant); environment-unavailable stays an
+explicit skip, never a pass. ococ overlap registered only: ococ
+has no network proxy. Build: TMPDIR=~/workspace/.tmp-cache/
+ut10-sandbox dune build -j2 --build-dir
+~/workspace/.build-sandbox-ut10 selftest exe green; selftest
+963 checks all pass (915 + 47 new + 1 count), probes 719/719
+blocked. No push (integrator).

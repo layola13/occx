@@ -133,7 +133,7 @@ type proxy_settings = {
 }
 
 let default_proxy_url = "http://127.0.0.1:3128"
-let default_socks_url = "socks5://127.0.0.1:8081"
+let default_socks_url = "http://127.0.0.1:8081"
 
 let default_settings =
   { enabled = false;
