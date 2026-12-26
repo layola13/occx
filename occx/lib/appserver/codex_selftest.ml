@@ -33461,6 +33461,216 @@ for line in sys.stdin:
       && any76 "expected a string" clean_bad));
 
 
+
+  (* deepening round 77 (dispatch round 76): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS);
+     command/exec + process/* production arms wired
+     fail-closed with resident negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_command_process_production_wiring_semantics
+   in
+   let contains77 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any77 needle lines = List.exists (contains77 needle) lines in
+   check "deepening77 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 5);
+   check "negative probe command argv/env/size/base64 drop nothing"
+     ((match
+         M.command_exec_of_params
+           (J.Object
+              [
+                ( "command",
+                  J.Array [ J.String "echo"; J.Number "42" ] );
+              ])
+       with
+       | Error _ -> true
+       | Ok _ -> false)
+      && (match
+            M.command_exec_of_params
+              (J.Object
+                 [
+                   ("command", J.Array [ J.String "echo" ]);
+                   ("env", J.Object [ ("A", J.Number "1") ]);
+                 ])
+          with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match
+            M.command_exec_of_params
+              (J.Object
+                 [
+                   ("command", J.Array [ J.String "echo" ]);
+                   ( "size",
+                     J.Object [ ("rows", J.Number "24") ] );
+                 ])
+          with
+          | Error "missing field `cols`" -> true
+          | _ -> false)
+      && M.base64_decode_strict "aGk=" = Ok "hi"
+      && (match M.base64_decode_strict "aGk" with
+          | Error _ -> true
+          | Ok _ -> false)
+      && (match M.base64_decode_strict "a!k=" with
+          | Error _ -> true
+          | Ok _ -> false));
+   check "negative probe command/process validation order"
+     ((match
+         M.command_exec_of_params
+           (J.Object
+              [
+                ("command", J.Array []);
+                ("disableOutputCap", J.Bool true);
+                ("outputBytesCap", J.Number "1");
+              ])
+       with
+       | Ok input ->
+           M.validate_command_exec input
+           = Error "command must not be empty"
+       | Error _ -> false)
+      && (match
+            M.process_spawn_of_params
+              (J.Object
+                 [
+                   ("command", J.Array [ J.String "cat" ]);
+                   ("processHandle", J.String "h");
+                   ("cwd", J.String "relative");
+                 ])
+          with
+          | Error message -> message = M.absolute_path_error
+          | Ok _ -> false)
+      && (match
+            M.process_spawn_of_params
+              (J.Object
+                 [
+                   ("command", J.Array [ J.String "cat" ]);
+                   ("processHandle", J.String "h");
+                   ("cwd", J.String "/tmp");
+                   ("timeoutMs", J.Null);
+                 ])
+          with
+          | Ok input ->
+              input.M.spawn_timeout_ms = Some None
+              && M.validate_process_spawn input = Ok ()
+          | Error _ -> false));
+   let home77 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest77-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home77 0o755 with Unix.Unix_error _ -> ());
+   let config77 = { S.default_config with codex_home = home77 } in
+   let session = S.create_session config77 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest77","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc77 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let argv_bad =
+     rpc77 2 "command/exec" {|{"command":["/bin/echo",42,"hi"]}|}
+   in
+   let cap_both =
+     rpc77 3 "command/exec"
+       {|{"command":["/bin/echo","hi"],"outputBytesCap":10,"disableOutputCap":true}|}
+   in
+   let size_no_tty =
+     rpc77 4 "command/exec"
+       {|{"command":["/bin/echo","hi"],"size":{"rows":24,"cols":80}}|}
+   in
+   let cwd_bad =
+     rpc77 5 "command/exec"
+       {|{"command":["/bin/echo","hi"],"cwd":"/nonexistent-occx77"}|}
+   in
+   check "negative probe command/exec argv non-string rejects"
+     (any77 "invalid type: integer `42`, expected a string" argv_bad
+      && not (any77 "exitCode" argv_bad));
+   check "negative probe command/exec cap combination rejects"
+     (any77 "cannot set both outputBytesCap" cap_both);
+   check "negative probe command/exec size without tty rejects"
+     (any77 "size requires tty" size_no_tty);
+   check "negative probe command/exec nonexistent cwd rejects"
+     (any77 "invalid command cwd" cwd_bad
+      && not (any77 "exitCode" cwd_bad));
+   let env_set =
+     rpc77 6 "command/exec"
+       {|{"command":["/bin/sh","-c","printf %s $OCCX77"],"env":{"OCCX77":"wired77"}}|}
+   in
+   let env_unset =
+     rpc77 7 "command/exec"
+       {|{"command":["/bin/sh","-c","printf %s ${HOME-unset77}"],"env":{"HOME":null}}|}
+   in
+   check "command/exec env set and null-unset actually applied"
+     (any77 "wired77" env_set && any77 "unset77" env_unset);
+   let write_bad_b64 =
+     rpc77 8 "command/exec/write"
+       {|{"processId":"nope77","deltaBase64":"!!!"}|}
+   in
+   let resize_zero =
+     rpc77 9 "command/exec/resize"
+       {|{"processId":"nope77","size":{"rows":0,"cols":80}}|}
+   in
+   check "negative probe write/resize validation before session lookup"
+     (any77 "invalid deltaBase64" write_bad_b64
+      && not (any77 "no active" write_bad_b64)
+      && any77 "rows and cols must be greater than 0" resize_zero
+      && not (any77 "no active" resize_zero));
+   let spawn_no_handle =
+     rpc77 10 "process/spawn"
+       {|{"command":["/bin/cat"],"cwd":"/tmp"}|}
+   in
+   let spawn_relative =
+     rpc77 11 "process/spawn"
+       {|{"command":["/bin/cat"],"processHandle":"h77","cwd":"tmp"}|}
+   in
+   let spawn_ok =
+     rpc77 12 "process/spawn"
+       {|{"command":["/bin/cat"],"processHandle":"h77","cwd":"/tmp","streamStdin":true}|}
+   in
+   let spawn_dup =
+     rpc77 13 "process/spawn"
+       {|{"command":["/bin/cat"],"processHandle":"h77","cwd":"/tmp"}|}
+   in
+   check "negative probe process/spawn handle/cwd/duplicate, empty response"
+     (any77 "missing field `processHandle`" spawn_no_handle
+      && any77 "AbsolutePathBuf" spawn_relative
+      && any77 {|"result":{}|} spawn_ok
+      && not (any77 "processId" spawn_ok)
+      && any77 "duplicate active process handle" spawn_dup);
+   let proc_write_bad =
+     rpc77 14 "process/writeStdin"
+       {|{"processHandle":"h77","deltaBase64":"!!!"}|}
+   in
+   let proc_write_wrong_field =
+     rpc77 15 "process/writeStdin"
+       {|{"processId":"h77","deltaBase64":"aGk="}|}
+   in
+   let proc_write_ok =
+     rpc77 16 "process/writeStdin"
+       {|{"processHandle":"h77","deltaBase64":"aGk=","closeStdin":true}|}
+   in
+   let kill_ok = rpc77 17 "process/kill" {|{"processHandle":"h77"}|} in
+   let kill_again =
+     rpc77 18 "process/kill" {|{"processHandle":"h77"}|}
+   in
+   check "negative probe process writeStdin/kill handle semantics"
+     (any77 "invalid deltaBase64" proc_write_bad
+      && any77 "missing field `processHandle`" proc_write_wrong_field
+      && any77 {|"result":{}|} proc_write_ok
+      && any77 {|"result":{}|} kill_ok
+      && any77 "no active process for process handle" kill_again));
+
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

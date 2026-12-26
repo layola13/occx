@@ -1564,3 +1564,34 @@ unchanged 3,405 consistent / 14 blocked (0 conversions, 0
 real differences).  Live feedback upload network, review
 core execution, memory consolidation store and native
 windows/macOS arms stay behind these decisions.
+Deepening round 77 (blocked-arm re-audit + command/process
+production wiring; appserver round76 dispatch): re-audited
+the 14 blocked entries per arm against upstream cfg
+provenance; all stay blocked (13 windows / 1 macOS), none
+fake-converted, rescan criteria unchanged in the verdict
+registry (basis deepening66+...+77).  Next wiring layer:
+the command/exec and process/* production arms in
+`codex_appserver_command_process_production_wiring_semantics.ml`
+-- strict argv (non-string entries reject instead of
+filter_map-truncating the executed command), processId /
+processHandle required-field decode (process/spawn no
+longer invents a handle, answers {} and rejects duplicate
+handles and relative cwd; write/kill/resize read
+processHandle with the upstream no-active wording),
+defaulted-bool / usize / i64 / double-option cap+timeout /
+env-map / u16-size strict decode, upstream validation
+order (empty command, sandbox+permission, size-tty,
+cap/timeout combinations, timeout sign), cwd resolved
+against the server cwd with nonexistent cwd rejecting
+instead of running in the server cwd, env set/null-unset
+actually applied at spawn, strict base64 delta with the
+delta/close requirement and stdin-streaming gate before
+session lookup, resize size conversion before lookup.
+Wired fail-closed in codex_processors.ml with resident
+negative probes.  Generic-note modules stay 0, all 300
+inventory modules stay Partial, census verdicts unchanged
+3,405 consistent / 14 blocked (0 conversions, 0 real
+differences).  Timeout enforcement, PTY allocation,
+sandbox/permission-profile resolution, non-inheritable
+env stripping and native windows/macOS arms stay behind
+these decisions.

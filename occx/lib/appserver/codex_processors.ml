@@ -44,6 +44,8 @@ module Provider_wiring =
   Codex_appserver_provider_catalog_production_wiring_semantics
 module Review_feedback_wiring =
   Codex_appserver_review_feedback_memory_production_wiring_semantics
+module Command_process_wiring =
+  Codex_appserver_command_process_production_wiring_semantics
 
 
 type command_session = {
@@ -71,7 +73,7 @@ type context = {
   mcp_registry : Mcp_client.registry;
   watches : (string, string) Hashtbl.t;
   fuzzy_sessions : (string, string list) Hashtbl.t;
-  processes : (string, int * out_channel) Hashtbl.t;
+  processes : (string, int * out_channel * bool * bool) Hashtbl.t;
   config_overrides : (string, J.t) Hashtbl.t;
   experimental : (string, bool) Hashtbl.t;
   environments : (string, string) Hashtbl.t;
@@ -1231,41 +1233,59 @@ let fs_dispatch ctx id wire params =
 
 (* ---------- command / process processors ---------- *)
 
-let run_capture argv cwd =
+(* Buffered capture with the requested cwd/env actually
+   applied (deepening77): a cwd that cannot be entered or a
+   spawn failure rejects instead of running in the server
+   cwd with the inherited environment. *)
+let run_capture argv cwd env =
   let out_read, out_write = Unix.pipe () in
   let err_read, err_write = Unix.pipe () in
   List.iter Unix.set_close_on_exec
     [ out_read; out_write; err_read; err_write ];
   let saved = Sys.getcwd () in
-  (match cwd with Some dir -> (try Sys.chdir dir with _ -> ()) | None -> ());
-  let pid =
-    Unix.create_process (List.hd argv) (Array.of_list argv) Unix.stdin
-      out_write err_write
+  let spawned =
+    match (try Sys.chdir cwd; Ok () with Sys_error msg -> Error msg) with
+    | Error _ as err -> err
+    | Ok () -> (
+        try
+          Ok
+            (Unix.create_process_env (List.hd argv)
+               (Array.of_list argv) env Unix.stdin out_write err_write)
+        with Unix.Unix_error (err, _, _) ->
+          Error (Unix.error_message err))
   in
   Sys.chdir saved;
-  Unix.close out_write;
-  Unix.close err_write;
-  let read_all fd =
-    let ic = Unix.in_channel_of_descr fd in
-    let buf = Buffer.create 4096 in
-    (try
-       while true do
-         Buffer.add_string buf (input_line ic);
-         Buffer.add_char buf '\n'
-       done
-     with End_of_file -> ());
-    Buffer.contents buf
-  in
-  let stdout = read_all out_read in
-  let stderr = read_all err_read in
-  let _, status = Unix.waitpid [] pid in
-  let exit_code =
-    match status with
-    | Unix.WEXITED n -> n
-    | Unix.WSIGNALED n -> 128 + n
-    | Unix.WSTOPPED n -> 128 + n
-  in
-  (exit_code, stdout, stderr)
+  match spawned with
+  | Error message ->
+      Unix.close out_read;
+      Unix.close out_write;
+      Unix.close err_read;
+      Unix.close err_write;
+      Error message
+  | Ok pid ->
+      Unix.close out_write;
+      Unix.close err_write;
+      let read_all fd =
+        let ic = Unix.in_channel_of_descr fd in
+        let buf = Buffer.create 4096 in
+        (try
+           while true do
+             Buffer.add_string buf (input_line ic);
+             Buffer.add_char buf '\n'
+           done
+         with End_of_file -> ());
+        Buffer.contents buf
+      in
+      let stdout = read_all out_read in
+      let stderr = read_all err_read in
+      let _, status = Unix.waitpid [] pid in
+      let exit_code =
+        match status with
+        | Unix.WEXITED n -> n
+        | Unix.WSIGNALED n -> 128 + n
+        | Unix.WSTOPPED n -> 128 + n
+      in
+      Ok (exit_code, stdout, stderr)
 
 (* Command/exec sessions (command_exec.rs, deep round): buffered
    execution captures; streamStdoutStderr emits
@@ -1364,32 +1384,32 @@ let command_dispatch ctx id wire params =
   let module Sem = Permissions_history.Processors_semantics in
   match wire with
   | "command/exec" -> (
-      let argv =
-        match J.find "command" params with
-        | Some (J.Array items) ->
-            List.filter_map
-              (function J.String s -> Some s | _ -> None)
-              items
-        | _ -> []
-      in
-      let process_id = str_field params "processId" in
-      let tty = bool_field params "tty" = Some true in
-      let stream_stdin =
-        bool_field params "streamStdin" = Some true
-      in
-      let stream_output =
-        bool_field params "streamStdoutStderr" = Some true
-      in
-      match
-        Sem.validate_start ~process_id ~tty ~stream_stdin
-          ~stream_stdout_stderr:stream_output
-          ~is_windows_sandbox:false
-          ~output_bytes_cap_is_default:true
-      with
+      (* Strict decode + upstream validation order
+         (deepening77): malformed argv/flags/cap/timeout/
+         cwd/env/size reject before anything executes. *)
+      match Command_process_wiring.command_exec_of_params params with
       | Error message -> invalid id message
-      | Ok () ->
-          if argv = [] then invalid id Sem.command_empty_error
-          else if
+      | Ok input -> (
+          let argv = input.Command_process_wiring.command in
+          let process_id = input.Command_process_wiring.process_id in
+          let tty = input.Command_process_wiring.tty in
+          let stream_stdin = input.Command_process_wiring.stream_stdin in
+          let stream_output =
+            input.Command_process_wiring.stream_stdout_stderr
+          in
+          match
+            match Command_process_wiring.validate_command_exec input with
+            | Error _ as err -> err
+            | Ok () ->
+                Sem.validate_start ~process_id ~tty ~stream_stdin
+                  ~stream_stdout_stderr:stream_output
+                  ~is_windows_sandbox:false
+                  ~output_bytes_cap_is_default:true
+          with
+          | Error message -> invalid id message
+          | Ok () ->
+          if
+
             match process_id with
             | Some pid -> Hashtbl.mem ctx.command_sessions pid
             | None -> false
@@ -1405,15 +1425,29 @@ let command_dispatch ctx id wire params =
                 ~stream_stdout_stderr:stream_output
             in
             let output_cap =
-              if bool_field params "disableOutputCap" = Some true
-              then None
-              else int_field params "outputBytesCap"
+              if input.Command_process_wiring.disable_output_cap then None
+              else
+                Some
+                  (Option.value
+                     input.Command_process_wiring.output_bytes_cap
+                     ~default:1048576)
+            in
+            let resolved_cwd =
+              Command_process_wiring.resolve_command_cwd
+                ~server_cwd:ctx.cwd input.Command_process_wiring.cwd
+            in
+            let spawn_env =
+              Command_process_wiring.merged_environment
+                input.Command_process_wiring.env
             in
             if not stream_stdin then
               (* Buffered or output-streaming: run to completion. *)
-              let exit_code, stdout, stderr =
-                run_capture argv (str_field params "cwd")
-              in
+              (match run_capture argv resolved_cwd spawn_env with
+              | Error message ->
+                  [ respond_error id
+                      (R.invalid_request
+                         (Sem.invalid_cwd_error message)) ]
+              | Ok (exit_code, stdout, stderr) ->
               let cap data =
                 fst
                   (Sem.apply_output_cap ~cap:output_cap
@@ -1457,7 +1491,7 @@ let command_dispatch ctx id wire params =
                        ( "stderr",
                          J.String
                            (if stream_output then "" else stderr) );
-                     ])
+                     ]))
             else
               (* Stdin-streaming session: spawn + register, defer
                  the exec response. *)
@@ -1471,17 +1505,20 @@ let command_dispatch ctx id wire params =
                 [ in_read; in_write; out_read; out_write; err_read;
                   err_write ];
               let saved = Sys.getcwd () in
-              (match str_field params "cwd" with
-              | Some dir -> (try Sys.chdir dir with _ -> ())
-              | None -> ());
               let spawned =
-                try
-                  Ok
-                    (Unix.create_process (List.hd argv)
-                       (Array.of_list argv) in_read out_write
-                       err_write)
-                with Unix.Unix_error (err, _, _) ->
-                  Error (Unix.error_message err)
+                match
+                  (try Sys.chdir resolved_cwd; Ok ()
+                   with Sys_error msg -> Error msg)
+                with
+                | Error _ as err -> err
+                | Ok () -> (
+                    try
+                      Ok
+                        (Unix.create_process_env (List.hd argv)
+                           (Array.of_list argv) spawn_env in_read
+                           out_write err_write)
+                    with Unix.Unix_error (err, _, _) ->
+                      Error (Unix.error_message err))
               in
               Sys.chdir saved;
               Unix.close in_read;
@@ -1510,89 +1547,80 @@ let command_dispatch ctx id wire params =
                       stream_stdin = true;
                       stream_output;
                       tty;
-                      size =
-                        (match J.find "size" params with
-                        | Some size ->
-                            Option.bind
-                              (int_field size "rows")
-                              (fun rows ->
-                                Option.map
-                                  (fun cols -> (rows, cols))
-                                  (int_field size "cols"))
-                        | None -> None);
+                      size = input.Command_process_wiring.size;
                       output_cap;
                     }
                   in
                   Hashtbl.replace ctx.command_sessions process_id
                     session;
-                  []))
+                  [])))
   | "command/exec/write" -> (
-      let delta_base64 = str_field params "deltaBase64" in
-      let close_stdin = bool_field params "closeStdin" = Some true in
-      if delta_base64 = None && not close_stdin then
-        [ respond_error id
-            (R.invalid_params Sem.write_requires_delta_error) ]
-      else
-        match str_field params "processId" with
-        | None -> invalid id "missing field `processId`"
-        | Some process_id -> (
-            match Hashtbl.find_opt ctx.command_sessions process_id with
-            | None ->
-                invalid id
-                  (Sem.no_active_command_error
-                     (Sem.process_id_error_repr
-                        (Sem.Client process_id)))
-            | Some session ->
-                if not session.stream_stdin then
-                  invalid id Sem.stdin_not_streaming_error
-                else
-                  let write_result =
-                    match (!(session.stdin_oc), delta_base64) with
-                    | Some oc, Some delta -> (
-                        try
-                          output_string oc (base64_decode delta);
-                          flush oc;
-                          Ok ()
-                        with _ -> Error Sem.stdin_closed_error)
-                    | None, Some _ -> Error Sem.stdin_closed_error
-                    | _, None -> Ok ()
-                  in
-                  (match write_result with
-                  | Error message -> invalid id message
-                  | Ok () ->
-                      if close_stdin then begin
-                        (match !(session.stdin_oc) with
-                        | Some oc ->
-                            (try close_out oc with _ -> ());
-                            session.stdin_oc := None
-                        | None -> ())
-                      end;
-                      let finished =
-                        if close_stdin then
-                          (* Give the process a bounded chance to
-                             exit so the deferred response lands. *)
-                          let rec wait attempts =
-                            match poll_command_session ctx session with
-                            | Some messages -> messages
-                            | None ->
-                                if attempts <= 0 then []
-                                else begin
-                                  ignore
-                                    (Unix.select [] [] [] 0.01);
-                                  wait (attempts - 1)
-                                end
-                          in
-                          wait 100
-                        else
-                          Option.value
-                            (poll_command_session ctx session)
-                            ~default:[]
-                      in
-                      finished @ empty id)))
+      (* Strict decode, delta/close requirement and strict
+         base64 before the session lookup (deepening77). *)
+      match Command_process_wiring.command_write_of_params params with
+      | Error message ->
+          [ respond_error id (R.invalid_params message) ]
+      | Ok write -> (
+          let process_id =
+            write.Command_process_wiring.write_process_id
+          in
+          let delta = write.Command_process_wiring.delta in
+          let close_stdin = write.Command_process_wiring.close_stdin in
+          match Hashtbl.find_opt ctx.command_sessions process_id with
+          | None ->
+              invalid id
+                (Sem.no_active_command_error
+                   (Sem.process_id_error_repr (Sem.Client process_id)))
+          | Some session ->
+              if not session.stream_stdin then
+                invalid id Sem.stdin_not_streaming_error
+              else
+                let write_result =
+                  match (!(session.stdin_oc), delta) with
+                  | Some oc, Some bytes -> (
+                      try
+                        output_string oc bytes;
+                        flush oc;
+                        Ok ()
+                      with _ -> Error Sem.stdin_closed_error)
+                  | None, Some _ -> Error Sem.stdin_closed_error
+                  | _, None -> Ok ()
+                in
+                (match write_result with
+                | Error message -> invalid id message
+                | Ok () ->
+                    if close_stdin then begin
+                      (match !(session.stdin_oc) with
+                      | Some oc ->
+                          (try close_out oc with _ -> ());
+                          session.stdin_oc := None
+                      | None -> ())
+                    end;
+                    let finished =
+                      if close_stdin then
+                        (* Give the process a bounded chance to
+                           exit so the deferred response lands. *)
+                        let rec wait attempts =
+                          match poll_command_session ctx session with
+                          | Some messages -> messages
+                          | None ->
+                              if attempts <= 0 then []
+                              else begin
+                                ignore (Unix.select [] [] [] 0.01);
+                                wait (attempts - 1)
+                              end
+                        in
+                        wait 100
+                      else
+                        Option.value
+                          (poll_command_session ctx session)
+                          ~default:[]
+                    in
+                    finished @ empty id)))
   | "command/exec/terminate" -> (
-      match str_field params "processId" with
-      | None -> invalid id "missing field `processId`"
-      | Some process_id -> (
+      match Command_process_wiring.command_terminate_of_params params with
+      | Error message -> invalid id message
+      | Ok process_id -> (
           match Hashtbl.find_opt ctx.command_sessions process_id with
           | None ->
               invalid id
@@ -1613,111 +1641,143 @@ let command_dispatch ctx id wire params =
                 | Unix.WSIGNALED n -> 128 + n
                 | Unix.WSTOPPED n -> 128 + n
               in
-              finish_command_session ctx session exit_code
-              @ empty id))
+              finish_command_session ctx session exit_code @ empty id))
   | "command/exec/resize" -> (
-      match str_field params "processId" with
-      | None -> invalid id "missing field `processId`"
-      | Some process_id -> (
+      (* Size conversion before the session lookup upstream. *)
+      match Command_process_wiring.command_resize_of_params params with
+      | Error message ->
+          [ respond_error id (R.invalid_params message) ]
+      | Ok (process_id, dims) -> (
           match Hashtbl.find_opt ctx.command_sessions process_id with
           | None ->
               invalid id
                 (Sem.no_active_command_error
                    (Sem.process_id_error_repr (Sem.Client process_id)))
-          | Some session -> (
-              let size =
-                Option.value (J.find "size" params)
-                  ~default:(J.Object [])
-              in
-              match
-                Sem.terminal_size_of_protocol
-                  ~rows:
-                    (Option.value (int_field size "rows") ~default:0)
-                  ~cols:
-                    (Option.value (int_field size "cols") ~default:0)
-              with
-              | Error message ->
-                  [ respond_error id (R.invalid_params message) ]
-              | Ok (rows, cols) ->
-                  if not session.tty then
-                    invalid id
-                      (Sem.resize_pty_error
-                         "session is not a PTY")
-                  else begin
-                    session.size <- Some (rows, cols);
-                    empty id
-                  end)))
+          | Some session ->
+              if not session.tty then
+                invalid id
+                  (Sem.resize_pty_error "session is not a PTY")
+              else begin
+                session.size <- Some dims;
+                empty id
+              end))
   | "process/spawn" -> (
-      match J.find "command" params with
-      | Some (J.Array (J.String _ :: _ as items)) ->
-          let argv =
-            List.filter_map (function J.String s -> Some s | _ -> None) items
-          in
-          let process_id =
-            Option.value (str_field params "processId")
-              ~default:(Store.fresh_id ctx.store "process")
-          in
-          let in_read, in_write = Unix.pipe () in
-          Unix.set_close_on_exec in_read;
-          Unix.set_close_on_exec in_write;
-          let pid =
-            Unix.create_process (List.hd argv) (Array.of_list argv) in_read
-              Unix.stdout Unix.stderr
-          in
-          Unix.close in_read;
-          Hashtbl.replace ctx.processes process_id
-            (pid, Unix.out_channel_of_descr in_write);
-          ok id (J.Object [ ("processId", J.String process_id) ])
-      | _ -> invalid id "missing field `command`")
+      (* processHandle + AbsolutePathBuf cwd required, argv
+         strict, duplicate handles rejected, {} response
+         (deepening77). *)
+      match Command_process_wiring.process_spawn_of_params params with
+      | Error message -> invalid id message
+      | Ok input -> (
+          match Command_process_wiring.validate_process_spawn input with
+          | Error message -> invalid id message
+          | Ok () ->
+              let handle = input.Command_process_wiring.process_handle in
+              if Hashtbl.mem ctx.processes handle then
+                invalid id
+                  (Command_process_wiring.duplicate_handle_error handle)
+              else
+                let argv = input.Command_process_wiring.spawn_command in
+                let in_read, in_write = Unix.pipe () in
+                Unix.set_close_on_exec in_read;
+                Unix.set_close_on_exec in_write;
+                let saved = Sys.getcwd () in
+                let spawned =
+                  match
+                    (try
+                       Sys.chdir
+                         input.Command_process_wiring.spawn_cwd;
+                       Ok ()
+                     with Sys_error msg -> Error msg)
+                  with
+                  | Error _ as err -> err
+                  | Ok () -> (
+                      try
+                        Ok
+                          (Unix.create_process_env (List.hd argv)
+                             (Array.of_list argv)
+                             (Command_process_wiring.merged_environment
+                                input.Command_process_wiring.spawn_env)
+                             in_read Unix.stdout Unix.stderr)
+                      with Unix.Unix_error (err, _, _) ->
+                        Error (Unix.error_message err))
+                in
+                Sys.chdir saved;
+                Unix.close in_read;
+                (match spawned with
+                | Error message ->
+                    Unix.close in_write;
+                    [ respond_error id
+                        (R.internal_error
+                           ("failed to spawn process: " ^ message)) ]
+                | Ok pid ->
+                    let stream_stdin =
+                      input.Command_process_wiring.spawn_tty
+                      || input.Command_process_wiring.spawn_stream_stdin
+                    in
+                    Hashtbl.replace ctx.processes handle
+                      ( pid,
+                        Unix.out_channel_of_descr in_write,
+                        stream_stdin,
+                        input.Command_process_wiring.spawn_tty );
+                    (match input.Command_process_wiring.spawn_size with
+                    | Some dims ->
+                        Hashtbl.replace ctx.pty_sizes handle dims
+                    | None -> ());
+                    empty id)))
   | "process/writeStdin" -> (
-      match str_field params "processId" with
-      | Some process_id -> (
-          match Hashtbl.find_opt ctx.processes process_id with
-          | Some (_, oc) ->
-              (match str_field params "dataBase64" with
-              | Some data -> output_string oc (base64_decode data)
-              | None -> ());
-              if bool_field params "closeStdin" = Some true then
-                (try close_out oc with _ -> ());
-              empty id
-          | None -> invalid id "process not found")
-      | None -> invalid id "missing field `processId`")
+      match Command_process_wiring.process_write_of_params params with
+      | Error message ->
+          [ respond_error id (R.invalid_params message) ]
+      | Ok write -> (
+          let handle = write.Command_process_wiring.write_process_handle in
+          match Hashtbl.find_opt ctx.processes handle with
+          | None ->
+              invalid id
+                (Command_process_wiring.no_active_process_error handle)
+          | Some (_, oc, stream_stdin, _) ->
+              if not stream_stdin then
+                invalid id "stdin streaming is not enabled for this process"
+              else begin
+                (match write.Command_process_wiring.process_delta with
+                | Some bytes ->
+                    (try
+                       output_string oc bytes;
+                       flush oc
+                     with _ -> ())
+                | None -> ());
+                if write.Command_process_wiring.process_close_stdin then
+                  (try close_out oc with _ -> ());
+                empty id
+              end))
   | "process/kill" -> (
-      match str_field params "processId" with
-      | Some process_id -> (
-          match Hashtbl.find_opt ctx.processes process_id with
-          | Some (pid, oc) ->
+      match Command_process_wiring.process_kill_of_params params with
+      | Error message -> invalid id message
+      | Ok handle -> (
+          match Hashtbl.find_opt ctx.processes handle with
+          | Some (pid, oc, _, _) ->
               (try Unix.kill pid Sys.sigterm with _ -> ());
               (try close_out oc with _ -> ());
-              Hashtbl.remove ctx.processes process_id;
+              Hashtbl.remove ctx.processes handle;
+              Hashtbl.remove ctx.pty_sizes handle;
               empty id
-          | None -> invalid id "process not found")
-      | None -> invalid id "missing field `processId`")
+          | None ->
+              invalid id
+                (Command_process_wiring.no_active_process_error handle)))
   | "process/resizePty" -> (
-      (* process_exec_processor.rs resize: validate size, record
-         it for the PTY session (allocation is tools track). *)
-      match str_field params "processId" with
-      | None -> invalid id "missing field `processId`"
-      | Some process_id ->
-          if not (Hashtbl.mem ctx.processes process_id) then
-            invalid id "process not found"
-          else
-            let size =
-              Option.value (J.find "size" params)
-                ~default:(J.Object [])
-            in
-            (match
-               Sem.terminal_size_of_protocol
-                 ~rows:
-                   (Option.value (int_field size "rows") ~default:0)
-                 ~cols:
-                   (Option.value (int_field size "cols") ~default:0)
-             with
-            | Error message ->
-                [ respond_error id (R.invalid_params message) ]
-            | Ok dims ->
-                Hashtbl.replace ctx.pty_sizes process_id dims;
-                empty id))
+      (* Size conversion before the session lookup upstream;
+         record it for the PTY session (allocation is tools
+         track). *)
+      match Command_process_wiring.process_resize_of_params params with
+      | Error message ->
+          [ respond_error id (R.invalid_params message) ]
+      | Ok (handle, dims) ->
+          if not (Hashtbl.mem ctx.processes handle) then
+            invalid id
+              (Command_process_wiring.no_active_process_error handle)
+          else begin
+            Hashtbl.replace ctx.pty_sizes handle dims;
+            empty id
+          end)
   | _ -> invalid id "unknown command method"
 
 (* ---------- fuzzy file search (fuzzy_file_search.rs) ---------- *)
@@ -5965,7 +6025,9 @@ let dispatch ctx id wire raw_params =
                     else begin
                       ignore
                         (run_capture [ "/bin/sh"; "-c"; command ]
-                           (Some ctx.cwd));
+                           ctx.cwd
+                           (Command_process_wiring.merged_environment
+                              []));
                       empty id
                     end)))
   | "thread/approveGuardianDeniedAction" -> (
@@ -8103,7 +8165,14 @@ let dispatch ctx id wire raw_params =
       match Search_git_wiring.required_string params "cwd" with
       | Error message -> invalid id message
       | Ok cwd ->
-          let git args = run_capture ("git" :: "-C" :: cwd :: args) None in
+          let git args =
+            match
+              run_capture ("git" :: "-C" :: cwd :: args) ctx.cwd
+                (Command_process_wiring.merged_environment [])
+            with
+            | Ok result -> result
+            | Error message -> (1, "", message)
+          in
           let lines text =
             String.split_on_char '\n' text
             |> List.map String.trim
