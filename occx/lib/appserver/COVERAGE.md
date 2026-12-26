@@ -9114,3 +9114,60 @@ one unrelated sigterm check flaked once and passed on rerun);
   (13 windows / 1 macOS native arms, 0 conversions).
 - Selftest: 1687 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut6-appserver).
+
+## Unit-test transcription round 7 (turn input value arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms).  All 14 stay blocked,
+  none fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  request_processors/turn_processor.rs (turn_start_inner,
+  turn_steer_inner, validate_v2_input_limit,
+  input_too_large_error), request_processors/
+  thread_input.rs (can_accept_direct_input),
+  app-server-protocol v2/turn.rs (text_char_count,
+  TurnToolOutput), protocol user_input/items/models
+  (MAX_USER_INPUT_TEXT_CHARS, FunctionCallOutputKind,
+  FunctionCallOutputBody), core session/turn_input.rs
+  (check_steer order) and error_code.rs into
+  `codex_appserver_unit_turn_input_value_semantics.ml`.
+  Lion four-class: pure semantic = unicode-scalar text
+  counting (text items only), 1<<20 cap + invalid_params
+  data shape, toolOutput value validation, steer
+  expected-empty/non-steerable/empty decisions,
+  direct-input table; mock IO = in-process session probes;
+  blocked = live core supply (multi-agent v2 child attach,
+  check_thread_model_provider, output-schema/plan-mode
+  steer reasons), preview constraint checks, websocket/unix
+  approval channels (still explicit-reject, not wired) and
+  the 14 native census arms; implementation detail =
+  serde error positions.
+- Frozen first: 8 new checks, 4 passed pre-fix (blocked
+  registry + 3 pure arms), 4 production failures clustered
+  fail-open: (1) turn/start executed oversized input
+  (>1<<20 text chars) and landed sticky cwd/sandbox
+  overrides; (2) toolOutput combined with nonempty input,
+  empty name, prompt-kind non-string output and oversized
+  toolOutput text all executed; (3) turn/steer accepted
+  empty expectedTurnId (mismatch wording) and oversized
+  input (no-active wording); (4) steer into an active
+  review turn succeeded and appended the item.  Fixed
+  fail-closed with upstream guard order: load, direct-input
+  gate (thread-spawn sub-agent on v2/v3 runtime only --
+  processors helper and guardian arm aligned from
+  source-only over-block, canAcceptDirectInput v3 fixed),
+  toolOutput trio, char cap (-32602 + input_too_large
+  data) before additionalContext/sticky/execution; steer
+  expectedTurnId non-empty + cap before no-active, then
+  check_steer order mismatch -> non-steerable
+  review/compact (Store.turn kind now recorded by
+  review/compact arms, TurnError data) -> empty input;
+  steer clientUserMessageId now lands as item clientId.
+  Remaining: provider check and live v2 child attach stay
+  behind the core supply; ococ overlap registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 1695 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut7-appserver).

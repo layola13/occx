@@ -34,6 +34,8 @@ module Dispatch_semantics = Codex_appserver_dispatch_semantics
 module Params = Codex_params
 module Settings_value_wiring =
   Codex_appserver_unit_settings_value_semantics
+module Turn_input_value_wiring =
+  Codex_appserver_unit_turn_input_value_semantics
 
 type config = {
   codex_home : string;
@@ -2400,6 +2402,38 @@ let additional_context_error params =
           | Error message -> Some message)
       | Some _ -> None)
 
+(* Unit-test round 7: turn/start + turn/steer input value
+   gate (turn_processor.rs): direct-input gate after load,
+   then toolOutput validation and the 1<<20 text char cap
+   before additionalContext, sticky overrides or execution;
+   steer adds expectedTurnId non-empty and the core
+   check_steer order (mismatch, non-steerable, empty). *)
+let turn_direct_input_blocked (thread : Store.thread) =
+  Turn_input_value_wiring.direct_input_blocked
+    ~subagent_thread_spawn:thread.Store.subagent_thread_spawn
+    ~multi_agent_version:thread.Store.multi_agent_version
+
+let turn_value_error_response id = function
+  | Turn_input_value_wiring.Invalid_request message ->
+      [ respond_error id (R.invalid_request message) ]
+  | Turn_input_value_wiring.Input_too_large actual_chars ->
+      [
+        respond_error id
+          {
+            (R.invalid_params
+               Turn_input_value_wiring.input_too_large_message)
+            with
+            R.data =
+              Some
+                (Turn_input_value_wiring.input_too_large_data
+                   actual_chars);
+          };
+      ]
+
+let params_json = function
+  | Some json -> json
+  | None -> J.Object []
+
 let handle_turn_start_decoded session id params =
   match P.turn_start_params_of_json params with
   | Error err ->
@@ -2407,6 +2441,20 @@ let handle_turn_start_decoded session id params =
   | Ok p -> (
       match loaded_thread session p.P.thread_id with
       | None -> thread_not_found id p.P.thread_id
+      | Some thread when turn_direct_input_blocked thread ->
+          [
+            respond_error id
+              (R.invalid_request
+                 Turn_input_value_wiring.direct_input_error);
+          ]
+      | Some _thread
+        when Turn_input_value_wiring.turn_start_value_error
+               (params_json params)
+             <> None ->
+          turn_value_error_response id
+            (Option.get
+               (Turn_input_value_wiring.turn_start_value_error
+                  (params_json params)))
       | Some _thread when additional_context_error params <> None ->
           [
             respond_error id
@@ -2559,6 +2607,22 @@ let handle_turn_steer_decoded session id params =
       [ respond_error id (R.invalid_request ("Invalid request: " ^ err)) ]
   | Ok p -> (
       match loaded_thread session p.P.thread_id with
+      | Some thread when turn_direct_input_blocked thread ->
+          [
+            respond_error id
+              (R.invalid_request
+                 Turn_input_value_wiring.direct_input_error);
+          ]
+      | Some _thread
+        when Turn_input_value_wiring.turn_steer_value_error
+               ~expected_turn_id:p.P.expected_turn_id
+               (params_json params)
+             <> None ->
+          turn_value_error_response id
+            (Option.get
+               (Turn_input_value_wiring.turn_steer_value_error
+                  ~expected_turn_id:p.P.expected_turn_id
+                  (params_json params)))
       | Some _thread when additional_context_error params <> None ->
           [
             respond_error id
@@ -2568,6 +2632,36 @@ let handle_turn_steer_decoded session id params =
           ]
       | Some thread -> (
           match thread.Store.active_turn_id with
+          | Some active
+            when active = p.P.expected_turn_id
+                 && (match Store.find_turn thread active with
+                     | Some turn ->
+                         Turn_input_value_wiring.non_steerable_error
+                           turn.Store.kind
+                         <> None
+                     | None -> false) ->
+              let message, data =
+                Option.get
+                  (Turn_input_value_wiring.non_steerable_error
+                     (Option.get (Store.find_turn thread active))
+                       .Store.kind)
+              in
+              [
+                respond_error id
+                  {
+                    (R.invalid_request message) with
+                    R.data = Some data;
+                  };
+              ]
+          | Some active
+            when active = p.P.expected_turn_id
+                 && Turn_input_value_wiring
+                      .empty_steer_input_error (params_json params)
+                    <> None ->
+              [
+                respond_error id
+                  (R.invalid_request "input must not be empty");
+              ]
           | Some active when active = p.P.expected_turn_id ->
               let input_json =
                 match params with
@@ -2582,7 +2676,12 @@ let handle_turn_steer_decoded session id params =
                   [
                     ("type", J.String "userMessage");
                     ("id", J.String (fresh_id session "item"));
-                    ("clientId", J.Null);
+                    ( "clientId",
+                      J.opt_string
+                        (match params with
+                         | Some json ->
+                             J.string_field "clientUserMessageId" json
+                         | None -> None) );
                     ("content", normalize_user_input input_json);
                   ]
               in

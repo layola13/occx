@@ -596,14 +596,13 @@ let catalog_thread ctx thread_id =
    (shellCommand, inject_items outside agent mail,
    approveGuardianDeniedAction). *)
 let direct_input_blocked (thread : Store.thread) =
-  match thread.Store.source with
-  | J.Object fields -> (
-      match List.assoc_opt "subAgent" fields with
-      | Some (J.Object inner) ->
-          List.mem_assoc "thread_spawn" inner
-          || List.mem_assoc "threadSpawn" inner
-      | _ -> false)
-  | _ -> false
+  (* thread_input.rs can_accept_direct_input: only a
+     thread-spawn sub-agent on the v2 runtime (v2 | v3)
+     rejects; a v1 sub-agent accepts direct input *)
+  Codex_appserver_unit_turn_input_value_semantics
+  .direct_input_blocked
+    ~subagent_thread_spawn:thread.Store.subagent_thread_spawn
+    ~multi_agent_version:thread.Store.multi_agent_version
 
 let thread_json ctx thread =
   Store.thread_json ~cli_version:ctx.cli_version thread
@@ -6501,7 +6500,10 @@ let dispatch ctx id wire raw_params =
                       (Hashtbl.find_opt ctx.compaction_states thread.Store.id)
                       ~default:Sem.Compaction_idle
                   in
-                  let turn = Store.start_turn ctx.store thread (J.Array []) in
+                  let turn =
+                    Store.start_turn ctx.store thread ~kind:"compact"
+                      (J.Array [])
+                  in
                   let state, _turn_id, _started =
                     Sem.compaction_start state ~turn_id:turn.Store.id
                   in
@@ -6567,19 +6569,7 @@ let dispatch ctx id wire raw_params =
           invalid id ("invalid Guardian denial event: " ^ message)
       | None ->
           with_thread ctx id params (fun thread ->
-              let subagent_spawn =
-                match thread.Store.source with
-                | J.Object fields -> (
-                    match
-                      List.assoc_opt "subAgent" fields
-                    with
-                    | Some (J.Object inner) ->
-                        List.mem_assoc "thread_spawn" inner
-                        || List.mem_assoc "threadSpawn" inner
-                    | _ -> false)
-                | _ -> false
-              in
-              if subagent_spawn then
+              if direct_input_blocked thread then
                 invalid id Native_wiring.direct_input_subagent_error
               else empty id)))
   | "thread/backgroundTerminals/list" -> (
@@ -9189,7 +9179,8 @@ let dispatch ctx id wire raw_params =
           | Error message -> invalid id message
           | Ok _target ->
               let turn =
-                Store.start_turn ctx.store thread target_json
+                Store.start_turn ctx.store thread ~kind:"review"
+                  target_json
               in
               ok id
                 (J.Object

@@ -37357,6 +37357,288 @@ for line in sys.stdin:
       && not (any_sv {|"method":"turn/started"|} turn_bad_roots_sv)
       && any_sv {|"sandboxPolicy":{"type":"readOnly"|} after_turn_bad_sv));
 
+  (* unit-test round 7 (appserver): turn/start + turn/steer
+     input value arms -- toolOutput validation, 1<<20 text
+     char cap, expectedTurnId/empty/non-steerable steer
+     decisions, direct-input gate; malformed input rejects
+     fail-closed instead of executing or landing sticky
+     overrides *)
+  (let module M =
+     Codex_appserver.Codex_appserver_unit_turn_input_value_semantics
+   in
+   let contains_tv needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_tv needle lines = List.exists (contains_tv needle) lines in
+   check "unit turn-input blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 8
+      && M.max_user_input_text_chars = 1048576);
+   check
+     "unit turn-input char count unicode scalars, text items only, \
+      toolOutput body counts"
+     (M.char_count "a\xc3\xa9\xe4\xb8\xad" = 3
+      && (match
+            J.parse
+              {|{"input":[{"type":"text","text":"ab"},{"type":"image","url":"data:x"},{"type":"skill","name":"s","path":"/p"}]}|}
+          with
+          | Ok params -> M.input_text_chars params = 2
+          | Error _ -> false)
+      && (match
+            J.parse
+              {|{"input":[],"toolOutput":{"name":"f","output":[{"type":"input_text","text":"abc"},{"type":"input_image","image_url":"data:x"}]}}|}
+          with
+          | Ok params ->
+              M.turn_start_value_error params = None
+          | Error _ -> false));
+   check
+     "unit turn-input toolOutput conflict/name/prompt-kind order, cap \
+      boundary"
+     ((match
+         J.parse
+           {|{"input":[{"type":"text","text":"hi"}],"toolOutput":{"name":"","output":"x"}}|}
+       with
+       | Ok params ->
+           M.turn_start_value_error params
+           = Some
+               (M.Invalid_request
+                  "`toolOutput` cannot be combined with nonempty \
+                   `input`")
+       | Error _ -> false)
+      && (match
+            J.parse
+              {|{"input":[],"toolOutput":{"name":"","output":"x"}}|}
+          with
+          | Ok params ->
+              M.turn_start_value_error params
+              = Some
+                  (M.Invalid_request
+                     "`toolOutput.name` must not be empty")
+          | Error _ -> false)
+      && (match
+            J.parse
+              {|{"input":[],"toolOutput":{"name":"f","kind":"delegation","output":[{"type":"input_text","text":"x"}]}}|}
+          with
+          | Ok params ->
+              M.turn_start_value_error params
+              = Some
+                  (M.Invalid_request
+                     "`toolOutput.output` must be a string when \
+                      `toolOutput.kind` is `delegation` or \
+                      `automation`")
+          | Error _ -> false)
+      && (match
+            J.parse
+              {|{"input":[],"toolOutput":{"name":"f","kind":"toolResult","output":[{"type":"input_text","text":"x"}]}}|}
+          with
+          | Ok params -> M.turn_start_value_error params = None
+          | Error _ -> false));
+   check
+     "unit turn-input steer decisions expected-empty/cap/non-steerable/\
+      empty/direct-input"
+     (M.turn_steer_value_error ~expected_turn_id:""
+        (J.Object [ ("input", J.Array []) ])
+      = Some (M.Invalid_request "expectedTurnId must not be empty")
+      && (match M.non_steerable_error "review" with
+          | Some (message, data) ->
+              message = "cannot steer a review turn"
+              && contains_tv {|"turnKind":"review"|} (J.to_string data)
+          | None -> false)
+      && M.non_steerable_error "regular" = None
+      && M.empty_steer_input_error (J.Object [ ("input", J.Array []) ])
+         = Some "input must not be empty"
+      && M.direct_input_blocked ~subagent_thread_spawn:true
+           ~multi_agent_version:(Some "v2")
+      && M.direct_input_blocked ~subagent_thread_spawn:true
+           ~multi_agent_version:(Some "v3")
+      && not
+           (M.direct_input_blocked ~subagent_thread_spawn:true
+              ~multi_agent_version:(Some "v1"))
+      && not
+           (M.direct_input_blocked ~subagent_thread_spawn:false
+              ~multi_agent_version:(Some "v2")));
+   let home_tv =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-tv-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_tv 0o755 with Unix.Unix_error _ -> ());
+   let session_tv =
+     S.create_session { S.default_config with codex_home = home_tv }
+   in
+   ignore
+     (feed session_tv
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-tv","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session_tv {|{"method":"initialized"}|});
+   let rpc_tv id method_ params =
+     feed session_tv
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let thread_id_tv lines =
+     let text = String.concat "\n" lines in
+     let marker = {|"thread":{"id":"|} in
+     let rec find i =
+       if i + String.length marker > String.length text then ""
+       else if String.sub text i (String.length marker) = marker then
+         let start = i + String.length marker in
+         let rec stop j =
+           if j >= String.length text || text.[j] = '"' then j
+           else stop (j + 1)
+         in
+         String.sub text start (stop start - start)
+       else find (i + 1)
+     in
+     find 0
+   in
+   let tid_tv =
+     thread_id_tv
+       (rpc_tv 10 "thread/start"
+          {|{"cwd":"/tmp","approvalPolicy":"untrusted","sandbox":"read-only"}|})
+   in
+   let oversized_tv = String.make (1048576 + 1) 'a' in
+   (* oversized turn/start: -32602 + data, no turn, sticky
+      cwd/sandbox overrides do not land *)
+   let big_start_tv =
+     rpc_tv 11 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","cwd":"/tmp/should-not-land-tv","sandboxPolicy":{"type":"dangerFullAccess"},"input":[{"type":"text","text":"%s"}]}|}
+          tid_tv oversized_tv)
+   in
+   let after_big_tv =
+     rpc_tv 12 "thread/settings/update"
+       (Printf.sprintf {|{"threadId":"%s","model":"m-tv"}|} tid_tv)
+   in
+   check
+     "negative probe turn/start oversized input rejects -32602 data, no \
+      turn, sticky overrides kept"
+     (any_tv {|"code":-32602|} big_start_tv
+      && any_tv {|"input_error_code":"input_too_large"|} big_start_tv
+      && any_tv {|"actual_chars":1048577|} big_start_tv
+      && not (any_tv {|"method":"turn/started"|} big_start_tv)
+      && not (any_tv "should-not-land-tv" after_big_tv)
+      && any_tv {|"sandboxPolicy":{"type":"readOnly"|} after_big_tv);
+   (* toolOutput value trio rejects; valid toolOutput-only
+      start is not over-blocked *)
+   let conflict_tv =
+     rpc_tv 13 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"toolOutput":{"name":"f","output":"x"}}|}
+          tid_tv)
+   in
+   let empty_name_tv =
+     rpc_tv 14 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[],"toolOutput":{"name":"","output":"x"}}|}
+          tid_tv)
+   in
+   let prompt_kind_tv =
+     rpc_tv 15 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[],"toolOutput":{"name":"f","kind":"automation","output":[{"type":"input_text","text":"x"}]}}|}
+          tid_tv)
+   in
+   let big_tool_tv =
+     rpc_tv 16 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[],"toolOutput":{"name":"f","output":"%s"}}|}
+          tid_tv oversized_tv)
+   in
+   check
+     "negative probe turn/start toolOutput conflict/name/prompt-kind/\
+      oversized reject, no turn"
+     (any_tv "`toolOutput` cannot be combined with nonempty `input`"
+        conflict_tv
+      && any_tv "`toolOutput.name` must not be empty" empty_name_tv
+      && any_tv "`toolOutput.output` must be a string" prompt_kind_tv
+      && any_tv {|"input_error_code":"input_too_large"|} big_tool_tv
+      && not
+           (any_tv {|"method":"turn/started"|}
+              (conflict_tv @ empty_name_tv @ prompt_kind_tv
+             @ big_tool_tv)));
+   (* steer processor-level gates run before no-active *)
+   let steer_empty_expected_tv =
+     rpc_tv 17 "turn/steer"
+       (Printf.sprintf
+          {|{"threadId":"%s","expectedTurnId":"","input":[{"type":"text","text":"hi"}]}|}
+          tid_tv)
+   in
+   let steer_big_tv =
+     rpc_tv 18 "turn/steer"
+       (Printf.sprintf
+          {|{"threadId":"%s","expectedTurnId":"turn-x","input":[{"type":"text","text":"%s"}]}|}
+          tid_tv oversized_tv)
+   in
+   check
+     "negative probe turn/steer empty expectedTurnId and oversized \
+      reject before no-active"
+     (any_tv "expectedTurnId must not be empty"
+        steer_empty_expected_tv
+      && any_tv {|"code":-32602|} steer_big_tv
+      && any_tv {|"input_error_code":"input_too_large"|} steer_big_tv
+      && not (any_tv "no active turn to steer" steer_big_tv));
+   (* review turn is active and non-steerable: mismatch
+      first, then non-steerable before empty-input *)
+   let review_tv =
+     rpc_tv 19 "review/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","target":{"type":"uncommittedChanges"}}|}
+          tid_tv)
+   in
+   let review_turn_tv =
+     let text = String.concat "\n" review_tv in
+     let marker = {|"reviewThreadId"|} in
+     ignore marker;
+     let turn_marker = {|"turn":{"id":"|} in
+     let rec find i =
+       if i + String.length turn_marker > String.length text then ""
+       else if
+         String.sub text i (String.length turn_marker) = turn_marker
+       then
+         let start = i + String.length turn_marker in
+         let rec stop j =
+           if j >= String.length text || text.[j] = '"' then j
+           else stop (j + 1)
+         in
+         String.sub text start (stop start - start)
+       else find (i + 1)
+     in
+     find 0
+   in
+   let steer_review_tv =
+     rpc_tv 20 "turn/steer"
+       (Printf.sprintf
+          {|{"threadId":"%s","expectedTurnId":"%s","input":[{"type":"text","text":"hi"}]}|}
+          tid_tv review_turn_tv)
+   in
+   let steer_review_empty_tv =
+     rpc_tv 21 "turn/steer"
+       (Printf.sprintf
+          {|{"threadId":"%s","expectedTurnId":"%s","input":[]}|} tid_tv
+          review_turn_tv)
+   in
+   let steer_mismatch_empty_tv =
+     rpc_tv 22 "turn/steer"
+       (Printf.sprintf
+          {|{"threadId":"%s","expectedTurnId":"turn-nope","input":[]}|}
+          tid_tv)
+   in
+   check
+     "negative probe turn/steer review turn non-steerable, order \
+      mismatch then kind then empty"
+     (review_turn_tv <> ""
+      && any_tv "cannot steer a review turn" steer_review_tv
+      && any_tv {|"turnKind":"review"|} steer_review_tv
+      && any_tv "cannot steer a review turn" steer_review_empty_tv
+      && any_tv "expected active turn id `turn-nope`"
+           steer_mismatch_empty_tv
+      && not (any_tv {|"result":{"turnId"|} steer_review_tv)));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

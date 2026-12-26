@@ -47,6 +47,9 @@ type turn = {
   mutable items : J.t list; (* ThreadItem JSON, insertion order *)
   mutable error : J.t option;
   input : J.t; (* raw UserInput array *)
+  (* core TurnKind: regular | review | compact; review and
+     compact turns reject steering (check_steer) *)
+  kind : string;
 }
 
 type goal = {
@@ -846,7 +849,8 @@ let thread_json ~cli_version ?(include_turns = true)
           J.Bool
             (not
                (thread.subagent_thread_spawn
-               && thread.multi_agent_version = Some "v2"))
+               && (thread.multi_agent_version = Some "v2"
+                  || thread.multi_agent_version = Some "v3")))
         else J.Null );
       ("threadSource", J.Null);
       ("agentNickname", J.Null);
@@ -884,7 +888,7 @@ let mark_unread_turn thread turn_id =
          [ ("type", J.String "turn"); ("turnId", J.String turn_id) ]);
   thread.read_revision <- uuid_v7 ()
 
-let start_turn store thread ?client_turn_id ?root_turn_id input =
+let start_turn store thread ?client_turn_id ?root_turn_id ?(kind = "regular") input =
   let id = fresh_id store "turn" in
   let turn =
     {
@@ -904,6 +908,7 @@ let start_turn store thread ?client_turn_id ?root_turn_id input =
       items = [];
       error = None;
       input;
+      kind;
     }
   in
   thread.turns <- thread.turns @ [ turn ];
@@ -1834,6 +1839,7 @@ let thread_of_rollout_lines lines : (thread, string) result =
                           items = [];
                           error = None;
                           input = J.Array [];
+                          kind = "regular";
                         }
                       in
                       thread.turns <- thread.turns @ [ turn ];
