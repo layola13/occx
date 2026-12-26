@@ -11589,3 +11589,73 @@ restart after the first run and was restored from the
 ~/workspace/occx-toolchain/debs cache, runs CPU-starved by
 concurrent tracks). Remaining primary body occurrences 0
 (unchanged).
+
+Round 84 (internal TurnItem wire negative probes; primary
+occurrence census complete, remaining 0): 26 adversarial
+probes in codex_turn_item_negative_probes.ml over the
+items.rs TurnItem arms not closed by rounds 72-73
+(CommandExecution, DynamicToolCall, CollabAgentToolCall,
+SubAgentActivity, WebSearch, ImageView, ImageGeneration,
+Entered/ExitedReviewMode, Plan, Reasoning,
+ContextCompaction; decoders in Codex_items, ParsedCommand in
+Codex_approvals, WebSearchAction in Codex_models,
+CollabAgentRef/AgentStatus/Duration in
+Codex_event_payloads), each triggered valid and adversarial
+through the event_msg item_completed main decode path, plus
+the turn_item_gate sub-path re-exported from the binary
+protocol entry; wiring registry 13 points, every registered
+point has a caller. First run: 3,585 ok / 23 FAIL (22 probes
+plus gate), all real fail-open deviations verified against
+upstream items.rs / thread_id.rs / agent_path.rs /
+path-uri: these arms were total decoders fabricating empty
+identity, degrading status/tool/kind to in_progress /
+spawn_agent / started, dropping malformed parsed_cmd and
+content_items elements, reading duplicate known fields
+first-wins although serde derive rejects them, degrading a
+malformed cwd/path PathUri to the root path, accepting any
+string for ThreadId (upstream UUID) and AgentPath
+(upstream /root segments), clearing wrong-typed
+success/error/duration/exit_code to None, and falling back
+to the default empty review for a malformed review_output.
+All now strict serde-form semantics: duplicate-known checks,
+required fields with closed enums, strict PathUri cwd/path,
+strict parsed_cmd/content_items elements (incl. duplicate
+fields inside ParsedCommand), i32 exit_code, strict
+Duration, UUID ThreadIds (incl. CollabAgentRef and
+agents_states HashMap keys, duplicate keys last-wins),
+validated AgentPath, absolute-spelling saved_path, strict
+review_output. No fail-closed deviation found: absent
+Options (incl. SubAgentActivity model/reasoning_effort and
+ExitedReviewMode review_output without serde(default)) and
+serde defaults (collab receiver lists/agents_states,
+reasoning raw_content) already read as upstream. Controls
+pin upstream defaults and degradations: no
+deny_unknown_fields (unknown and duplicate-unknown fields
+ignored, serde(skip) sandbox_type /
+executor_environment_id / model_context ignored and never
+re-emitted), Option absent or null is None, WebSearchAction
+serde(other) Other for unknown tags, dynamic arguments an
+opaque Value (null included), agents_states duplicate keys
+last-wins. Three pre-existing fixtures that relied on the
+lenient forms were corrected to upstream-valid wires
+(collab receiver/status thread ids to UUIDs, a
+CommandExecution cwd to file:///tmp). Registered
+divergences, not probed as upstream-accept: AbsolutePathBuf
+saved_path validated as an absolute spelling without a
+deserialization base, u64 duration secs above i64::MAX
+rejected (int64 representation). Fail-open cluster closed:
+forged command/dynamic/collab status and provenance,
+duplicate-field provenance, malformed cwd, non-UUID thread
+ids and forged agent paths on the main decode path. ococ
+overlap registered only; nothing reused.
+
+Selftest round 84: TMPDIR=~/workspace/.tmp-cache/protocol84
+dune build -j 2 --build-dir ~/workspace/.tmp-cache/
+protocol84/build ./occx/lib/protocol/
+codex_protocol_selfcheck.exe (run with TMPDIR under the same
+cache; the /tmp tmpfs was full); full protocol selfcheck:
+3,608 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,580 pre-round total: 26 probes + count pin + binary-entry
+gate; first pre-fix run 3,585 ok / 23 FAIL, exactly the
+deviations above, runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

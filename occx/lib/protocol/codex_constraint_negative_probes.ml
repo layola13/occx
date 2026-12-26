@@ -1893,12 +1893,12 @@ let checks =
     ( "agent statuses map rejects invalid value and non-object",
       is_error_safe (fun () ->
           Payloads.agent_statuses_of_json
-            (obj [ ("t-1", J.String "runningg") ]))
+            (obj [ ("00000000-0000-7000-8000-000000000002", J.String "runningg") ]))
       && is_error_safe (fun () ->
              Payloads.agent_statuses_of_json (J.Array []))
       && Payloads.agent_statuses_of_json
-           (obj [ ("t-1", J.String "running") ])
-         = Ok [ ("t-1", Payloads.Agent_running) ] );
+           (obj [ ("00000000-0000-7000-8000-000000000002", J.String "running") ])
+         = Ok [ ("00000000-0000-7000-8000-000000000002", Payloads.Agent_running) ] );
     ( "collab spawn end intercepts unknown status via event",
       is_error_safe (fun () ->
           Proto.event_msg_of_json

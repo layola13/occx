@@ -2201,3 +2201,6 @@ let thread_data_gate_entry =
 let guardian_elicitation_patch_gate_entry =
   Codex_guardian_elicitation_patch_negative_probes
   .guardian_elicitation_patch_gate
+
+(* Internal TurnItem wire constraint gate (round 84 wiring). *)
+let turn_item_gate_entry = Codex_turn_item_negative_probes.turn_item_gate

@@ -63,6 +63,73 @@ let opt_typed_item_r j key decode =
   | Some v -> (
       match decode v with Ok x -> Ok (Some x) | Error e -> Error e)
 
+(* Round 84 strict helpers for the remaining TurnItem arms. *)
+let req_string_list_early_r ctx j key =
+  match J.find key j with
+  | None -> Error (Printf.sprintf "%s: missing field `%s`" ctx key)
+  | Some (J.Array xs) ->
+      if List.for_all (function J.String _ -> true | _ -> false) xs
+      then Ok (List.map (function J.String x -> x | _ -> "") xs)
+      else Error (Printf.sprintf "%s.%s: expected string array" ctx key)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+
+let default_string_list_early_r ctx j key =
+  match J.find key j with
+  | None -> Ok []
+  | Some _ -> req_string_list_early_r ctx j key
+
+let default_opt_bool_early_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some (J.Bool b) -> Ok (Some b)
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let default_opt_i32_early_r ctx j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some v -> (
+      match J.as_int64 v with
+      | Some i when i >= -2147483648L && i <= 2147483647L -> Ok (Some i)
+      | _ -> Error (Printf.sprintf "%s.%s: expected i32" ctx key))
+
+let default_opt_duration_early_r j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some v -> (
+      match P.duration_of_json_result v with
+      | Ok d -> Ok (Some d)
+      | Error e -> Error e)
+
+let default_opt_effort_early_r j key =
+  match J.find key j with
+  | None | Some J.Null -> Ok None
+  | Some v -> (
+      match Cfg.reasoning_effort_of_json v with
+      | Ok e -> Ok (Some e)
+      | Error e -> Error e)
+
+(* ThreadId (thread_id.rs): a UUID string, normalized. *)
+let req_thread_id_early_r ctx j key =
+  let* v = P.req_string_r ctx j key in
+  match Ids.normalize_uuid v with
+  | Ok u -> Ok u
+  | Error _ -> Error (Printf.sprintf "%s.%s: invalid UUID" ctx key)
+
+let default_thread_id_list_early_r ctx j key =
+  let* xs = default_string_list_early_r ctx j key in
+  P.map_result
+    (fun v ->
+      match Ids.normalize_uuid v with
+      | Ok u -> Ok u
+      | Error _ -> Error (Printf.sprintf "%s.%s: invalid UUID" ctx key))
+    xs
+
+let req_path_uri_early_r ctx j key =
+  let* v = P.req_string_r ctx j key in
+  match P.path_uri_parse v with
+  | Ok u -> Ok u
+  | Error _ -> Error (Printf.sprintf "%s.%s: invalid path uri" ctx key)
+
 (* ---------- items/display.rs ------------------------------------------ *)
 
 (* AgentMessageDisplayVersion: only 1 *)
@@ -1197,32 +1264,64 @@ let command_execution_item_fields i =
     ("duration", J.opt P.duration_to_json i.cei_duration);
   ]
 
+(* Strict serde form (round 84): id / command / cwd /
+   parsed_cmd / source / status required with closed enums,
+   cwd a strict PathUri, parsed_cmd elements strict, exit_code
+   i32, duration strict; sandbox_type /
+   executor_environment_id / model_context are serde(skip),
+   ignored. *)
 let command_execution_item_of_json j =
+  let ctx = "CommandExecutionItem" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "type"; "id"; "plugin_id"; "script_path"; "process_id"; "command";
+        "cwd"; "parsed_cmd"; "source"; "interaction_input"; "status";
+        "aggregated_output"; "exit_code"; "duration" ]
+  in
+  let* cei_id = P.req_string_r ctx j "id" in
+  let* cei_plugin_id = P.default_opt_string_r ctx j "plugin_id" in
+  let* cei_script_path = P.default_opt_string_r ctx j "script_path" in
+  let* cei_process_id = P.default_opt_string_r ctx j "process_id" in
+  let* cei_command = req_string_list_early_r ctx j "command" in
+  let* cei_cwd = req_path_uri_early_r ctx j "cwd" in
+  let* parsed_json = P.req_field_r ctx j "parsed_cmd" in
+  let* cei_parsed_cmd =
+    match parsed_json with
+    | J.Array xs -> P.map_result Approvals.parsed_command_of_json xs
+    | _ -> Error (ctx ^ ".parsed_cmd: expected array")
+  in
+  let* cei_source =
+    P.req_enum_r ctx j "source" P.exec_command_source_of_string
+  in
+  let* cei_interaction_input =
+    P.default_opt_string_r ctx j "interaction_input"
+  in
+  let* cei_status =
+    P.req_enum_r ctx j "status" command_execution_status_of_string
+  in
+  let* cei_aggregated_output =
+    P.default_opt_string_r ctx j "aggregated_output"
+  in
+  let* cei_exit_code = default_opt_i32_early_r ctx j "exit_code" in
+  let* cei_duration = default_opt_duration_early_r j "duration" in
   Ok
     {
       cei_sandbox_type = None;
       cei_executor_environment_id = None;
       cei_model_context = None;
-      cei_id = str_or j "id";
-      cei_plugin_id = J.opt_string j "plugin_id";
-      cei_script_path = J.opt_string j "script_path";
-      cei_process_id = J.opt_string j "process_id";
-      cei_command = J.string_list j "command";
-      cei_cwd = P.path_uri_of_json_string (str_or j "cwd");
-      cei_parsed_cmd = P.list_map Approvals.parsed_command_of_json j "parsed_cmd";
-      cei_source =
-        Option.value
-          (Option.bind (J.opt_string j "source") P.exec_command_source_of_string)
-          ~default:P.Exec_source_agent;
-      cei_interaction_input = J.opt_string j "interaction_input";
-      cei_status =
-        Option.value
-          (Option.bind (J.opt_string j "status")
-             command_execution_status_of_string)
-          ~default:Cmd_in_progress;
-      cei_aggregated_output = J.opt_string j "aggregated_output";
-      cei_exit_code = J.opt_int64 j "exit_code";
-      cei_duration = P.opt_map P.duration_of_json j "duration";
+      cei_id;
+      cei_plugin_id;
+      cei_script_path;
+      cei_process_id;
+      cei_command;
+      cei_cwd;
+      cei_parsed_cmd;
+      cei_source;
+      cei_interaction_input;
+      cei_status;
+      cei_aggregated_output;
+      cei_exit_code;
+      cei_duration;
     }
 
 let dynamic_tool_call_item_fields i =
@@ -1242,31 +1341,49 @@ let dynamic_tool_call_item_fields i =
     ("duration", J.opt P.duration_to_json i.dtci_duration);
   ]
 
+(* Strict serde form (round 84): id / tool / arguments /
+   status required (arguments an opaque Value, null included),
+   content_items elements strict, success/error/duration
+   wrong types error instead of clearing to None. *)
 let dynamic_tool_call_item_of_json j =
+  let ctx = "DynamicToolCallItem" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "type"; "id"; "namespace"; "tool"; "arguments"; "status";
+        "content_items"; "success"; "error"; "duration" ]
+  in
+  let* dtci_id = P.req_string_r ctx j "id" in
+  let* dtci_namespace = P.default_opt_string_r ctx j "namespace" in
+  let* dtci_tool = P.req_string_r ctx j "tool" in
+  let* dtci_arguments = P.req_field_r ctx j "arguments" in
+  let* dtci_status =
+    P.req_enum_r ctx j "status" dynamic_tool_call_status_of_string
+  in
+  let* dtci_content_items =
+    match J.find "content_items" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Array xs) ->
+        let* items =
+          P.map_result P.dynamic_tool_call_output_content_item_of_json_result
+            xs
+        in
+        Ok (Some items)
+    | Some _ -> Error (ctx ^ ".content_items: expected array")
+  in
+  let* dtci_success = default_opt_bool_early_r ctx j "success" in
+  let* dtci_error = P.default_opt_string_r ctx j "error" in
+  let* dtci_duration = default_opt_duration_early_r j "duration" in
   Ok
     {
-      dtci_id = str_or j "id";
-      dtci_namespace = J.opt_string j "namespace";
-      dtci_tool = str_or j "tool";
-      dtci_arguments = Option.value (J.find "arguments" j) ~default:J.Null;
-      dtci_status =
-        Option.value
-          (Option.bind (J.opt_string j "status") dynamic_tool_call_status_of_string)
-          ~default:Dyn_in_progress;
-      dtci_content_items =
-        (match J.opt_array j "content_items" with
-         | None -> None
-         | Some xs ->
-             Some
-               (List.filter_map
-                  (fun x ->
-                    match P.dynamic_tool_call_output_content_item_of_json x with
-                    | Ok v -> Some v
-                    | Error _ -> None)
-                  xs));
-      dtci_success = J.opt_bool j "success";
-      dtci_error = J.opt_string j "error";
-      dtci_duration = P.opt_map P.duration_of_json j "duration";
+      dtci_id;
+      dtci_namespace;
+      dtci_tool;
+      dtci_arguments;
+      dtci_status;
+      dtci_content_items;
+      dtci_success;
+      dtci_error;
+      dtci_duration;
     }
 
 let collab_agent_tool_call_item_fields i =
@@ -1286,43 +1403,58 @@ let collab_agent_tool_call_item_fields i =
     ("agents_states", J.some (P.agent_statuses_to_json i.catci_agents_states));
   ]
 
-(* Round 52: receiver_agents / agents_states parse strictly;
-   an invalid agent ref or status is an Error, not a drop. *)
+(* Strict serde form (round 84; round 52 receiver_agents /
+   agents_states strictness kept): id / tool / status /
+   sender_thread_id required with closed enums, ThreadId
+   fields are UUIDs, receiver lists and agents_states are
+   serde(default), reasoning_effort strict. *)
 let collab_agent_tool_call_item_of_json j =
-  let receiver_agents_result =
+  let ctx = "CollabAgentToolCallItem" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "type"; "id"; "tool"; "status"; "sender_thread_id";
+        "receiver_thread_ids"; "receiver_agents"; "prompt"; "model";
+        "reasoning_effort"; "agents_states" ]
+  in
+  let* catci_id = P.req_string_r ctx j "id" in
+  let* catci_tool = P.req_enum_r ctx j "tool" collab_agent_tool_of_string in
+  let* catci_status =
+    P.req_enum_r ctx j "status" collab_agent_tool_call_status_of_string
+  in
+  let* catci_sender_thread_id =
+    req_thread_id_early_r ctx j "sender_thread_id"
+  in
+  let* catci_receiver_thread_ids =
+    default_thread_id_list_early_r ctx j "receiver_thread_ids"
+  in
+  let* catci_receiver_agents =
     match J.find "receiver_agents" j with
     | None -> Ok []
     | Some (J.Array xs) -> P.map_result P.collab_agent_ref_of_json xs
-    | Some _ -> Error "CollabAgentToolCallItem.receiver_agents: expected array"
+    | Some _ -> Error (ctx ^ ".receiver_agents: expected array")
   in
-  let agents_states_result =
+  let* catci_prompt = P.default_opt_string_r ctx j "prompt" in
+  let* catci_model = P.default_opt_string_r ctx j "model" in
+  let* catci_reasoning_effort =
+    default_opt_effort_early_r j "reasoning_effort"
+  in
+  let* catci_agents_states =
     match J.find "agents_states" j with
     | None -> Ok []
     | Some v -> P.agent_statuses_of_json v
   in
-  match (receiver_agents_result, agents_states_result) with
-  | Error e, _ | _, Error e -> Error e
-  | Ok receiver_agents, Ok agents_states ->
   Ok
     {
-      catci_id = str_or j "id";
-      catci_tool =
-        Option.value
-          (Option.bind (J.opt_string j "tool") collab_agent_tool_of_string)
-          ~default:Collab_spawn_agent;
-      catci_status =
-        Option.value
-          (Option.bind (J.opt_string j "status")
-             collab_agent_tool_call_status_of_string)
-          ~default:Collab_in_progress;
-      catci_sender_thread_id = str_or j "sender_thread_id";
-      catci_receiver_thread_ids = J.string_list j "receiver_thread_ids";
-      catci_receiver_agents = receiver_agents;
-      catci_prompt = J.opt_string j "prompt";
-      catci_model = J.opt_string j "model";
-      catci_reasoning_effort =
-        P.opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
-      catci_agents_states = agents_states;
+      catci_id;
+      catci_tool;
+      catci_status;
+      catci_sender_thread_id;
+      catci_receiver_thread_ids;
+      catci_receiver_agents;
+      catci_prompt;
+      catci_model;
+      catci_reasoning_effort;
+      catci_agents_states;
     }
 
 let sub_agent_activity_item_fields i =
@@ -1340,19 +1472,42 @@ let sub_agent_activity_item_fields i =
     ("agent_path", J.some (J.String i.saai_agent_path));
   ]
 
+(* Strict serde form (round 84): id / kind / agent_thread_id /
+   agent_path required, kind a closed enum, agent_thread_id a
+   UUID, agent_path validated as AgentPath; model /
+   reasoning_effort are Options (absent or null is None). *)
 let sub_agent_activity_item_of_json j =
+  let ctx = "SubAgentActivityItem" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "type"; "model"; "reasoning_effort"; "id"; "kind";
+        "agent_thread_id"; "agent_path" ]
+  in
+  let* saai_model = P.default_opt_string_r ctx j "model" in
+  let* saai_reasoning_effort =
+    default_opt_effort_early_r j "reasoning_effort"
+  in
+  let* saai_id = P.req_string_r ctx j "id" in
+  let* saai_kind =
+    P.req_enum_r ctx j "kind" P.sub_agent_activity_kind_of_string
+  in
+  let* saai_agent_thread_id =
+    req_thread_id_early_r ctx j "agent_thread_id"
+  in
+  let* agent_path = P.req_string_r ctx j "agent_path" in
+  let* saai_agent_path =
+    match P.agent_path_of_string_result agent_path with
+    | Ok v -> Ok v
+    | Error e -> Error (ctx ^ ".agent_path: " ^ e)
+  in
   Ok
     {
-      saai_model = J.opt_string j "model";
-      saai_reasoning_effort =
-        P.opt_map Cfg.reasoning_effort_of_json j "reasoning_effort";
-      saai_id = str_or j "id";
-      saai_kind =
-        Option.value
-          (Option.bind (J.opt_string j "kind") P.sub_agent_activity_kind_of_string)
-          ~default:P.Sub_agent_started;
-      saai_agent_thread_id = str_or j "agent_thread_id";
-      saai_agent_path = str_or j "agent_path";
+      saai_model;
+      saai_reasoning_effort;
+      saai_id;
+      saai_kind;
+      saai_agent_thread_id;
+      saai_agent_path;
     }
 
 let web_search_item_fields i =
@@ -1363,20 +1518,26 @@ let web_search_item_fields i =
     ("results", J.opt (fun xs -> J.Array xs) i.wsi_results);
   ]
 
+(* Strict serde form (round 84): id / query / action
+   required, action strict (serde(other) Other kept for
+   unknown tags), results an Option array. *)
 let web_search_item_of_json j =
-  match
-    Models.web_search_action_of_json
-      (Option.value (J.find "action" j) ~default:J.Null)
-  with
-  | Error e -> Error e
-  | Ok wsi_action ->
-      Ok
-        {
-          wsi_id = str_or j "id";
-          wsi_query = str_or j "query";
-          wsi_action;
-          wsi_results = J.opt_array j "results";
-        }
+  let ctx = "WebSearchItem" in
+  let* () =
+    no_duplicate_item_fields_early_r ctx j
+      [ "type"; "id"; "query"; "action"; "results" ]
+  in
+  let* wsi_id = P.req_string_r ctx j "id" in
+  let* wsi_query = P.req_string_r ctx j "query" in
+  let* action_json = P.req_field_r ctx j "action" in
+  let* wsi_action = Models.web_search_action_of_json action_json in
+  let* wsi_results =
+    match J.find "results" j with
+    | None | Some J.Null -> Ok None
+    | Some (J.Array xs) -> Ok (Some xs)
+    | Some _ -> Error (ctx ^ ".results: expected array")
+  in
+  Ok { wsi_id; wsi_query; wsi_action; wsi_results }
 
 let image_view_item_fields i =
   [
@@ -1709,17 +1870,13 @@ let turn_item_of_json j =
           [ "type"; "id"; "path"; "environment_id" ]
       in
       let* ivi_id = P.req_string_r ctx j "id" in
-      let* path = P.req_string_r ctx j "path" in
+      (* path is a PathUri upstream: strict parse, never the
+         root-path degradation (round 84) *)
+      let* ivi_path = req_path_uri_early_r ctx j "path" in
       let* ivi_environment_id =
         P.default_opt_string_r ctx j "environment_id"
       in
-      Ok
-        (Item_image_view
-           {
-             ivi_id;
-             ivi_path = P.path_uri_of_json_string path;
-             ivi_environment_id;
-           }))
+      Ok (Item_image_view { ivi_id; ivi_path; ivi_environment_id }))
   | Some "ImageGeneration" -> (
       let ctx = "ImageGenerationItem" in
       let* () =
@@ -1733,6 +1890,20 @@ let turn_item_of_json j =
       in
       let* igi_result = P.req_string_r ctx j "result" in
       let* igi_saved_path = P.default_opt_string_r ctx j "saved_path" in
+      (* saved_path is an AbsolutePathBuf upstream: an absolute
+         spelling is required (round 84) *)
+      let* () =
+        match igi_saved_path with
+        | None -> Ok ()
+        | Some path
+          when String.length path > 0
+               && (path.[0] = '/'
+                  || (String.length path >= 3
+                      && path.[1] = ':'
+                      && (path.[2] = '/' || path.[2] = '\\'))) ->
+            Ok ()
+        | Some _ -> Error (ctx ^ ".saved_path: expected absolute path")
+      in
       Ok
         (Item_image_generation
            { igi_id; igi_status; igi_revised_prompt; igi_result; igi_saved_path }))
@@ -1757,37 +1928,16 @@ let turn_item_of_json j =
         no_duplicate_item_fields_r ctx j [ "type"; "id"; "review_output" ]
       in
       let* exrmi_id = P.req_string_r ctx j "id" in
+      (* review_output is an Option upstream (absent or null is
+         None); a present payload parses strictly, never the
+         default empty review (round 84) *)
       let* exrmi_review_output =
         match J.find "review_output" j with
         | None | Some J.Null -> Ok None
-        | Some (J.Object _ as v) ->
-            let* () =
-              match J.find "findings" v with
-              | Some (J.Array xs)
-                when List.for_all
-                       (function J.Object _ -> true | _ -> false)
-                       xs ->
-                  Ok ()
-              | _ -> Error "ReviewOutputEvent.findings: expected array"
-            in
-            let* _ =
-              P.req_string_r "ReviewOutputEvent" v "overall_correctness"
-            in
-            let* _ =
-              P.req_string_r "ReviewOutputEvent" v "overall_explanation"
-            in
-            let* () =
-              match J.find "overall_confidence_score" v with
-              | Some x when J.as_float x <> None -> Ok ()
-              | _ ->
-                  Error
-                    "ReviewOutputEvent.overall_confidence_score: expected \
-                     number"
-            in
-            Ok (Some (match P.review_output_event_of_json v with
-                     | Ok o -> o
-                     | Error _ -> P.review_output_event_default))
-        | Some _ -> Error "ExitedReviewModeItem.review_output: expected object"
+        | Some v -> (
+            match P.review_output_event_of_json v with
+            | Ok o -> Ok (Some o)
+            | Error e -> Error e)
       in
       Ok (Item_exited_review_mode { exrmi_id; exrmi_review_output }))
   | Some "FileChange" -> (

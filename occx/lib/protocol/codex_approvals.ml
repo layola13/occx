@@ -332,7 +332,8 @@ let parsed_command_to_json = function
       J.obj [ ("type", J.some (J.String "unknown"));
               ("cmd", J.some (J.String cmd)) ]
 
-(* Strict serde form (round 49): cmd/name/path are required
+(* Strict serde form (round 49, duplicate fields round 84):
+   cmd/name/path are required
    strings where the variant carries them; optional fields
    may be absent or null but not wrong-typed. *)
 let parsed_command_of_json j =
@@ -350,6 +351,11 @@ let parsed_command_of_json j =
     | Some _ ->
         Error ("invalid type for `" ^ name ^ "`, expected a string")
   in
+  match
+    check_no_duplicate_fields j [ "type"; "cmd"; "name"; "path"; "query" ]
+  with
+  | Error e -> Error e
+  | Ok () -> (
   match J.opt_string j "type" with
   | Some "read" -> (
       match (required "cmd", required "name", required "path") with
@@ -369,7 +375,7 @@ let parsed_command_of_json j =
   | Some other ->
       Error ("unknown variant `" ^ other
              ^ "`, expected one of `read`, `list_files`, `search`, `unknown`")
-  | None -> Error "parsed_command: missing field `type`"
+  | None -> Error "parsed_command: missing field `type`")
 
 (* ExecApprovalKind (approvals.rs, snake_case, default command) *)
 type exec_approval_kind = Approval_command | Approval_human_command | Approval_write_stdin

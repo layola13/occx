@@ -30,6 +30,7 @@ module J = Codex_json
 module Cfg = Codex_config_types
 module Models = Codex_models
 module Approvals = Codex_approvals
+module Ids = Codex_ids
 
 (* ---------- small codec helpers (total, fallback style of this lib) -- *)
 
@@ -4292,7 +4293,13 @@ let collab_agent_ref_of_json j =
     no_duplicate_fields_early_r ctx j
       [ "thread_id"; "agent_nickname"; "agent_role"; "agent_type" ]
   in
-  let* car_thread_id = req_string_r ctx j "thread_id" in
+  let* car_thread_id =
+    let* v = req_string_r ctx j "thread_id" in
+    (* ThreadId is a UUID upstream (round 84) *)
+    match Ids.normalize_uuid v with
+    | Ok u -> Ok u
+    | Error _ -> Error (ctx ^ ".thread_id: invalid UUID")
+  in
   let* car_agent_nickname = default_opt_string_r ctx j "agent_nickname" in
   let* car_agent_role = collab_role_r ctx j in
   Ok { car_thread_id; car_agent_nickname; car_agent_role }
@@ -4406,15 +4413,28 @@ type agent_statuses = (string * agent_status) list
 let agent_statuses_to_json statuses =
   J.Object (List.map (fun (k, v) -> (k, agent_status_to_json v)) statuses)
 
-(* HashMap<ThreadId, AgentStatus>: an invalid value is a
-   serde error, never a silently dropped agent. *)
+(* HashMap<ThreadId, AgentStatus>: an invalid key or value
+   is a serde error, never a silently dropped agent;
+   duplicate keys are last-wins (round 84). *)
 let agent_statuses_of_json = function
   | J.Object pairs ->
-      map_result
-        (fun (k, v) ->
-          let* status = agent_status_of_json v in
-          Ok (k, status))
-        pairs
+      let* entries =
+        map_result
+          (fun (k, v) ->
+            let* key =
+              match Ids.normalize_uuid k with
+              | Ok u -> Ok u
+              | Error _ -> Error "agent_statuses: invalid UUID key"
+            in
+            let* status = agent_status_of_json v in
+            Ok (key, status))
+          pairs
+      in
+      Ok
+        (List.fold_left
+           (fun acc (k, v) -> (k, v) :: List.remove_assoc k acc)
+           [] entries
+        |> List.rev)
   | _ -> Error "agent_statuses: expected object"
 
 (* ---------- Plan tool (plan_tool.rs) ---------------------------------- *)

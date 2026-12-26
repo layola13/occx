@@ -144,6 +144,7 @@
   codex_app_server_absent_wire_negative_probes
   codex_thread_data_realtime_negative_probes
   codex_guardian_elicitation_patch_negative_probes
+  codex_turn_item_negative_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

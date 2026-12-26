@@ -4038,6 +4038,28 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("turn item negative probe: " ^ name) ok)
+    Codex_protocol.Codex_turn_item_negative_probes.checks;
+  check "turn item negative probe count"
+    (Codex_protocol.Codex_turn_item_negative_probes.check_count = 26);
+  check "binary entry turn item gate intercepts forged status"
+    (match
+       Entry.turn_item_gate_entry
+         (J.Object
+            [
+              ("type", J.String "CommandExecution");
+              ("id", J.String "c1");
+              ("command", J.Array [ J.String "ls" ]);
+              ("cwd", J.String "file:///work");
+              ("parsed_cmd", J.Array []);
+              ("source", J.String "agent");
+              ("status", J.String "complete");
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry retained context gate intercepts forged answer"
     (match
        Entry.retained_context_gate_entry

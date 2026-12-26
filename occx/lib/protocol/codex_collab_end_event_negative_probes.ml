@@ -118,7 +118,7 @@ let waiting_begin_fields =
         [
           obj
             [
-              ("thread_id", J.String "thread-2");
+              ("thread_id", J.String "00000000-0000-7000-8000-000000000002");
               ("agent_nickname", J.String "worker");
               ("agent_role", J.String "explorer");
             ];
@@ -136,12 +136,12 @@ let waiting_end_fields =
         [
           obj
             [
-              ("thread_id", J.String "thread-2");
+              ("thread_id", J.String "00000000-0000-7000-8000-000000000002");
               ("agent_nickname", J.String "worker");
               ("status", J.String "running");
             ];
         ] );
-    ("statuses", obj [ ("thread-2", J.String "running") ]);
+    ("statuses", obj [ ("00000000-0000-7000-8000-000000000002", J.String "running") ]);
   ]
 
 let close_end_fields =
@@ -276,7 +276,7 @@ let checks =
                     [
                       obj
                         [
-                          ("thread_id", J.String "thread-2");
+                          ("thread_id", J.String "00000000-0000-7000-8000-000000000002");
                           ("agent_nickname", J.Number "1");
                         ];
                     ])))
@@ -292,7 +292,7 @@ let checks =
                  [
                    obj
                      [
-                       ("thread_id", J.String "thread-2");
+                       ("thread_id", J.String "00000000-0000-7000-8000-000000000002");
                        ("agent_role", J.String "explorer");
                        ("agent_type", J.String "worker");
                      ];
@@ -304,7 +304,7 @@ let checks =
                     [
                       obj
                         [
-                          ("thread_id", J.String "thread-2");
+                          ("thread_id", J.String "00000000-0000-7000-8000-000000000002");
                           ("thread_id", J.String "thread-3");
                         ];
                     ]))) );
@@ -324,7 +324,7 @@ let checks =
       && is_error
            (gate "collab_waiting_end"
               (set_field waiting_end_fields "statuses"
-                 (obj [ ("thread-2", J.String "runing") ])))
+                 (obj [ ("00000000-0000-7000-8000-000000000002", J.String "runing") ])))
       && is_error
            (gate "collab_waiting_end"
               (set_field waiting_end_fields "statuses"
@@ -333,7 +333,7 @@ let checks =
       is_error
         (gate "collab_waiting_end"
            (set_field waiting_end_fields "agent_statuses"
-              (J.Array [ obj [ ("thread_id", J.String "thread-2") ] ])))
+              (J.Array [ obj [ ("thread_id", J.String "00000000-0000-7000-8000-000000000002") ] ])))
       && is_error
            (gate "collab_waiting_end"
               (set_field waiting_end_fields "agent_statuses"
@@ -341,7 +341,7 @@ let checks =
                     [
                       obj
                         [
-                          ("thread_id", J.String "thread-2");
+                          ("thread_id", J.String "00000000-0000-7000-8000-000000000002");
                           ("status", J.String "runing");
                         ];
                     ])))
@@ -357,7 +357,7 @@ let checks =
                  [
                    obj
                      [
-                       ("thread_id", J.String "thread-2");
+                       ("thread_id", J.String "00000000-0000-7000-8000-000000000002");
                        ("agent_role", J.String "explorer");
                        ("agent_type", J.String "worker");
                        ("status", J.String "running");
@@ -370,7 +370,7 @@ let checks =
                     [
                       obj
                         [
-                          ("thread_id", J.String "thread-2");
+                          ("thread_id", J.String "00000000-0000-7000-8000-000000000002");
                           ("status", J.String "running");
                           ("status", J.String "shutdown");
                         ];
@@ -481,7 +481,7 @@ let checks =
                     [
                       obj
                         [
-                          ("thread_id", J.String "thread-2");
+                          ("thread_id", J.String "00000000-0000-7000-8000-000000000002");
                           ("agent_type", J.String "explorer");
                         ];
                     ])))

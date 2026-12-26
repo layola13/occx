@@ -1319,7 +1319,7 @@ let checks =
              [ ("type", J.String "CommandExecution");
                ("id", J.String "exec");
                ("command", J.Array [ J.String "echo" ]);
-               ("cwd", J.String "/tmp");
+               ("cwd", J.String "file:///tmp");
                ( "parsed_cmd",
                  J.Array
                    [ J.Object
