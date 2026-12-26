@@ -1648,3 +1648,73 @@ let resume_picker_startup_draft_registry_pin =
   && registered_total_after_resume_picker_startup_draft
      = 1_733
   && residual_after_resume_picker_startup_draft = 5_674
+
+(* ---- nineteenth expansion: keymap setup + chords
+   (tui line, 2026-12-27) ----
+   Census chunk = keymap_setup 49 + keymap/chords 32
+   = 81, classified in
+   codex_unit_test_keymap_setup_chords_census: pure
+   semantic 58, mock IO 4 (bottom-pane stack /
+   paused-clock harness), snapshot golden 18, platform
+   blocked 1 (windows AltGr cfg arm, frozen and
+   skip-counted; unix Ctrl-Z arm runs here).  Census
+   alone does not reduce the residual.  Executable
+   pins this round: 80 + 1 visible skip pin in
+   codex_unit_test_keymap_setup_chords_checks,
+   fail-open first: Ctrl-C/Esc/Ctrl-Z/copy/quit
+   strokes never enter a chord, plain printable
+   prefixes outside Vim never intercept text,
+   duplicate/shadowing chords name the conflict,
+   dispatch tokens never clear a pending chord, and
+   context change/timeout discards the prefix before
+   routing.  Snapshot entries pinned on state/wording
+   only; golden format stays frozen.  Registered
+   executable 1,733 -> 1,813 (mapped 81 incl. 1
+   blocked frozen), residual 5,674 -> 5,594; no
+   cross-track sums.  New production state machine
+   codex_keymap_setup_chords_state, reusing capture
+   surface menu/edit/serialization/debug lines,
+   catalog summaries and chords-leader contexts/
+   defaults/inventory.  True differences caught
+   against reused production code and fixed in the
+   new state machine: catalog held 165 of 183 actions
+   (18 feature-gated rows missing), composer
+   undo/redo defaults stale, chord matcher ignored
+   contexts/timeout/persistence and swallowed
+   non-matching completions, list reserved bindings
+   held 2 of 4, action overlap missed composer
+   undo/redo-vs-Vim and side-pane exceptions;
+   assertions not weakened.  ococ overlap registered
+   only. *)
+
+let keymap_setup_chords_clusters =
+  [ { upstream_file = "src/keymap_setup.rs";
+      upstream_tests = 49; verdict = Consistent;
+      occx_check = "unit keymap setup chords";
+      note = "picker gates; edit stale guard; capture specs" };
+    { upstream_file = "src/keymap/chords_tests.rs";
+      upstream_tests = 32; verdict = Consistent;
+      occx_check = "unit keymap setup chords";
+      note = "reserved strokes; duplicate/shadow; matcher" } ]
+
+let keymap_setup_chords_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    keymap_setup_chords_clusters
+
+let keymap_setup_chords_blocked_tests = 1
+
+let registered_total_after_keymap_setup_chords =
+  registered_total_after_resume_picker_startup_draft
+  + keymap_setup_chords_mapped_tests
+  - keymap_setup_chords_blocked_tests
+
+let residual_after_keymap_setup_chords =
+  upstream_denominator
+  - registered_total_after_keymap_setup_chords
+
+let keymap_setup_chords_registry_pin =
+  keymap_setup_chords_mapped_tests = 81
+  && List.length keymap_setup_chords_clusters = 2
+  && keymap_setup_chords_blocked_tests = 1
+  && registered_total_after_keymap_setup_chords = 1_813
+  && residual_after_keymap_setup_chords = 5_594

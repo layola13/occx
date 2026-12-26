@@ -674,7 +674,10 @@
   codex_unit_test_app_agent_center_actions_checks
   codex_resume_picker_startup_draft_state
   codex_unit_test_resume_picker_startup_draft_census
-  codex_unit_test_resume_picker_startup_draft_checks))
+  codex_unit_test_resume_picker_startup_draft_checks
+  codex_keymap_setup_chords_state
+  codex_unit_test_keymap_setup_chords_census
+  codex_unit_test_keymap_setup_chords_checks))
 
 (executable
  (name codex_tui_selftest)

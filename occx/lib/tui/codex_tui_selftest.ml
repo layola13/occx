@@ -5376,4 +5376,11 @@ let () =
   check "unit test verdicts resume picker startup draft registry"
     Codex_unit_test_verdicts
     .resume_picker_startup_draft_registry_pin;
+  check "unit keymap setup chords census registry"
+    Codex_unit_test_keymap_setup_chords_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit keymap setup chords " ^ name) ok)
+    Codex_unit_test_keymap_setup_chords_checks.all_pins;
+  check "unit test verdicts keymap setup chords registry"
+    Codex_unit_test_verdicts.keymap_setup_chords_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

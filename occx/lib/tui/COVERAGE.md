@@ -10400,3 +10400,67 @@ files changed; not pushed.
 selftest 2307 checks ok (2186 baseline + 119 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface nineteenth expansion (tui line, 2026-12-27)
+
+Keymap input-gate cluster after resume picker +
+startup draft: keymap_setup 49 + keymap/chords 32
+= 81 of 7,407, classified in
+codex_unit_test_keymap_setup_chords_census: pure
+semantic 58, mock IO 4 (bottom-pane stack /
+paused-clock harness), snapshot golden 18, platform
+blocked 1 (windows AltGr cfg arm, frozen and
+skip-counted; the unix Ctrl-Z arm runs on this Linux
+host).  Census alone does not reduce the residual.
+Executable semantic pins this round: 80 + 1 visible
+skip pin in codex_unit_test_keymap_setup_chords_checks,
+fail-open first: Ctrl-C/Esc/Ctrl-Z/copy/quit strokes
+never enter a chord (incl. base-layout non-ASCII
+quit fallback and ctrl-shift-d), plain printable
+prefixes outside Vim never intercept text input,
+duplicate/shadowing/alias-equivalent chords are
+rejected naming the conflicting action, the
+conversation-only chord cannot silently replace
+undo/voice while implicit leader defaults yield
+instead of invalidating an existing keymap, leader
+expansion is capped at 1024 with implicit defaults
+filling the budget in registration order, dispatch
+tokens never clear a pending chord, and context
+change/timeout/Esc discards the prefix before the
+next stroke routes (activity/warning local list
+chords win over global copy).  Snapshot entries
+pinned on state/wording only (lion D); golden format
+stays frozen, not fake-cleared.  Registered
+executable 1,733 -> 1,813 (mapped 81 incl. 1 blocked
+frozen), residual 5,674 -> 5,594; no cross-track
+sums.  New production state machine
+codex_keymap_setup_chords_state, reusing capture
+surface menu/edit/serialization/debug lines, catalog
+summaries and chords-leader contexts/defaults/
+inventory.  True differences caught against reused
+production code and fixed in the new state machine:
+catalog held 165 of 183 actions (18 feature-gated
+rows missing), composer undo/redo defaults stale
+(u/ctrl-r vs alt-z/f7, alt-shift-z/shift-f7), chord
+matcher ignored contexts/timeout/persistence and
+swallowed non-matching completions, list reserved
+bindings held 2 of 4, action overlap missed composer
+undo/redo-vs-Vim and side-pane-vs-list/pager
+exceptions; assertions not weakened.  First
+selftest runs froze 4 failures in sequence (redo row
+selection in the pin, ctrl-shift-d copy/quit
+reservation, side-toggle yield scope, activity
+pending-actions pin stronger than upstream), each
+root-fixed in production or pin sequencing, then
+green.  Journey criteria: empty/error states via
+unbound tab, stale replace-one, unknown action and
+F25 capture error pins; overlay gate via picker
+stays-open, action-menu dismiss flags, capture
+Esc/Ctrl-C and submenu-drop pins; PTY spinner/overlay
+frame pins remain the first-expansion set, none
+re-counted.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 2390 checks ok (2307 baseline + 81 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).
