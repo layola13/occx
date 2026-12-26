@@ -270,7 +270,8 @@
   codex_provider_workload_identity_wire_strictness_execution_semantics
   codex_provider_responses_proxy_token_wire_strictness_execution_semantics
   codex_provider_secrets_file_wire_strictness_execution_semantics
-  codex_provider_statsig_wire_strictness_execution_semantics))
+  codex_provider_statsig_wire_strictness_execution_semantics
+  codex_provider_utest_api_bridge))
 
 (executable
  (name codex_provider_selftest)

@@ -19044,6 +19044,8 @@ let () =
         = None
      && X.production_agrees () && X.registry_count = 144);
 
+  P.Codex_provider_utest_api_bridge.run check;
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

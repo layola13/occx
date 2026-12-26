@@ -216,3 +216,39 @@ DIFFERENTIAL-VERDICT.md. ococ overlap unchanged.
 - TLS #28/#53: environment-bound, unchanged.
 - No new root-owned root found in this scan; R1/R2/R3 were
   provider-line and are fixed in place.
+
+## api_bridge transcription (2026-12-26, provider utest round)
+
+Source: codex-api/src/api_bridge_tests.rs (29 test fns at
+52baeae). Transcribed 26 fns semantic 1:1 as 12 checks in
+codex_provider_utest_api_bridge.ml, wired into
+codex_provider_selftest: content_filter + typed-error
+preservation, http provider-code classification table, cyber
+policy 400/wrapped-websocket/missing-message fallback,
+http+wrapped typed errors (5 codes x wrapped/plain x
+present/missing/empty/blank message), catalog-miss and
+unsupported-value subreasons, misalignment 400/403 + details
+403 + wrapped details + other-400-generic, request
+authorization denied attribution, quota-vs-rate-limit table,
+route_rate_limit subreason arm, gateway spend-limit guidance
+and optional snapshot, usage-limit window/limit_name/
+no-limit-id-fallback/reached-type snapshot copy/unparseable
+reached-type, explicit workspace-403 full table, identity
+auth header extraction, runtime auth denials (body and
+x-error-json arms). Negative probes are the upstream
+negative rows, permanent in the same checks. First run: all
+12 checks passed, no production fix needed; no true
+difference found in this cluster. Already pinned earlier and
+not re-counted: server_overloaded, cloudflare blocked
+message.
+
+Blocked (3 fns + 1 arm): http_policy_capacity_preserves_
+retry_advice_and_terminal_behavior, map_api_error_preserves_
+retry_delay, http_retry_deadline_survives_mapping_and_
+respects_terminal_errors, and the RetryAfter advice arm of
+route_rate_limit_subreason_preserves_the_429_error_and_
+retry_advice. These assert paused-clock RetryAfter deadline
+and elapsed-advice semantics; occx map_transport_http /
+map_api_error expose retry_after as remaining seconds only,
+no deadline surface at this boundary, so they cannot be
+decided by a unit probe here without inventing semantics.
