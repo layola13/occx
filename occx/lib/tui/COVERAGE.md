@@ -8873,3 +8873,48 @@ occurrence feedback view config panel surface; 641
 checks ok).  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Widget-layout occurrence round three (tui line, 2026-12-26)
+
+Completeness deepening round seventy-eight.  Third
+chunk of the widget-layout occurrence census opened
+round seventy-six (denominator 2,998 occurrences in
+443 files across 35 kind::head pairs, regex
+(?<![A-Za-z0-9_])(Line|Paragraph|Layout|Constraint|
+Rect|Block|Alignment)::([A-Za-z_]+) in .rs files under
+upstream codex-rs/tui at 52baeae, path-component
+order): occurrences 1,401..2,100 embodied
+(src/config_panel/config_panel_tests.rs:257 Rect::new
+.. src/markdown_render_tests.rs:765 Line::from_iter;
+Line 486, Rect 104, Paragraph 53, Layout 30,
+Alignment 18, Constraint 9, Block 0; Line::from 350,
+Rect::new 100, Line::from_iter 59) across 75 files
+in codex_widget_layout_occurrence_config_panel_to_
+markdown_render_surface (874 lines), each entry
+carrying source, line, kind, head and trimmed source
+line.  Census registry pins updated: embodied 2,100,
+residual 898 of 2,998; next occurrence
+src/markdown_render_tests.rs:773 Line::from_iter.
+Kept separate from the cleared inline-test, attribute,
+key-code, AppEvent and render-style sequences; no
+cross-track sums.
+
+Production deviation fixed in
+Codex_onboarding_auth_surface against
+onboarding/auth.rs lines 942 and 986: the API-key
+confirm trim and the paste trim are Rust str::trim
+(Unicode White_Space), where the replica used OCaml
+String.trim (ASCII whitespace only) -- so an
+NBSP/ideographic-space-only key was saved instead of
+reporting "API key cannot be empty", a Unicode-only
+paste was accepted into the field, and Unicode padding
+survived into the saved credential.  Now both use
+Codex_markdown_table_render.trim_whitespace.
+Negative probes pin the empty-key gate, the padded
+saved value, the rejected Unicode-only paste and
+trimmed paste append/replace.  Working spinner,
+approval overlay and bottom-pane semantics untouched.
+selftest +1 check (widget layout occurrence config
+panel markdown render surface; 642 checks ok).  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

@@ -509,7 +509,10 @@ let handle_api_key_entry_key_event ~is_cancel ~is_confirm
       else if key_event.C.event_kind = `Press
               && is_confirm key_event
       then begin
-        let trimmed = String.trim state.api_key_value in
+        let trimmed =
+          Codex_markdown_table_render.trim_whitespace
+            state.api_key_value
+        in
         if trimmed = "" then begin
           set_error widget (Some "API key cannot be empty");
           should_request_frame := true
@@ -553,7 +556,9 @@ let handle_api_key_entry_key_event ~is_cancel ~is_confirm
   | _ -> false
 
 let handle_api_key_entry_paste widget pasted =
-  let trimmed = String.trim pasted in
+  let trimmed =
+    Codex_markdown_table_render.trim_whitespace pasted
+  in
   if trimmed = "" then false
   else
     match widget.sign_in_state with
