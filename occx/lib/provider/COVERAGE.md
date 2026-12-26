@@ -9227,3 +9227,59 @@ claimed). Overlap registered only: the RateLimitSnapshot
 shaping in Codex_retry (protocol snapshot, distinct from
 these generated backend models); nothing replaced. ococ
 overlap unchanged.
+
+## Completeness deepening round 73: backend types strictness execution本体 (2026-12-26)
+
+One new module (semantic name, <=2000 lines:
+codex_provider_backend_types_strictness_execution_semantics
+1127) executes the backend-client types/usage wire serde
+strictness surface earlier rounds left over-strict and
+partly fail-open — types.rs (reset credits, workspace
+messages, user settings, voice settings, consume code,
+AccountEntry/accounts-check, token-usage profile, the
+flattened RateLimitStatusWithResetCredits wrapper) and
+client profile/plan-history/gateway-messages/turn-cost/
+task-usage/thread-usage/turn-usage/statsig decoders.
+148 registry entries. Production deviations fixed: Option
+fields without #[serde(default)] wrongly required the key
+(serde derive defaults missing Options to None; this also
+made the accounts-map missing-account_id inventory path
+unreachable and rejected id-only account entries, empty
+profile stats, and turn-cost rows without model/settled
+ids); duplicate known fields were silently last-wins in
+the token-stats, profile, plan period/breakdown/row,
+gateway message, task-usage (incl. flattened amounts),
+thread-usage, and api-key turn-cost decoders; i64/u64/f64
+accepted OCaml spellings (hex, underscores, leading zero,
+leading plus) and raw Number percentages accepted inf;
+unknown plan SKUs were absorbed to None instead of the
+untagged Unknown arm (hc/education aliases now
+canonicalize, promax/ent26/etc. kept, non-strings still
+absorb to None); duplicate accounts-map keys kept the
+first entry instead of HashMap last-wins; TaskCredits
+accepted out-of-i32 and underscore/hex exponents; and the
+rate-limit wrapper plus turn-costs/api-key response
+wrappers had no strict decoder (malformed nested arms
+were read fail-open). DEMO web_search/default tool supply
+and the permissions bridge untouched. Missing remains 0:
+no registry entry was removed or renamed.
+
+Verification: TMPDIR=~/workspace/.tmp-cache/provider73 dune
+build -j2 --build-dir ~/workspace/.tmp-cache/build-provider-r73
+(provider selftest target) passes; codex_provider_selftest
+715 ok lines, all self-checks passed (1 new: backend types
+strictness summary/credit/workspace/voice/consume/account/
+accounts-map/profile/plan/gateway/turn-cost/task/thread/
+api-key/status-wrapper; the r44 account-entry expectation
+was corrected from plan_type None to the Unknown arm).
+Remaining shallow surface: 0 registered functions run
+through the generic engine; struct/enum field types remain
+Codex_json.t at the JSON boundary; u64 fields above
+i64 max are rejected by the int64 representation, the
+analytics response arm still validates JSON shape only
+(typed models are the round-72 OpenAPI surface), and
+flatten duplicate behaviour follows the derive
+duplicate-field reading (registered, not silently
+claimed). Overlap registered only: the analytics arm
+above and the RateLimitSnapshot shaping in Codex_retry;
+nothing replaced. ococ overlap unchanged.

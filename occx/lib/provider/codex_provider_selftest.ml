@@ -17807,7 +17807,7 @@ let () =
            with
           | Ok e ->
               e.X.enable_account_switching = Some true
-              && e.X.plan_type = None && e.X.structure = ""
+              && e.X.plan_type = Some "bogus" && e.X.structure = ""
               && X.is_government_workspace e
           | Error _ -> false)
        && (match
@@ -18824,6 +18824,20 @@ let () =
           [ ("plan_type", J.str "plus"); ("credits", J.int 1) ])
      = None
      && X.production_agrees () && X.registry_count = 138);
+
+  check "r73 backend types strictness execution"
+    (let module X =
+       P.Codex_provider_backend_types_strictness_execution_semantics
+     in
+     let module B = P.Codex_provider_backend_types_usage_wire_semantics in
+     let module J = P.Codex_json in
+     Result.is_error
+       (B.rate_limit_status_with_reset_credits_of_json
+          (J.obj
+             [ ("plan_type", J.str "plus"); ("credits", J.int 1) ]))
+     && Result.is_ok
+          (B.account_entry_of_json (J.obj [ ("id", J.str "a1") ]))
+     && X.production_agrees () && X.registry_count = 148);
 
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;

@@ -25,12 +25,20 @@
    turn_usage.rs whole (lowercase status, analytics host
    rewrite, provider-scope header filter).  Duplicate known
    fields fail exactly as serde derive; unknown fields are
-   ignored; Option fields without default still require the key.
+   ignored; missing Option fields default to None (serde derive
+   implicit default, round 73 strictness fix: this module
+   previously required the key, dropped duplicate-field checks
+   in the usage/profile/plan/gateway decoders, accepted OCaml
+   number spellings (hex/underscore/leading-zero) for i64/u64/
+   f64, absorbed unknown plan SKUs to None instead of the
+   untagged Unknown arm, and kept the first duplicate
+   accounts-map key instead of HashMap last-wins).
    Overlap registered only: URL shaping from Codex_backend;
    nothing replaced.  ococ overlap unchanged. *)
 
 module J = Codex_json
 module B = Codex_backend
+module O = Codex_backend_openapi_models
 
 let registry =
   [
@@ -124,6 +132,10 @@ let check_duplicates known fields =
   in
   go fields
 
+(* duplicate check over plain field names (no aliases) *)
+let dup names fields =
+  check_duplicates (List.map (fun name -> (name, [])) names) fields
+
 let lookup names fields =
   List.fold_left
     (fun acc (k, v) -> if List.mem k names then Some v else acc)
@@ -135,13 +147,14 @@ let req_string names fields =
   | Some _ -> Error "expected string"
   | None -> Error ("missing field `" ^ List.hd names ^ "`")
 
-(* Option<T> without #[serde(default)]: key required, null ok. *)
+(* Option<T>: serde derive defaults a missing key to None,
+   with or without #[serde(default)]; null is None too. *)
 let opt_string names fields =
   match lookup names fields with
   | Some J.Null -> Ok None
   | Some (J.Str s) -> Ok (Some s)
   | Some _ -> Error "expected string or null"
-  | None -> Error ("missing field `" ^ List.hd names ^ "`")
+  | None -> Ok None
 
 (* Option<T> with #[serde(default)]: missing key is None. *)
 let opt_string_default names fields =
@@ -151,8 +164,46 @@ let opt_string_default names fields =
   | Some (J.Str s) -> Ok (Some s)
   | Some _ -> Error "expected string or null"
 
+(* JSON number grammar for a raw Num spelling: serde_json
+   never produces hex, underscores, a leading plus, or a
+   leading zero, and an i64 field rejects fraction/exponent
+   spellings. *)
+let json_int_spelling n =
+  let len = String.length n in
+  let start = if len > 0 && n.[0] = '-' then 1 else 0 in
+  len > start
+  && (n.[start] <> '0' || len = start + 1)
+  && String.for_all
+       (fun c -> c >= '0' && c <= '9')
+       (String.sub n start (len - start))
+
+let json_number_spelling n =
+  let len = String.length n in
+  let digit i = i < len && n.[i] >= '0' && n.[i] <= '9' in
+  let rec digits i = if digit i then digits (i + 1) else i in
+  let i = if len > 0 && n.[0] = '-' then 1 else 0 in
+  let i =
+    if digit i && n.[i] = '0' then i + 1
+    else if digit i then digits i
+    else -1
+  in
+  let i =
+    if i >= 0 && i < len && n.[i] = '.' then
+      let j = digits (i + 1) in
+      if j > i + 1 then j else -1
+    else i
+  in
+  let i =
+    if i >= 0 && i < len && (n.[i] = 'e' || n.[i] = 'E') then
+      let j = if i + 1 < len && (n.[i + 1] = '+' || n.[i + 1] = '-') then i + 2 else i + 1 in
+      let k = digits j in
+      if k > j then k else -1
+    else i
+  in
+  i = len && len > 0
+
 let int64_of_json = function
-  | J.Num n -> (
+  | J.Num n when json_int_spelling n -> (
       match Int64.of_string_opt n with
       | Some v -> Ok v
       | None -> Error "expected i64")
@@ -168,11 +219,10 @@ let opt_i64 names fields =
   | Some J.Null -> Ok None
   | Some v -> (
       match int64_of_json v with Ok x -> Ok (Some x) | Error e -> Error e)
-  | None -> Error ("missing field `" ^ List.hd names ^ "`")
+  | None -> Ok None
 
 let u64_of_json = function
-  | J.Num n
-    when n <> "" && String.for_all (fun c -> c >= '0' && c <= '9') n -> (
+  | J.Num n when json_int_spelling n && (n = "" || n.[0] <> '-') -> (
       match Int64.of_string_opt n with
       | Some v -> Ok v
       | None -> Error "expected u64")
@@ -183,7 +233,7 @@ let opt_u64 names fields =
   | Some J.Null -> Ok None
   | Some v -> (
       match u64_of_json v with Ok x -> Ok (Some x) | Error e -> Error e)
-  | None -> Error ("missing field `" ^ List.hd names ^ "`")
+  | None -> Ok None
 
 let opt_u32 names fields =
   match opt_u64 names fields with
@@ -212,7 +262,7 @@ let opt_bool_default names fields =
   | Some _ -> Error "expected bool or null"
 
 let f64_of_json = function
-  | J.Num n -> (
+  | J.Num n when json_number_spelling n -> (
       match float_of_string_opt n with
       | Some f when Float.is_finite f -> Ok f
       | _ -> Error "expected f64")
@@ -223,7 +273,7 @@ let opt_f64 names fields =
   | Some J.Null -> Ok None
   | Some v -> (
       match f64_of_json v with Ok x -> Ok (Some x) | Error e -> Error e)
-  | None -> Error ("missing field `" ^ List.hd names ^ "`")
+  | None -> Ok None
 
 let req_list names fields =
   match lookup names fields with
@@ -236,7 +286,7 @@ let opt_list names fields =
   | Some J.Null -> Ok None
   | Some (J.Arr xs) -> Ok (Some xs)
   | Some _ -> Error "expected array or null"
-  | None -> Error ("missing field `" ^ List.hd names ^ "`")
+  | None -> Ok None
 
 let ( let* ) = Result.bind
 
@@ -254,7 +304,7 @@ type reset_credits_summary = { available_count : int64 }
 
 let reset_credits_summary_of_json j =
   let* fields = fields_of j in
-  let* () = check_duplicates [ ("available_count", []) ] fields in
+  let* () = dup [ "available_count" ] fields in
   let* available_count = req_i64 [ "available_count" ] fields in
   Ok { available_count }
 
@@ -271,11 +321,7 @@ type reset_credit_details = {
 let reset_credit_details_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates
-      [
-        ("id", []); ("reset_type", []); ("status", []); ("granted_at", []);
-        ("expires_at", []); ("title", []); ("description", []);
-      ]
+    dup [ "id"; "reset_type"; "status"; "granted_at"; "expires_at"; "title"; "description" ]
       fields
   in
   let* credit_id = req_string [ "id" ] fields in
@@ -299,7 +345,7 @@ type reset_credits_details = {
 let reset_credits_details_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates [ ("credits", []); ("available_count", []) ] fields
+    dup [ "credits"; "available_count" ] fields
   in
   let* raw = req_list [ "credits" ] fields in
   let* credits = map_decode reset_credit_details_of_json raw in
@@ -319,11 +365,7 @@ type workspace_message = {
 let workspace_message_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates
-      [
-        ("message_id", []); ("message_type", []); ("message_body", []);
-        ("created_at", []); ("archived_at", []);
-      ]
+    dup [ "message_id"; "message_type"; "message_body"; "created_at"; "archived_at" ]
       fields
   in
   let* message_id = req_string [ "message_id" ] fields in
@@ -341,7 +383,7 @@ let workspace_message_of_json j =
 
 let workspace_messages_response_of_json j =
   let* fields = fields_of j in
-  let* () = check_duplicates [ ("messages", []) ] fields in
+  let* () = dup [ "messages" ] fields in
   match lookup [ "messages" ] fields with
   | None -> Ok []
   | Some (J.Arr xs) -> map_decode workspace_message_of_json xs
@@ -349,7 +391,7 @@ let workspace_messages_response_of_json j =
 
 let user_settings_of_json j =
   let* fields = fields_of j in
-  let* () = check_duplicates [ ("commit_attribution_enabled", []) ] fields in
+  let* () = dup [ "commit_attribution_enabled" ] fields in
   bool_default [ "commit_attribution_enabled" ] fields
 
 type voice_option = {
@@ -363,11 +405,7 @@ type voice_option = {
 let voice_option_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates
-      [
-        ("voice", []); ("name", []); ("description", []); ("accent", []);
-        ("preview_url", []);
-      ]
+    dup [ "voice"; "name"; "description"; "accent"; "preview_url" ]
       fields
   in
   let* voice = req_string [ "voice" ] fields in
@@ -379,7 +417,7 @@ let voice_option_of_json j =
 
 let voice_settings_of_json j =
   let* fields = fields_of j in
-  let* () = check_duplicates [ ("selected", []); ("voices", []) ] fields in
+  let* () = dup [ "selected"; "voices" ] fields in
   let* selected = req_string [ "selected" ] fields in
   let* raw = req_list [ "voices" ] fields in
   let* voices = map_decode voice_option_of_json raw in
@@ -390,7 +428,7 @@ type consume_code = Reset | Nothing_to_reset | No_credit | Already_redeemed
 let consume_response_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates [ ("code", []); ("windows_reset", []) ] fields
+    dup [ "code"; "windows_reset" ] fields
   in
   let* raw = req_string [ "code" ] fields in
   let* code =
@@ -408,13 +446,24 @@ let consume_response_of_json j =
   in
   Ok (code, windows_reset)
 
-(* PlanType wire arms (protocol auth): malformed SKU is absorbed
-   to None by deserialize_workspace_sku, never an error. *)
+(* PlanType wire arms (protocol auth): untagged Known/Unknown,
+   so any string decodes (known spellings and the hc/education
+   aliases canonicalize, anything else keeps its raw spelling
+   in the Unknown arm); deserialize_workspace_sku absorbs only
+   non-string values to None, never an error. *)
 let plan_type_of_json = function
-  | J.Str
-      (("free" | "go" | "plus" | "pro" | "prolite" | "team" | "self_serve_business_usage_based"
-       | "business" | "enterprise_cbp_usage_based" | "enterprise" | "edu" | "unknown") as s) ->
-      Some s
+  | J.Str s ->
+      Some
+        (match s with
+        | "free" | "go" | "plus" | "pro" | "prolite" | "promax" | "team"
+        | "self_serve_business_prolite" | "self_serve_business_usage_based"
+        | "business" | "ent26" | "hc_consumption" | "law" | "finserv"
+        | "enterprise_cbp_automation" | "enterprise_cbp_usage_based"
+        | "enterprise" | "edu" | "edu_plus" | "edu_pro" | "sci" | "sci_plus" ->
+            s
+        | "hc" -> "enterprise"
+        | "education" -> "edu"
+        | other -> other)
   | _ -> None
 
 type account_entry = {
@@ -457,7 +506,7 @@ let account_entry_of_fields ~id fields =
     | Some J.Null -> Ok None
     | Some (J.Bool b) -> Ok (Some b)
     | Some _ -> Error "expected bool or null"
-    | None -> Error "missing field `can_access_with_session`"
+    | None -> Ok None
   in
   let* sso_connection_name = opt_string [ "sso_connection_name" ] fields in
   let* is_deactivated = bool_default [ "is_deactivated" ] fields in
@@ -524,8 +573,7 @@ type accounts_check = {
 let accounts_check_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates
-      [ ("accounts", []); ("account_ordering", []); ("default_account_id", []) ]
+    dup [ "accounts"; "account_ordering"; "default_account_id" ]
       fields
   in
   let* account_ordering =
@@ -561,11 +609,7 @@ let accounts_check_of_json j =
       let decode_entry (key, v) =
         let* efields = fields_of v in
         let* () =
-          check_duplicates
-            [
-              ("account", []); ("can_access_with_session", []);
-              ("sso_connection_name", []);
-            ]
+          dup [ "account"; "can_access_with_session"; "sso_connection_name" ]
             efields
         in
         let* account_json =
@@ -586,7 +630,7 @@ let accounts_check_of_json j =
           | Some J.Null -> Ok None
           | Some (J.Bool b) -> Ok (Some b)
           | Some _ -> Error "expected bool or null"
-          | None -> Error "missing field `can_access_with_session`"
+          | None -> Ok None
         in
         let* sso_connection_name = opt_string [ "sso_connection_name" ] efields in
         (* merged field view: inner account fields plus outer
@@ -611,6 +655,15 @@ let accounts_check_of_json j =
         Ok (key, inner_id, merged)
       in
       let* decoded = map_decode decode_entry entries in
+      (* HashMap<String, _> deserialize: a repeated map key
+         keeps the last entry (earlier values still decode and
+         can fail the whole response). *)
+      let decoded =
+        List.fold_left
+          (fun acc ((key, _, _) as entry) ->
+            List.filter (fun (k, _, _) -> k <> key) acc @ [ entry ])
+          [] decoded
+      in
       let ordered_set = account_ordering in
       let has_key k = List.exists (fun (key, _, _) -> key = k) decoded in
       let inventory_complete =
@@ -683,6 +736,10 @@ type token_usage_stats = {
 }
 
 let token_usage_stats_of_fields fields =
+  let* () =
+    dup [ "lifetime_tokens"; "peak_daily_tokens"; "longest_running_turn_sec"; "current_streak_days"; "longest_streak_days"; "daily_usage_buckets" ]
+      fields
+  in
   let* lifetime_tokens = opt_i64 [ "lifetime_tokens" ] fields in
   let* peak_daily_tokens = opt_i64 [ "peak_daily_tokens" ] fields in
   let* longest_running_turn_sec =
@@ -699,7 +756,7 @@ let token_usage_stats_of_fields fields =
           (fun j ->
             let* bf = fields_of j in
             let* () =
-              check_duplicates [ ("start_date", []); ("tokens", []) ] bf
+              dup [ "start_date"; "tokens" ] bf
             in
             let* start_date = req_string [ "start_date" ] bf in
             let* tokens = req_i64 [ "tokens" ] bf in
@@ -715,7 +772,7 @@ let token_usage_stats_of_fields fields =
 
 let token_usage_profile_of_json j =
   let* fields = fields_of j in
-  let* () = check_duplicates [ ("stats", []) ] fields in
+  let* () = dup [ "stats" ] fields in
   match lookup [ "stats" ] fields with
   | Some stats ->
       let* sfields = fields_of stats in
@@ -748,15 +805,14 @@ type profile_stats = {
 let opt_number_raw names fields =
   match lookup names fields with
   | Some J.Null -> Ok None
-  | Some (J.Num n) -> Ok (Some n)
+  | Some (J.Num n) when json_number_spelling n -> Ok (Some n)
   | Some _ -> Error "expected number or null"
-  | None -> Error ("missing field `" ^ List.hd names ^ "`")
+  | None -> Ok None
 
 let profile_invocation_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates
-      [ ("type", []); ("plugin_name", []); ("skill_name", []); ("usage_count", []) ]
+    dup [ "type"; "plugin_name"; "skill_name"; "usage_count" ]
       fields
   in
   let* raw = req_string [ "type" ] fields in
@@ -770,6 +826,10 @@ let profile_invocation_of_json j =
 
 let profile_stats_of_json j =
   let* fields = fields_of j in
+  let* () =
+    dup [ "fast_mode_usage_percentage"; "most_used_reasoning_effort"; "most_used_reasoning_effort_percentage"; "unique_skills_used"; "total_skills_used"; "total_threads"; "top_invocations" ]
+      fields
+  in
   (* flatten: token fields live beside the profile fields *)
   let* profile_tokens = token_usage_stats_of_fields fields in
   let* fast_mode_usage_percentage =
@@ -808,12 +868,17 @@ type account_profile = {
 let account_profile_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates [ ("profile", []); ("metadata", []); ("stats", []) ] fields
+    dup [ "profile"; "metadata"; "stats" ] fields
   in
   let pair_of names_a names_b = function
     | J.Null -> Ok None
     | v ->
         let* f = fields_of v in
+        let* () =
+          check_duplicates
+            [ (List.hd names_a, []); (List.hd names_b, []) ]
+            f
+        in
         let* a = opt_string names_a f in
         let* b = opt_string names_b f in
         Ok (Some (a, b))
@@ -821,12 +886,12 @@ let account_profile_of_json j =
   let* profile_identity =
     match lookup [ "profile" ] fields with
     | Some v -> pair_of [ "display_name" ] [ "username" ] v
-    | None -> Error "missing field `profile`"
+    | None -> Ok None
   in
   let* profile_metadata =
     match lookup [ "metadata" ] fields with
     | Some v -> pair_of [ "stats_as_of" ] [ "stats_error" ] v
-    | None -> Error "missing field `metadata`"
+    | None -> Ok None
   in
   let* account_stats =
     match lookup [ "stats" ] fields with
@@ -876,11 +941,7 @@ type plan_limit_history = {
 let plan_limit_history_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates
-      [
-        ("data_as_of", []); ("coverage_start", []); ("coverage_complete", []);
-        ("approximate", []); ("boundary_tolerance_seconds", []); ("periods", []);
-      ]
+    dup [ "data_as_of"; "coverage_start"; "coverage_complete"; "approximate"; "boundary_tolerance_seconds"; "periods" ]
       fields
   in
   let* data_as_of = opt_string [ "data_as_of" ] fields in
@@ -900,6 +961,10 @@ let plan_limit_history_of_json j =
     map_decode
       (fun pj ->
         let* pf = fields_of pj in
+        let* () =
+          dup [ "id"; "window_minutes"; "plan_type"; "starts_at"; "ends_at"; "accounting_complete"; "used_basis_points"; "breakdowns" ]
+            pf
+        in
         let* period_id = req_string [ "id" ] pf in
         let* window_minutes =
           match lookup [ "window_minutes" ] pf with
@@ -922,6 +987,9 @@ let plan_limit_history_of_json j =
               map_decode
                 (fun bj ->
                   let* bf = fields_of bj in
+                  let* () =
+                    dup [ "dimension"; "rows" ] bf
+                  in
                   let* raw_dim = req_string [ "dimension" ] bf in
                   let dimension =
                     match raw_dim with
@@ -936,6 +1004,10 @@ let plan_limit_history_of_json j =
                     map_decode
                       (fun rj ->
                         let* rf = fields_of rj in
+                        let* () =
+                          dup [ "key"; "basis_points" ]
+                            rf
+                        in
                         let* key = req_string [ "key" ] rf in
                         let* basis =
                           match lookup [ "basis_points" ] rf with
@@ -994,7 +1066,7 @@ let gateway_messages_headers = [ ("cache-control", "no-store") ]
 let gateway_messages_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates [ ("scope_id", []); ("messages", []) ] fields
+    dup [ "scope_id"; "messages" ] fields
   in
   let* scope_id = req_string [ "scope_id" ] fields in
   let* raw = req_list [ "messages" ] fields in
@@ -1002,6 +1074,10 @@ let gateway_messages_of_json j =
     map_decode
       (fun mj ->
         let* mf = fields_of mj in
+        let* () =
+          dup [ "message_id"; "message_body"; "created_at"; "archived_at" ]
+            mf
+        in
         let* message_id = req_string [ "message_id" ] mf in
         let* message_body = req_string [ "message_body" ] mf in
         let* created_at = req_i64 [ "created_at" ] mf in
@@ -1045,7 +1121,7 @@ let statsig_bootstrap_timeout_secs = 10
 
 let statsig_payload_of_json j =
   let* fields = fields_of j in
-  let* () = check_duplicates [ ("statsigPayload", []) ] fields in
+  let* () = dup [ "statsigPayload" ] fields in
   req_string [ "statsigPayload" ] fields
 
 (* ensure!(status.is_success(), status): the error is the status
@@ -1097,6 +1173,96 @@ let additional_rate_limits payload =
         (fun item -> (item, J.get_string "normal_model_slug" item))
         xs
   | _ -> []
+
+(* RateLimitStatusWithResetCredits strict decode (types.rs):
+   the outer struct owns additional_rate_limits (with the
+   normal_model_slug beside flattened details), the reset
+   summary, account/user ids, and the raw upsell value; every
+   remaining field decodes as the flattened
+   RateLimitStatusPayload through the round-72 strict model
+   decoder, so a malformed nested arm or a duplicated known
+   field fails instead of being read fail-open. *)
+type rate_limit_status_with_reset_credits = {
+  status_payload : J.t;
+  status_additional_rate_limits : (J.t * string option) list option;
+  status_reset_credits : reset_credits_summary option;
+  status_account_id : string option;
+  status_user_id : string option;
+  status_rate_limit_upsell : J.t option;
+}
+
+let rate_limit_status_with_reset_credits_of_json j =
+  let* fields = fields_of j in
+  let outer =
+    [
+      "additional_rate_limits"; "rate_limit_reset_credits"; "account_id";
+      "user_id"; "rate_limit_upsell";
+    ]
+  in
+  let* () =
+    check_duplicates (List.map (fun name -> (name, [])) outer) fields
+  in
+  let* status_additional_rate_limits =
+    match lookup [ "additional_rate_limits" ] fields with
+    | None | Some J.Null -> Ok None
+    | Some (J.Arr xs) ->
+        map_decode
+          (fun item ->
+            let* ifields = fields_of item in
+            let* () =
+              dup [ "normal_model_slug" ] ifields
+            in
+            let* slug = opt_string [ "normal_model_slug" ] ifields in
+            let details =
+              J.obj
+                (List.filter
+                   (fun (k, _) -> k <> "normal_model_slug")
+                   ifields)
+            in
+            match
+              O.openapi_model_of_json "AdditionalRateLimitDetails" details
+            with
+            | Some _ -> Ok (details, slug)
+            | None -> Error "invalid additional rate limit details")
+          xs
+        |> Result.map (fun v -> Some v)
+    | Some _ -> Error "expected array or null"
+  in
+  let* status_reset_credits =
+    match lookup [ "rate_limit_reset_credits" ] fields with
+    | None | Some J.Null -> Ok None
+    | Some v ->
+        reset_credits_summary_of_json v |> Result.map (fun v -> Some v)
+  in
+  let* status_account_id = opt_string [ "account_id" ] fields in
+  let* status_user_id = opt_string [ "user_id" ] fields in
+  let status_rate_limit_upsell =
+    match lookup [ "rate_limit_upsell" ] fields with
+    | None | Some J.Null -> None
+    | Some v -> Some v
+  in
+  let status_payload =
+    J.obj (List.filter (fun (k, _) -> not (List.mem k outer)) fields)
+  in
+  match O.openapi_model_of_json "RateLimitStatusPayload" status_payload with
+  | None -> Error "invalid rate limit status payload"
+  | Some _ ->
+      Ok
+        {
+          status_payload;
+          status_additional_rate_limits;
+          status_reset_credits;
+          status_account_id;
+          status_user_id;
+          status_rate_limit_upsell;
+        }
+
+(* ordinary_usage_allowed over the validated payload:
+   rate_limit.allowed, absence/null is not permission. *)
+let status_ordinary_usage_allowed status =
+  match J.get "rate_limit" status.status_payload with
+  | Some (J.Obj _ as limit) -> J.get_bool "allowed" limit
+  | _ -> None
 
 (* ---------- analytics.rs ---------- *)
 
@@ -1195,11 +1361,7 @@ type chatgpt_turn_cost = {
 let chatgpt_turn_cost_of_json j =
   let* fields = fields_of j in
   let* () =
-    check_duplicates
-      [
-        ("turn_id", []); ("model", []); ("estimated_usage_usd_micros", []);
-        ("native_usage_usd_micros", []); ("settled_response_ids", []);
-      ]
+    dup [ "turn_id"; "model"; "estimated_usage_usd_micros"; "native_usage_usd_micros"; "settled_response_ids" ]
       fields
   in
   let* cost_turn_id = req_string [ "turn_id" ] fields in
@@ -1241,6 +1403,23 @@ let visible_total_usd_micros cost =
       else if converted > Int64.sub Int64.max_int native then None
       else Some (Int64.add converted native)
   | _ -> None
+
+(* TurnCostsResponse { threads: Vec<ChatgptThreadTurnCosts> } *)
+let turn_costs_response_of_json j =
+  let* fields = fields_of j in
+  let* () = dup [ "threads" ] fields in
+  let* raw = req_list [ "threads" ] fields in
+  map_decode
+    (fun tj ->
+      let* tf = fields_of tj in
+      let* () =
+        dup [ "thread_id"; "turns" ] tf
+      in
+      let* thread_id = req_string [ "thread_id" ] tf in
+      let* raw_turns = req_list [ "turns" ] tf in
+      let* turns = map_decode chatgpt_turn_cost_of_json raw_turns in
+      Ok (thread_id, turns))
+    raw
 
 (* BTreeMap iteration: threads sorted by id *)
 let turn_costs_request_body threads =
@@ -1320,7 +1499,7 @@ let task_usage_validate_request threads =
 (* percentage: Number through as_f64, finite only *)
 let percentage_of_json = function
   | J.Null -> Ok None
-  | J.Num n -> (
+  | J.Num n when json_number_spelling n -> (
       match float_of_string_opt n with
       | Some f when Float.is_finite f -> Ok (Some f)
       | _ -> Error "Invalid task percentage.")
@@ -1361,7 +1540,19 @@ let task_credits_valid value =
        (fun c -> (c >= '0' && c <= '9') || c = '.')
        unsigned
   && float_of_string_opt value <> None
-  && int_of_string_opt exponent <> None
+  && (let digits =
+        if
+          String.length exponent > 0
+          && (exponent.[0] = '-' || exponent.[0] = '+')
+        then String.sub exponent 1 (String.length exponent - 1)
+        else exponent
+      in
+      digits <> ""
+      && String.for_all (fun c -> c >= '0' && c <= '9') digits
+      &&
+      match Int64.of_string_opt exponent with
+      | Some e -> e >= -2147483648L && e <= 2147483647L
+      | None -> false)
 
 let task_credits_parts value =
   let mantissa, exponent =
@@ -1454,7 +1645,7 @@ let task_amounts_of_fields fields =
         if task_credits_valid s then Ok (Some s)
         else Error "Invalid decimal credits."
     | Some _ -> Error "Invalid decimal credits."
-    | None -> Error "missing field `balance_usage_credits`"
+    | None -> Ok None
   in
   Ok { five_hour_limit_percent; weekly_limit_percent; balance_usage_credits }
 
@@ -1468,12 +1659,19 @@ type task_usage = {
 
 let task_usage_response_of_json ~requested_roots j =
   let* fields = fields_of j in
+  let* () =
+    dup [ "data_as_of"; "threads" ] fields
+  in
   let* data_as_of = opt_string [ "data_as_of" ] fields in
   let* raw = req_list [ "threads" ] fields in
   let* threads =
     map_decode
       (fun tj ->
         let* tf = fields_of tj in
+        let* () =
+          dup [ "thread_id"; "data_status"; "usage_source"; "five_hour_limit_percent"; "weekly_limit_percent"; "balance_usage_credits"; "groups" ]
+            tf
+        in
         let* usage_thread_id = req_string [ "thread_id" ] tf in
         let* data_status = req_string [ "data_status" ] tf in
         let* () =
@@ -1488,6 +1686,10 @@ let task_usage_response_of_json ~requested_roots j =
           map_decode
             (fun gj ->
               let* gf = fields_of gj in
+              let* () =
+                dup [ "product_experience"; "model"; "reasoning_effort"; "speed"; "five_hour_limit_percent"; "weekly_limit_percent"; "balance_usage_credits" ]
+                  gf
+              in
               let* product_experience = opt_string [ "product_experience" ] gf in
               let* model = opt_string [ "model" ] gf in
               let* reasoning_effort = opt_string [ "reasoning_effort" ] gf in
@@ -1557,6 +1759,10 @@ let thread_usage_url base_url style =
 
 let thread_usage_group_of_json j =
   let* fields = fields_of j in
+  let* () =
+    dup [ "model"; "reasoning_effort"; "speed"; "estimated_usage_credits_micros"; "native_usage_usd_micros"; "net_new_input_tokens"; "cached_input_tokens"; "input_tokens"; "output_tokens"; "total_tokens" ]
+      fields
+  in
   let* group_model = opt_string [ "model" ] fields in
   let* group_reasoning_effort = opt_string [ "reasoning_effort" ] fields in
   let* group_speed = opt_string [ "speed" ] fields in
@@ -1580,11 +1786,16 @@ let thread_usage_group_of_json j =
    returned id is validated *)
 let thread_usage_response_of_json ~requested j =
   let* fields = fields_of j in
+  let* () = dup [ "threads" ] fields in
   let* raw = req_list [ "threads" ] fields in
   let* rows =
     map_decode
       (fun rj ->
         let* rf = fields_of rj in
+        let* () =
+          dup [ "thread_id"; "estimated_usage_credits_micros"; "estimated_usage_usd_micros"; "native_usage_usd_micros"; "groups" ]
+            rf
+        in
         let* thread_id = req_string [ "thread_id" ] rf in
         let* credits = opt_i64 [ "estimated_usage_credits_micros" ] rf in
         let* usd = opt_i64 [ "estimated_usage_usd_micros" ] rf in
@@ -1650,6 +1861,10 @@ type api_key_turn_cost = {
 
 let api_key_turn_cost_of_json j =
   let* fields = fields_of j in
+  let* () =
+    dup [ "turn_id"; "status"; "total_usd"; "event_count"; "responses"; "model"; "speed"; "reasoning_effort" ]
+      fields
+  in
   let* api_turn_id = req_string [ "turn_id" ] fields in
   let* api_status = req_string [ "status" ] fields in
   let* () =
@@ -1667,6 +1882,10 @@ let api_key_turn_cost_of_json j =
         map_decode
           (fun rj ->
             let* rf = fields_of rj in
+            let* () =
+              dup [ "response_id"; "total_usd" ]
+                rf
+            in
             let* response_id = req_string [ "response_id" ] rf in
             let* total_usd = req_string [ "total_usd" ] rf in
             Ok (response_id, total_usd))
@@ -1681,6 +1900,13 @@ let api_key_turn_cost_of_json j =
       api_turn_id; api_status; api_total_usd; event_count; responses;
       api_model; api_speed; api_reasoning_effort;
     }
+
+(* ApiKeyTurnCostsResponse { turns: Vec<ApiKeyTurnCost> } *)
+let api_key_turn_costs_response_of_json j =
+  let* fields = fields_of j in
+  let* () = dup [ "turns" ] fields in
+  let* raw = req_list [ "turns" ] fields in
+  map_decode api_key_turn_cost_of_json raw
 
 (* host rewrite + path/query/fragment replacement over the
    parsed base URL (scheme and port preserved) *)

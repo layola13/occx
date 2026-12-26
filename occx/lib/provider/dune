@@ -256,7 +256,8 @@
   codex_provider_connector_directory_strictness_execution_semantics
   codex_provider_auth_document_strictness_execution_semantics
   codex_provider_plugin_directory_strictness_execution_semantics
-  codex_provider_backend_openapi_strictness_execution_semantics))
+  codex_provider_backend_openapi_strictness_execution_semantics
+  codex_provider_backend_types_strictness_execution_semantics))
 
 (executable
  (name codex_provider_selftest)
