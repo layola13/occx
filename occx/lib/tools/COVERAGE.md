@@ -11,7 +11,8 @@ decision): old occurrence series sealed unchanged
 37,264 after round 82,
 36,720 after round 83,
 36,212 after round 84,
-35,701 after round 85); new
+35,701 after round 85,
+35,178 after round 86); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -19,6 +20,162 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 86 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-85 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens, let families through the computed-
+initializer heads of round 82, every [format!]
+partition through round 84 and the production-
+file [vec!] partition of round 85, 35,701
+remaining); this round bodies the core/src/tools
+and codex-mcp share of the test-file [vec!]
+partition, 523 occurrences.  Only the invocation
+itself is bodied -- the text runs from [vec!] to
+its closing bracket, never the assertion, binding
+or call it feeds, whose inner occurrences stay in
+their own lens remainders in the old caliber.
+Elements evaluate left to right exactly as
+written and the vector holds exactly those values
+in that order: a fallible element propagates its
+error before any later element runs, so an
+expected tool list, catalog page or plugin path
+vector is never built from a defaulted element;
+the repeat form clones its value the written
+number of times, never a truncated or padded
+count; the empty form is an empty vector, never a
+fabricated tool, scope or argument.  Masked
+census as in round 30 (string/comment/char-
+literal masked for detection, original text kept
+for verbatim excerpts; 636 files, reproducing
+round 30's [vec!] 1,588 and round 85's 511
+production-file registry exactly as a multiset of
+source, line, end_line, element_count, form,
+context and reference): production-file 511
+bodied round 85, test-file 1,077, of which
+core/src/tools 311 and codex-mcp 212 are bodied
+here and the remaining 554 in other crates
+(rmcp-client 114, code-mode-runtime 109,
+code-mode-host 71, tools 60, execpolicy 42,
+file-watcher 37, file-search 28, shell-command
+24, core/unified_exec 21, git-utils 19, code-mode
+14, ext/goal 9, exec-server-protocol 5,
+code-mode-protocol 1) stay for their own
+partition, under the round 81 test-source
+definition (basename carries [test], or under
+[tests/] / [benches/]).  Forms: list 503, empty
+17, repeat 3; element counts zero 17, one 352,
+two 79, three 59, four 6, five 7, six 2, seven 1
+(765 elements in all).  Contexts: call-argument
+282, field 118, binding-or-assignment 106,
+statement 9, array-element 4, match-arm 3,
+closure-body 1; a leading [&] / [&mut] reference
+on 7.  325 single-line, spans total 1,652 lines,
+longest 43.  This round bodies all 523 semantic
+1:1 (source, line, end_line, element_count, form,
+context, reference, invocation text verbatim with
+whitespace outside string literals collapsed and
+comments dropped, since collapsing would let a
+line comment swallow the following code; shared
+core codex_body_test_vec_semantics.ml derives
+[element_count] / [form] (agreeing with every
+registry field), [is_test_vec] / [question_count]
+/ [macro_count] / [await_count] on the bodied
+text, with string literals (raw strings included)
+masked before any bracket scan so a bracket or
+comma inside an element string cannot move a
+boundary; host effects via run's check callback):
+
+- codex_core_test_vec_handlers_runtimes_
+  semantics.ml: core handlers/runtimes 110.
+
+- codex_core_test_vec_executed_tool_calls_
+  semantics.ml: core executed-tool-calls/code-mode
+  64.
+
+- codex_core_test_vec_top_level_semantics.ml:
+  core top-level test files 137.
+
+- codex_mcp_test_vec_semantics.ml: codex-mcp 212.
+
+Recount after this round: core/src/tools and
+codex-mcp test-file [vec!] absent 0 of 523 bodied
+here (the 554 test-file invocations in other
+crates remain in the macro remainder for their
+own partition); body primary-lens remaining
+35,178 of 64,250 registered by lens (let 603,
+macro 8,603, if 4,867, match 1,502, for-loop
+1,233, while 117, loop 101, return 0, break 0,
+continue 0, [?] 5,795, [.await] 6,995, async
+block 302, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and
+the unpartitioned expression-statement layer from
+round 30.  Equivalent-deduction caliber, synced
+not re-censused (deduction rules frozen as
+registered in EQUIVALENT_DEDUCTION_CENSUS.md; the
+old occurrence series above is the trend caliber
+and this true-residual series is the decision
+caliber, reported side by side, never mixed or
+ratioed against each other): of the 523 heads,
+288 already lay inside an earlier bodied registry
+span and were already deducted there (span
+extraction reproduces round 85's registered 142
+exactly), so the true residual falls by the other
+235 heads; the bodied invocation texts carry 39
+unique inner primary-lens occurrences beyond the
+heads themselves (macro 37, [?] 2; nested [vec!]
+heads are this family's own heads, not counted
+again), of which 8 were not already inside an
+earlier bodied span (all [json!], none
+assert-family) and are newly deducted; newly
+deducted therefore 235 + 8 = 243, and the true
+residual is about 14,714 (range about
+14,684-15,056, the round 85 range less the 243
+newly deducted), with the assert 30-60, closure
+168 and unclassified-bucket about-180
+uncertainties still visible, never allocated
+away.  Note the macro remainder still contains
+the assert-family occurrences already bodied as
+test assertion steps in earlier rounds, not
+subtracted in the old caliber.  Sampled decisions
+(oversized catalog page [vec![();
+MAX_MCP_CATALOG_ITEMS + 1]] and exact-limit page
+[vec![(); MAX_MCP_CATALOG_ITEMS]] in codex-mcp/
+src/pagination_tests.rs, differing by exactly one
+element with the oversized page failing; verified-
+access chunk [vec![b' ';
+MAX_VERIFIED_ACCESS_RESPONSE_BYTES]] in codex-mcp/
+src/trusted_access_tests.rs, sized to push the
+response over one mebibyte so it is rejected,
+never truncated into acceptance; plugin path
+argument [&vec![format!("{}:{}",
+plugin_root.display(), plugin_data_root.display
+())]] in codex-mcp/src/plugin_config_tests.rs,
+naming exactly the expanded plugin root and data
+root) match the bodied texts and fail closed; no
+production deviation found this round.  Negative
+probes added: a production-file invocation, a
+test-file invocation in another crate, a [vec]
+path with no [!], a path-qualified [std::vec!], a
+parenthesized [vec!(..)] form, a form merely
+mentioned in a string, a registry field
+disagreeing with the text and an unknown context
+are rejected by [is_test_vec], the repeat, empty,
+trailing-comma and string-element (comma and
+bracket inside element strings) shapes are
+accepted, the production [policy_check] binds
+[Forbidden] for [rm -rf /some/important/folder]
+even under an allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error before
+the name is bound (sandbox/approval standing
+probes, resident in selftest).  ococ overlap:
+OCaml list literals have no Rust [vec!] repeat,
+move or [Clone] semantics to reuse; registered
+only, no replacement.  Selftest +12 checks added
+(2,135 total).
 
 Completeness deepening round 85 (2026-12-26, tools
 line): body-level surface opened in round 30

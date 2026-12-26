@@ -129,7 +129,7 @@ accounting with differential verdicts.  The assert residual
 30-60 and the closure 168 uncertainty stay visible until
 individually resolved, never allocated away.
 
-## Dual-caliber ledger sync, round 85 (2026-12-26)
+## Dual-caliber ledger sync, round 86 (2026-12-26)
 
 Deduction rules above are frozen as registered;
 this section only syncs the two series forward,
@@ -192,3 +192,32 @@ with other tracks' calibers.
   assert 30-60, closure 168 and
   unclassified-bucket about-180 uncertainties
   still explicit, never allocated away.
+
+- Round 86 bodied the core/src/tools (311) and
+  codex-mcp (212) share of the test-file [vec!]
+  family, 523 heads (recount 1,588 reproducing
+  round 30 and round 85's 511 production-file
+  registry exactly as a multiset; 554 test-file
+  heads in other crates left for their own
+  partition; list 503, empty 17, repeat 3).
+- Equivalent deduction for round 86: 288 of the
+  523 heads already lay inside an earlier bodied
+  registry span (span extraction reproduces round
+  85's registered 142 exactly) and were already
+  deducted; the bodied texts carry 39 unique inner
+  primary-lens occurrences beyond the heads
+  (macro 37, [?] 2; nested [vec!] heads are this
+  family's own heads, not counted again), of
+  which 8 were not already inside an earlier span
+  (all [json!], none assert-family) and are newly
+  deducted with the other 235 heads, 243 in all.
+- **Old caliber remaining after round 86:
+  35,178 / 64,250** (trend caliber).
+- **True residual after round 86: about 14,714**
+  (range about 14,684-15,056; round 85 about
+  14,957 less the 243 newly deducted), with the
+  assert 30-60, closure 168 and
+  unclassified-bucket about-180 uncertainties
+  still explicit, never allocated away.  The two
+  calibers are reported side by side and never
+  mixed, summed or ratioed against each other.

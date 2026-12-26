@@ -25295,6 +25295,229 @@ let () =
          | Error _ -> true
          | Ok _ -> false))
 
+module Body86 = Codex_tools.Codex_body_test_vec_semantics
+
+module Body86_handlers =
+  Codex_tools.Codex_core_test_vec_handlers_runtimes_semantics
+
+module Body86_executed =
+  Codex_tools.Codex_core_test_vec_executed_tool_calls_semantics
+
+module Body86_top =
+  Codex_tools.Codex_core_test_vec_top_level_semantics
+
+module Body86_mcp = Codex_tools.Codex_mcp_test_vec_semantics
+
+let body86_all =
+  Body86_handlers.all_occurrences @ Body86_executed.all_occurrences
+  @ Body86_top.all_occurrences @ Body86_mcp.all_occurrences
+
+let () =
+  check "body86 test vec bodied total 523"
+    (Body86_handlers.bodied_occurrences
+     + Body86_executed.bodied_occurrences
+     + Body86_top.bodied_occurrences
+     + Body86_mcp.bodied_occurrences = 523
+     && List.length body86_all = 523
+     && List.length Body86_handlers.all_occurrences = 110
+     && List.length Body86_executed.all_occurrences = 64
+     && List.length Body86_top.all_occurrences = 137
+     && List.length Body86_mcp.all_occurrences = 212
+     && Body86.count_element_count_agree body86_all = 523
+     && Body86.count_form_agree body86_all = 523
+     && Body86.count_test_vec body86_all = 523);
+  check "body86 form context totals"
+    (Body86.count_form "list" body86_all = 503
+     && Body86.count_form "empty" body86_all = 17
+     && Body86.count_form "repeat" body86_all = 3
+     && Body86.count_element_count 0 body86_all = 17
+     && Body86.count_element_count 1 body86_all = 352
+     && Body86.count_element_count 2 body86_all = 79
+     && Body86.count_element_count 3 body86_all = 59
+     && Body86.count_element_count 4 body86_all = 6
+     && Body86.count_element_count 5 body86_all = 7
+     && Body86.count_element_count 6 body86_all = 2
+     && Body86.count_element_count 7 body86_all = 1
+     && Body86.count_context "call-argument" body86_all = 282
+     && Body86.count_context "field" body86_all = 118
+     && Body86.count_context "binding-or-assignment" body86_all
+        = 106
+     && Body86.count_context "statement" body86_all = 9
+     && Body86.count_context "array-element" body86_all = 4
+     && Body86.count_context "match-arm" body86_all = 3
+     && Body86.count_context "closure-body" body86_all = 1
+     && Body86.count_reference body86_all = 7);
+  check "body86 element scan totals"
+    (Body86.count_test_source body86_all = 523
+     && Body86.count_single_line body86_all = 325
+     && List.fold_left
+          (fun acc o -> acc + Body86.element_count o)
+          0 body86_all
+        = 765
+     && List.fold_left
+          (fun acc o -> acc + Body86.question_count o)
+          0 body86_all
+        = 2
+     && List.fold_left
+          (fun acc o -> acc + Body86.await_count o)
+          0 body86_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body86.macro_count o)
+          0 body86_all
+        = 45);
+  check "body86 oversized catalog page repeat semantics"
+    (match
+       Body86.find ~source:"codex-mcp/src/pagination_tests.rs"
+         ~line:99 Body86_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.Body86.form = "repeat"
+         && occ.Body86.element_count = 1
+         && occ.Body86.text
+            = "vec![(); MAX_MCP_CATALOG_ITEMS + 1]"
+         && Body86.is_test_vec occ
+         && Body86.run ~check:Body86.is_test_vec occ
+     | None -> false);
+  check "body86 exact catalog limit repeat semantics"
+    (match
+       Body86.find ~source:"codex-mcp/src/pagination_tests.rs"
+         ~line:117 Body86_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.Body86.form = "repeat"
+         && occ.Body86.text = "vec![(); MAX_MCP_CATALOG_ITEMS]"
+     | None -> false);
+  check "body86 verified access chunk repeat semantics"
+    (match
+       Body86.find ~source:"codex-mcp/src/trusted_access_tests.rs"
+         ~line:424 Body86_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.Body86.form = "repeat"
+         && occ.Body86.context = "array-element"
+         && occ.Body86.text
+            = "vec![b' '; MAX_VERIFIED_ACCESS_RESPONSE_BYTES]"
+     | None -> false);
+  check "body86 plugin path reference semantics"
+    (match
+       Body86.find ~source:"codex-mcp/src/plugin_config_tests.rs"
+         ~line:56 Body86_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.Body86.element_count = 1 && occ.Body86.reference
+         && Body86.macro_count occ = 1
+     | None -> false);
+  check "body86 closure body semantics"
+    (match
+       Body86.find ~source:"codex-mcp/src/trusted_access_tests.rs"
+         ~line:86 Body86_mcp.all_occurrences
+     with
+     | Some occ ->
+         occ.Body86.context = "closure-body"
+         && occ.Body86.text = "vec![self.response.clone()]"
+     | None -> false);
+  check "body86 span totals"
+    (List.fold_left (fun acc o -> acc + Body86.span_lines o) 0
+       body86_all
+     = 1652
+     && List.fold_left
+          (fun acc o -> max acc (Body86.span_lines o))
+          0 body86_all
+        = 43);
+  (* Negative probes: the core/codex-mcp test-file
+     [vec!] shape must actually constrain -- a
+     production-file invocation, a test-file
+     invocation in another crate, a [vec] path with
+     no [!], a path-qualified or parenthesized form,
+     a form merely mentioned in a string and a
+     registry field disagreeing with the text are
+     not this family; the list, empty, repeat,
+     trailing-comma and string-element shapes are.
+     A forbidden shape slipping through as a value --
+     a catalog page padded past its limit, a
+     verified-access chunk truncated into acceptance,
+     plugin arguments naming a defaulted path, an
+     expected tool list with a fabricated element --
+     is the fail-open this probe guards: the vector
+     holds exactly the written elements in order, a
+     fallible element propagates before later
+     elements run, and nothing is padded, truncated
+     or defaulted. *)
+  check "body86 negative probe shape rejected"
+    (let probe element_count form context source text =
+       { Body86.source; line = 1; end_line = 1; element_count;
+         form; context; reference = false; text }
+     in
+     let call element_count form text =
+       probe element_count form "call-argument"
+         "codex-mcp/src/probe_tests.rs" text
+     in
+     not
+       (Body86.is_test_vec
+          (probe 1 "list" "call-argument"
+             "codex-mcp/src/probe.rs" "vec![expected]"))
+     && not
+          (Body86.is_test_vec
+             (probe 1 "list" "call-argument"
+                "rmcp-client/src/probe_tests.rs" "vec![expected]"))
+     && not
+          (Body86.is_test_vec (call 1 "list" "Vec::from([expected])"))
+     && not
+          (Body86.is_test_vec (call 1 "list" "std::vec![expected]"))
+     && not
+          (Body86.is_test_vec (call 1 "list" "vec!(expected)"))
+     && not
+          (Body86.is_test_vec
+             (call 1 "list" "\"vec![expected]\""))
+     && not
+          (Body86.is_test_vec (call 2 "list" "vec![expected]"))
+     && not
+          (Body86.is_test_vec (call 1 "repeat" "vec![expected]"))
+     && not
+          (Body86.is_test_vec
+             (probe 1 "list" "after-semicolon"
+                "core/src/tools/probe_tests.rs" "vec![expected]"))
+     && Body86.is_test_vec
+          (call 1 "repeat" "vec![(); MAX_MCP_CATALOG_ITEMS + 1]")
+     && Body86.is_test_vec (call 0 "empty" "vec![]")
+     && Body86.is_test_vec
+          (call 2 "list" "vec![\"read\", \"write\", ]")
+     && Body86.element_count
+          (call 3 "list" "vec![\"a,b\", \"c]d\", value]")
+        = 3);
+  check "body86 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body86 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body86-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

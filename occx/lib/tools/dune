@@ -551,7 +551,12 @@
   codex_mcp_body_production_vec_semantics
   codex_rmcp_client_body_production_vec_semantics
   codex_shell_command_body_production_vec_semantics
-  codex_tools_body_production_vec_semantics)
+  codex_tools_body_production_vec_semantics
+  codex_body_test_vec_semantics
+  codex_core_test_vec_handlers_runtimes_semantics
+  codex_core_test_vec_executed_tool_calls_semantics
+  codex_core_test_vec_top_level_semantics
+  codex_mcp_test_vec_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
