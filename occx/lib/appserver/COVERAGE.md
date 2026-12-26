@@ -8164,3 +8164,61 @@ one unrelated sigterm check flaked once and passed on rerun);
   forms); full appserver selftest 1502 checks, 0 failures
   (dune -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/appserver71).
+
+## Deepening round 73 (appserver round72 dispatch)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader layer).  All
+  14 stay blocked (13 windows / 1 macOS), none
+  fake-converted; per-arm rescan criteria remain in the
+  verdict registry (basis now deepening66+...+73).
+- Production wiring layer in
+  `codex_appserver_thread_content_production_wiring_semantics.ml`:
+  the thread content/command arms answered fail-open while
+  their decision cores sat unwired.  Fixed in
+  codex_processors.ml: thread/searchOccurrences decodes
+  required threadId/searchTerm, parses the id, rejects a
+  blank term, clamps limit 1..=250 (default 50) and
+  searches visible user/agent messages case-insensitively
+  with UTF-16 snippet ranges and turn cursors (unknown
+  thread "no rollout found for thread id {id}");
+  thread/items/read checks itemIds 1..=100 before the id
+  parse and answers {data: [ThreadItemEntry]} instead of
+  {items: []}; thread/images/read requires index (u32)
+  and answers {url}/{result} or "image is unavailable"
+  instead of {images: []}; thread/inject_items loads
+  first, parses each response item, rejects remote image
+  URLs and applies the direct-input gate;
+  thread/shellCommand trims, rejects empty command and
+  negative timeoutMs (-32602) before the load;
+  thread/search/cancel and stream/cancel require a
+  RequestId; thread/backgroundTerminals/list parses the
+  i32 cursor after load with u32 limit decode;
+  thread/loaded/list rejects a non-UUID cursor (empty set
+  short-circuits) and wrong-typed limit;
+  thread/metadata/list requires threadId and answers
+  {data, nextCursor, unavailableTurnIds} with limit
+  capped at 128 instead of a fabricated metadata page.
+  Live SQLite stores, image hydration and core execution
+  stay behind these decisions.  ococ overlap (no
+  app-server thread content surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 11 new deepening73 checks incl. production and
+  negative probes (blocked registry, clamp/term gates,
+  occurrence search/paging, invalid cursor/itemIds,
+  inject parse/remote-image, searchOccurrences/items/
+  images/inject/shell/cancel/background/loaded/metadata
+  RPC rejects and shapes); full appserver selftest 1513
+  checks, 0 failures (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/appserver72).

@@ -141,6 +141,7 @@
   codex_appserver_project_production_wiring_semantics
   codex_appserver_environment_production_wiring_semantics
   codex_appserver_catalog_list_production_wiring_semantics
+  codex_appserver_thread_content_production_wiring_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

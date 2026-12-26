@@ -32496,6 +32496,359 @@ for line in sys.stdin:
       && List.exists (contains72 {|"data":[]|}) app_thread));
 
 
+  (* deepening round 73 (dispatch round 72): 14 blocked arms
+     re-audited unchanged (13 windows / 1 macOS); thread
+     content/command production arms (searchOccurrences,
+     items/read, images/read, inject_items, shellCommand,
+     search/cancel, backgroundTerminals/list, loaded/list,
+     metadata/list) wired fail-closed with resident
+     negative probes *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_thread_content_production_wiring_semantics
+   in
+   let contains73 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   check "deepening73 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 5);
+   check "occurrences page size clamps and term gate"
+     (M.occurrences_page_size None = 50
+      && M.occurrences_page_size (Some 0) = 1
+      && M.occurrences_page_size (Some 999) = 250
+      && M.occurrences_term_error "  "
+         = Some
+             "thread/searchOccurrences requires a non-empty \
+              searchTerm"
+      && M.occurrences_term_error " x " = None
+      && M.metadata_limit None = 128
+      && M.metadata_limit (Some 0) = 1
+      && M.metadata_limit (Some 999) = 128);
+   let rows73 =
+     [
+       ( "turn1",
+         J.Object
+           [
+             ("type", J.String "userMessage");
+             ("id", J.String "item1");
+             ( "content",
+               J.Array
+                 [
+                   J.Object
+                     [
+                       ("type", J.String "text");
+                       ("text", J.String "Hello needle world");
+                     ];
+                 ] );
+           ] );
+       ( "turn1",
+         J.Object
+           [
+             ("type", J.String "agentMessage");
+             ("id", J.String "item2");
+             ("text", J.String "another NEEDLE here");
+           ] );
+       ( "turn2",
+         J.Object
+           [
+             ("type", J.String "commandExecution");
+             ("id", J.String "item3");
+             ("command", J.String "needle");
+           ] );
+     ]
+   in
+   check "occurrences search visible messages case-insensitively paged"
+     (match
+        M.occurrences_page rows73 ~search_term:"needle"
+          ~cursor:None ~limit:(Some 1)
+      with
+     | Ok ([ first ], Some "1") ->
+         first.M.item_id = "item1" && first.M.match_start = 6
+         && first.M.match_end = 12
+         && (match
+               M.occurrences_page rows73 ~search_term:"needle"
+                 ~cursor:(Some "1") ~limit:(Some 1)
+             with
+            | Ok ([ second ], None) -> second.M.item_id = "item2"
+            | _ -> false)
+     | _ -> false);
+   check "negative probe occurrences invalid cursor and itemIds bounds"
+     (M.occurrences_page rows73 ~search_term:"needle"
+        ~cursor:(Some "x") ~limit:None
+      = Error "invalid cursor: x"
+      && M.item_ids_error [] = Some "itemIds must contain 1 to 100 IDs"
+      && M.item_ids_error [ "a" ] = None
+      && M.item_ids_error (List.init 101 (fun i -> string_of_int i))
+         = Some "itemIds must contain 1 to 100 IDs");
+   check "negative probe inject items parse and remote image gate"
+     (M.injected_items_error
+        [ J.Object [ ("type", J.String "message") ] ]
+      = Some
+          "items[0] is not a valid response item: missing field \
+           `role`"
+      && M.injected_items_error [ J.String "x" ]
+         = Some
+             "items[0] is not a valid response item: expected an \
+              object"
+      && M.injected_items_error
+           [
+             J.Object
+               [
+                 ("type", J.String "message");
+                 ("role", J.String "user");
+                 ( "content",
+                   J.Array
+                     [
+                       J.Object
+                         [
+                           ("type", J.String "input_image");
+                           ( "image_url",
+                             J.String "https://example.com/x.png" );
+                         ];
+                     ] );
+               ];
+           ]
+         = Some M.remote_image_url_error
+      && M.injected_items_error
+           [
+             J.Object
+               [
+                 ("type", J.String "message");
+                 ("role", J.String "user");
+                 ("content", J.Array []);
+               ];
+           ]
+         = None);
+   let home73 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest73-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home73 0o755 with Unix.Unix_error _ -> ());
+   let config73 = { S.default_config with codex_home = home73 } in
+   let session = S.create_session config73 in
+   ignore
+     (feed session
+        {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest73","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+   ignore (feed session {|{"method":"initialized"}|});
+   let rpc73 id method_ params =
+     feed session
+       (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+          method_ params)
+   in
+   let started = rpc73 2 "thread/start" {|{"cwd":"/tmp"}|} in
+   let tid73 =
+     List.fold_left
+       (fun found line ->
+         match found with
+         | Some _ -> found
+         | None -> (
+             match J.parse line with
+             | Ok json -> (
+                 match J.find "result" json with
+                 | Some result -> (
+                     match J.find "thread" result with
+                     | Some thread -> J.string_field "id" thread
+                     | None -> None)
+                 | None -> None)
+             | Error _ -> None))
+       None started
+     |> Option.value ~default:""
+   in
+   let unknown_uuid = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" in
+   let occ_missing = rpc73 3 "thread/searchOccurrences" {|{}|} in
+   let occ_blank =
+     rpc73 4 "thread/searchOccurrences"
+       (Printf.sprintf {|{"threadId":"%s","searchTerm":"  "}|} tid73)
+   in
+   let occ_unknown =
+     rpc73 5 "thread/searchOccurrences"
+       (Printf.sprintf {|{"threadId":"%s","searchTerm":"x"}|}
+          unknown_uuid)
+   in
+   let occ_bad_limit =
+     rpc73 6 "thread/searchOccurrences"
+       (Printf.sprintf {|{"threadId":"%s","searchTerm":"x","limit":-1}|}
+          tid73)
+   in
+   let occ_ok =
+     rpc73 7 "thread/searchOccurrences"
+       (Printf.sprintf {|{"threadId":"%s","searchTerm":"x"}|} tid73)
+   in
+   check "negative probe searchOccurrences required, blank, unknown, limit"
+     (tid73 <> ""
+      && List.exists (contains73 "missing field `threadId`") occ_missing
+      && List.exists
+           (contains73
+              "thread/searchOccurrences requires a non-empty \
+               searchTerm")
+           occ_blank
+      && List.exists
+           (contains73 ("no rollout found for thread id " ^ unknown_uuid))
+           occ_unknown
+      && List.exists (contains73 "expected u32") occ_bad_limit
+      && List.exists (contains73 {|"data":[]|}) occ_ok);
+   let items_empty =
+     rpc73 8 "thread/items/read"
+       (Printf.sprintf {|{"threadId":"%s","turnId":"t1","itemIds":[]}|}
+          tid73)
+   in
+   let items_unknown =
+     rpc73 9 "thread/items/read"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"t1","itemIds":["i1"]}|}
+          unknown_uuid)
+   in
+   let items_ok =
+     rpc73 10 "thread/items/read"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"t1","itemIds":["i1"]}|} tid73)
+   in
+   let image_missing_index =
+     rpc73 11 "thread/images/read"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"t1","itemId":"i1"}|} tid73)
+   in
+   let image_unavailable =
+     rpc73 12 "thread/images/read"
+       (Printf.sprintf
+          {|{"threadId":"%s","turnId":"t1","itemId":"i1","index":0}|}
+          tid73)
+   in
+   check "negative probe items/read bounds and shape, images/read gate"
+     (List.exists
+        (contains73 "itemIds must contain 1 to 100 IDs") items_empty
+      && List.exists
+           (contains73 ("no rollout found for thread id " ^ unknown_uuid))
+           items_unknown
+      && List.exists (contains73 {|"data":[]|}) items_ok
+      && not (List.exists (contains73 {|"items"|}) items_ok)
+      && List.exists (contains73 "missing field `index`")
+           image_missing_index
+      && List.exists (contains73 "image is unavailable")
+           image_unavailable);
+   let inject_bad =
+     rpc73 13 "thread/inject_items"
+       (Printf.sprintf {|{"threadId":"%s","items":[42]}|} tid73)
+   in
+   let inject_missing =
+     rpc73 14 "thread/inject_items"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid73)
+   in
+   let inject_remote =
+     rpc73 15 "thread/inject_items"
+       (Printf.sprintf
+          {|{"threadId":"%s","items":[{"type":"message","role":"user","content":[{"type":"input_image","image_url":"http://example.com/x.png"}]}]}|}
+          tid73)
+   in
+   let inject_ok =
+     rpc73 16 "thread/inject_items"
+       (Printf.sprintf
+          {|{"threadId":"%s","items":[{"type":"message","role":"user","content":[]}]}|}
+          tid73)
+   in
+   check "negative probe inject_items parse, missing, remote image"
+     (List.exists
+        (contains73 "items[0] is not a valid response item") inject_bad
+      && List.exists (contains73 "missing field `items`") inject_missing
+      && List.exists (contains73 "remote image URLs are not supported")
+           inject_remote
+      && List.exists (contains73 {|"result":{}|}) inject_ok);
+   let shell_empty =
+     rpc73 17 "thread/shellCommand"
+       (Printf.sprintf {|{"threadId":"%s","command":"  "}|} tid73)
+   in
+   let shell_timeout =
+     rpc73 18 "thread/shellCommand"
+       (Printf.sprintf
+          {|{"threadId":"%s","command":"true","timeoutMs":-1}|} tid73)
+   in
+   let shell_missing =
+     rpc73 19 "thread/shellCommand"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid73)
+   in
+   let shell_ok =
+     rpc73 20 "thread/shellCommand"
+       (Printf.sprintf {|{"threadId":"%s","command":" true "}|} tid73)
+   in
+   check "negative probe shellCommand empty, timeout, missing command"
+     (List.exists (contains73 "command must not be empty") shell_empty
+      && List.exists
+           (contains73
+              "thread/shellCommand timeoutMs must be non-negative, \
+               got -1")
+           shell_timeout
+      && List.exists (contains73 "-32602") shell_timeout
+      && List.exists (contains73 "missing field `command`")
+           shell_missing
+      && List.exists (contains73 {|"result":{}|}) shell_ok);
+   let cancel_missing = rpc73 21 "thread/search/cancel" {|{}|} in
+   let cancel_bad =
+     rpc73 22 "thread/search/stream/cancel" {|{"requestId":1.5}|}
+   in
+   let cancel_ok =
+     rpc73 23 "thread/search/cancel" {|{"requestId":"req-1"}|}
+   in
+   let bg_bad_cursor =
+     rpc73 24 "thread/backgroundTerminals/list"
+       (Printf.sprintf {|{"threadId":"%s","cursor":"x"}|} tid73)
+   in
+   let bg_bad_limit =
+     rpc73 25 "thread/backgroundTerminals/list"
+       (Printf.sprintf {|{"threadId":"%s","limit":-1}|} tid73)
+   in
+   let bg_ok =
+     rpc73 26 "thread/backgroundTerminals/list"
+       (Printf.sprintf {|{"threadId":"%s","cursor":"3","limit":0}|}
+          tid73)
+   in
+   check "negative probe search cancel requestId, background cursor/limit"
+     (List.exists (contains73 "missing field `requestId`")
+        cancel_missing
+      && List.exists (contains73 "did not match any variant of untagged enum RequestId")
+           cancel_bad
+      && List.exists (contains73 {|"result":{}|}) cancel_ok
+      && List.exists
+           (contains73 "invalid cursor: invalid digit found in string")
+           bg_bad_cursor
+      && List.exists (contains73 "expected u32") bg_bad_limit
+      && List.exists (contains73 {|"data":[]|}) bg_ok);
+   let loaded_bad_cursor =
+     rpc73 27 "thread/loaded/list" {|{"cursor":"not-a-uuid"}|}
+   in
+   let loaded_bad_limit =
+     rpc73 28 "thread/loaded/list" {|{"limit":"1"}|}
+   in
+   let loaded_ok = rpc73 29 "thread/loaded/list" {|{"limit":0}|} in
+   let metadata_missing = rpc73 30 "thread/metadata/list" {|{}|} in
+   let metadata_unknown =
+     rpc73 31 "thread/metadata/list"
+       (Printf.sprintf {|{"threadId":"%s"}|} unknown_uuid)
+   in
+   let metadata_ok =
+     rpc73 32 "thread/metadata/list"
+       (Printf.sprintf {|{"threadId":"%s","limit":999}|} tid73)
+   in
+   check "negative probe loaded/list cursor and metadata/list shape"
+     (List.exists (contains73 "invalid cursor: not-a-uuid")
+        loaded_bad_cursor
+      && List.exists (contains73 "expected u32") loaded_bad_limit
+      && List.exists (contains73 tid73) loaded_ok
+      && List.exists (contains73 "missing field `threadId`")
+           metadata_missing
+      && List.exists
+           (contains73 ("no rollout found for thread id " ^ unknown_uuid))
+           metadata_unknown
+      && List.exists (contains73 {|"unavailableTurnIds":[]|})
+           metadata_ok));
+
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

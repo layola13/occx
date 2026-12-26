@@ -36,6 +36,8 @@ module Env_wiring =
   Codex_appserver_environment_production_wiring_semantics
 module Catalog_list_wiring =
   Codex_appserver_catalog_list_production_wiring_semantics
+module Content_wiring =
+  Codex_appserver_thread_content_production_wiring_semantics
 
 
 type command_session = {
@@ -612,6 +614,20 @@ let catalog_thread ctx thread_id =
       | Some thread -> Ok thread
       | None ->
           Error (Printf.sprintf "thread not found: %s" normalized))
+
+(* ensure_direct_input_allowed (deepening73): a thread
+   spawned as a subagent rejects direct input arms
+   (shellCommand, inject_items outside agent mail,
+   approveGuardianDeniedAction). *)
+let direct_input_blocked (thread : Store.thread) =
+  match thread.Store.source with
+  | J.Object fields -> (
+      match List.assoc_opt "subAgent" fields with
+      | Some (J.Object inner) ->
+          List.mem_assoc "thread_spawn" inner
+          || List.mem_assoc "threadSpawn" inner
+      | _ -> false)
+  | _ -> false
 
 let thread_json ctx thread =
   Store.thread_json ~cli_version:ctx.cli_version thread
@@ -4180,17 +4196,55 @@ let dispatch ctx id wire raw_params =
                                      ])
                               else []
                               end))))
-  | "thread/metadata/list" ->
-      let items =
-        Store.list_threads ctx.store ~archived:false
-        |> List.map (fun thread ->
-               J.Object
-                 [
-                   ("threadId", J.String thread.Store.id);
-                   ("metadata", J.Object thread.Store.metadata);
-                 ])
-      in
-      ok id (J.Object [ ("data", J.Array items); ("nextCursor", J.Null) ])
+  | "thread/metadata/list" -> (
+      (* thread_metadata_list (deepening73): required
+         threadId, optional turnId/cursor strings, limit
+         Option<u32> defaulting/capped at 128; response
+         {data, nextCursor, unavailableTurnIds}.  Turn
+         metadata records stay behind the store; visible
+         turns without records report unavailable. *)
+      match
+        ( Content_wiring.required_string params "threadId",
+          Content_wiring.optional_string params "turnId",
+          Content_wiring.optional_string params "cursor",
+          Content_wiring.optional_u32 params "limit" )
+      with
+      | Error message, _, _, _ | _, Error message, _, _
+      | _, _, Error message, _ | _, _, _, Error message ->
+          invalid id message
+      | Ok thread_id, Ok turn_id, Ok _cursor, Ok limit -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              let normalized =
+                Option.value
+                  (Catalog_list_wiring.normalize_thread_id thread_id)
+                  ~default:thread_id
+              in
+              match Store.find ctx.store normalized with
+              | None ->
+                  invalid id
+                    (Printf.sprintf "no rollout found for thread id %s"
+                       normalized)
+              | Some thread ->
+                  let _limit = Content_wiring.metadata_limit limit in
+                  let unavailable =
+                    thread.Store.turns
+                    |> List.filter (fun (turn : Store.turn) ->
+                           match turn_id with
+                           | None -> true
+                           | Some wanted -> turn.Store.id = wanted)
+                    |> List.map (fun (turn : Store.turn) ->
+                           J.String turn.Store.id)
+                  in
+                  ok id
+                    (J.Object
+                       [
+                         ("data", J.Array []);
+                         ("nextCursor", J.Null);
+                         ( "unavailableTurnIds",
+                           J.Array unavailable );
+                       ]))))
   | "thread/attachment/add" -> thread_attachment_add ctx id params
   | "thread/attachment/list" -> thread_attachment_list ctx id params
   | "thread/attachmentOwner/list" ->
@@ -5106,28 +5160,59 @@ let dispatch ctx id wire raw_params =
              ("nextCursor", J.opt_string next);
              ("backwardsCursor", backwards_cursor);
            ])
-  | "thread/loaded/list" ->
-      (* thread_loaded_list.rs: sorted loaded ids, exclusive
-         cursor pagination, nextCursor is the last returned id
-         while more remain *)
-      let ids =
-        Store.list_threads ctx.store ~archived:false
-        |> List.filter (fun t -> t.Store.loaded)
-        |> List.map (fun t -> t.Store.id)
-      in
-      let page, next =
-        Codex_appserver_runtime_surface_decision_semantics
-        .loaded_list_page ~ids
-          ~cursor:(str_field params "cursor")
-          ~limit:(int_field params "limit")
-      in
-      ok id
-        (J.Object
-           [
-             ( "data",
-               J.Array (List.map (fun id -> J.String id) page) );
-             ("nextCursor", J.opt_string next);
-           ])
+  | "thread/loaded/list" -> (
+      (* thread_loaded_list (deepening73): sorted loaded ids,
+         exclusive cursor pagination, nextCursor is the last
+         returned id while more remain; cursor/limit decode
+         (Option<String>/Option<u32>, limit clamped at
+         least 1) and a non-UUID cursor rejects
+         "invalid cursor: {cursor}" -- but an empty loaded
+         set short-circuits before the cursor parse. *)
+      match
+        ( Content_wiring.optional_string params "cursor",
+          Content_wiring.optional_u32 params "limit" )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok cursor, Ok limit -> (
+          let ids =
+            Store.list_threads ctx.store ~archived:false
+            |> List.filter (fun t -> t.Store.loaded)
+            |> List.map (fun t -> t.Store.id)
+            |> List.sort String.compare
+          in
+          match cursor with
+          | Some cursor
+            when ids <> []
+                 && Option.is_none
+                      (Catalog_list_wiring.normalize_thread_id
+                         cursor) ->
+              invalid id
+                (Printf.sprintf "invalid cursor: %s" cursor)
+          | _ ->
+              let cursor =
+                Option.map
+                  (fun cursor ->
+                    Option.value
+                      (Catalog_list_wiring.normalize_thread_id
+                         cursor)
+                      ~default:cursor)
+                  cursor
+              in
+              let limit =
+                Option.map (fun value -> max 1 value) limit
+              in
+              let page, next =
+                Codex_appserver_runtime_surface_decision_semantics
+                .loaded_list_page ~ids ~cursor ~limit
+              in
+              ok id
+                (J.Object
+                   [
+                     ( "data",
+                       J.Array
+                         (List.map (fun id -> J.String id) page) );
+                     ("nextCursor", J.opt_string next);
+                   ])))
   | "thread/read" ->
       with_thread_missing ctx id params
         (fun thread_id ->
@@ -5399,12 +5484,129 @@ let dispatch ctx id wire raw_params =
                            "thread/items/list is not supported \
                             yet");
                     ])))
-  | "thread/items/read" ->
-      with_thread ctx id params (fun _ ->
-          ok id (J.Object [ ("items", J.Array []) ]))
-  | "thread/images/read" ->
-      with_thread ctx id params (fun _ ->
-          ok id (J.Object [ ("images", J.Array []) ]))
+  | "thread/items/read" -> (
+      (* thread_items_read (deepening73): itemIds 1..=100
+         checked before the ThreadId parse, required
+         threadId/turnId/itemIds, deferImages bool-default,
+         deferOutput object; {data: [ThreadItemEntry]} in
+         canonical stored order, unknown thread rejects
+         "no rollout found for thread id {id}". *)
+      match
+        ( Content_wiring.required_string params "threadId",
+          Content_wiring.required_string params "turnId",
+          Content_wiring.required_strings params "itemIds",
+          Content_wiring.bool_default params "deferImages",
+          Content_wiring.defer_output params )
+      with
+      | Error message, _, _, _, _ | _, Error message, _, _, _
+      | _, _, Error message, _, _ | _, _, _, Error message, _
+      | _, _, _, _, Error message ->
+          invalid id message
+      | Ok thread_id, Ok turn_id, Ok item_ids, Ok _defer_images,
+        Ok _defer_output -> (
+          match Content_wiring.item_ids_error item_ids with
+          | Some message -> invalid id message
+          | None -> (
+              match thread_id_parse_error thread_id with
+              | Some message -> invalid id message
+              | None -> (
+                  let normalized =
+                    Option.value
+                      (Catalog_list_wiring.normalize_thread_id
+                         thread_id)
+                      ~default:thread_id
+                  in
+                  match Store.find ctx.store normalized with
+                  | None ->
+                      invalid id
+                        (Printf.sprintf
+                           "no rollout found for thread id %s"
+                           normalized)
+                  | Some thread ->
+                      let entries =
+                        List.concat_map
+                          (fun (turn : Store.turn) ->
+                            if turn.Store.id <> turn_id then []
+                            else
+                              List.filter_map
+                                (fun item ->
+                                  match J.string_field "id" item with
+                                  | Some item_id
+                                    when List.mem item_id item_ids
+                                    ->
+                                      Some
+                                        (J.Object
+                                           [
+                                             ( "turnId",
+                                               J.String turn.Store.id );
+                                             ("item", item);
+                                             ( "startedAtMs",
+                                               J.Null );
+                                             ( "completedAtMs",
+                                               J.Null );
+                                           ])
+                                  | _ -> None)
+                                turn.Store.items)
+                          thread.Store.turns
+                      in
+                      ok id
+                        (J.Object
+                           [ ("data", J.Array entries) ])))))
+  | "thread/images/read" -> (
+      (* thread_image_read (deepening73): required
+         threadId/turnId/itemId/index (u32), optional
+         sourceKey; {url} / {result} or
+         "image is unavailable". *)
+      match
+        ( Content_wiring.required_string params "threadId",
+          Content_wiring.required_string params "turnId",
+          Content_wiring.required_string params "itemId",
+          Content_wiring.required_u32 params "index",
+          Content_wiring.optional_string params "sourceKey" )
+      with
+      | Error message, _, _, _, _ | _, Error message, _, _, _
+      | _, _, Error message, _, _ | _, _, _, Error message, _
+      | _, _, _, _, Error message ->
+          invalid id message
+      | Ok thread_id, Ok turn_id, Ok item_id, Ok index, Ok source_key
+        -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              let normalized =
+                Option.value
+                  (Catalog_list_wiring.normalize_thread_id thread_id)
+                  ~default:thread_id
+              in
+              match Store.find ctx.store normalized with
+              | None ->
+                  invalid id
+                    (Printf.sprintf
+                       "no rollout found for thread id %s" normalized)
+              | Some thread -> (
+                  let item =
+                    List.find_map
+                      (fun (turn : Store.turn) ->
+                        if turn.Store.id <> turn_id then None
+                        else
+                          List.find_opt
+                            (fun item ->
+                              J.string_field "id" item
+                              = Some item_id)
+                            turn.Store.items)
+                      thread.Store.turns
+                  in
+                  match
+                    Option.bind item (fun item ->
+                        Content_wiring.image_payload item ~index
+                          ~source_key)
+                  with
+                  | Some (`Url url) ->
+                      ok id (J.Object [ ("url", J.String url) ])
+                  | Some (`Result result) ->
+                      ok id
+                        (J.Object [ ("result", J.String result) ])
+                  | None -> invalid id "image is unavailable"))))
   | "thread/search" | "thread/search/stream" -> (
       (* thread_search_response_inner (deepening63): required
          searchTerm, trimmed and non-empty; streaming caps it
@@ -5496,16 +5698,167 @@ let dispatch ctx id wire raw_params =
                             "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ" y mo d
                             hh mm ss (ms mod 1000)) );
                ]))
-  | "thread/search/cancel" | "thread/search/stream/cancel" -> empty id
-  | "thread/searchOccurrences" ->
-      ok id (J.Object [ ("data", J.Array []); ("nextCursor", J.Null) ])
-  | "thread/inject_items" ->
-      with_thread ctx id params (fun thread ->
-          (match (Store.active_turn thread, J.find "items" params) with
-          | Some turn, Some (J.Array items) ->
-              turn.Store.items <- turn.Store.items @ items
-          | _ -> ());
-          empty id)
+  | "thread/search/cancel" | "thread/search/stream/cancel" -> (
+      (* ThreadSearchCancelParams (deepening73): requestId is
+         a required RequestId (string or i64); cancelling an
+         unknown search stays an empty success. *)
+      match Content_wiring.search_cancel_request_id params with
+      | Error message -> invalid id message
+      | Ok () -> empty id)
+  | "thread/searchOccurrences" -> (
+      (* thread_search_occurrences (deepening73): required
+         threadId/searchTerm, ThreadId parse, blank term
+         rejects, limit Option<u32> clamped 1..=250 default
+         50, unknown thread "no rollout found for thread
+         id {id}"; visible-message occurrences in
+         chronological order with UTF-16 match ranges. *)
+      match
+        ( Content_wiring.required_string params "threadId",
+          Content_wiring.required_string params "searchTerm",
+          Content_wiring.optional_string params "cursor",
+          Content_wiring.optional_u32 params "limit" )
+      with
+      | Error message, _, _, _ | _, Error message, _, _
+      | _, _, Error message, _ | _, _, _, Error message ->
+          invalid id message
+      | Ok thread_id, Ok search_term, Ok cursor, Ok limit -> (
+          match thread_id_parse_error thread_id with
+          | Some message -> invalid id message
+          | None -> (
+              match Content_wiring.occurrences_term_error search_term with
+              | Some message -> invalid id message
+              | None -> (
+                  let normalized =
+                    Option.value
+                      (Catalog_list_wiring.normalize_thread_id
+                         thread_id)
+                      ~default:thread_id
+                  in
+                  match Store.find ctx.store normalized with
+                  | None ->
+                      invalid id
+                        (Printf.sprintf
+                           "no rollout found for thread id %s"
+                           normalized)
+                  | Some thread -> (
+                      let rows =
+                        List.concat_map
+                          (fun (turn : Store.turn) ->
+                            List.map
+                              (fun item -> (turn.Store.id, item))
+                              turn.Store.items)
+                          thread.Store.turns
+                      in
+                      match
+                        Content_wiring.occurrences_page rows
+                          ~search_term ~cursor ~limit
+                      with
+                      | Error message -> invalid id message
+                      | Ok (page, next_cursor) ->
+                          let turn_cursor turn_id =
+                            let indexed =
+                              List.mapi
+                                (fun index (turn : Store.turn) ->
+                                  (index, turn))
+                                thread.Store.turns
+                            in
+                            match
+                              List.find_opt
+                                (fun (_, (turn : Store.turn)) ->
+                                  turn.Store.id = turn_id)
+                                indexed
+                            with
+                            | Some (index, turn) ->
+                                Store.history_cursor_json
+                                  ~thread_id:thread.Store.id
+                                  ~ordinal:
+                                    (Store.turn_anchor_ordinal index
+                                       turn)
+                                  ~include_anchor:true
+                                  ~scope:"turns"
+                            | None -> turn_id
+                          in
+                          ok id
+                            (J.Object
+                               [
+                                 ( "data",
+                                   J.Array
+                                     (List.map
+                                        (fun occurrence ->
+                                          J.Object
+                                            [
+                                              ( "turnId",
+                                                J.String
+                                                  occurrence
+                                                    .Content_wiring
+                                                     .turn_id );
+                                              ( "itemId",
+                                                J.String
+                                                  occurrence
+                                                    .Content_wiring
+                                                     .item_id );
+                                              ( "snippet",
+                                                J.String
+                                                  occurrence
+                                                    .Content_wiring
+                                                     .snippet );
+                                              ( "snippetMatchRange",
+                                                J.Object
+                                                  [
+                                                    ( "start",
+                                                      J.int
+                                                        occurrence
+                                                          .Content_wiring
+                                                           .match_start
+                                                    );
+                                                    ( "end",
+                                                      J.int
+                                                        occurrence
+                                                          .Content_wiring
+                                                           .match_end
+                                                    );
+                                                  ] );
+                                              ( "turnCursor",
+                                                J.String
+                                                  (turn_cursor
+                                                     occurrence
+                                                       .Content_wiring
+                                                        .turn_id) );
+                                            ])
+                                        page) );
+                                 ( "nextCursor",
+                                   J.opt_string next_cursor );
+                               ]))))))
+  | "thread/inject_items" -> (
+      (* thread_inject_items (deepening73): required
+         threadId/items array, load first, then each item
+         parses as a response item and remote image URLs
+         reject; direct-input gate outside agent mail. *)
+      match
+        ( Content_wiring.required_string params "threadId",
+          J.find "items" params )
+      with
+      | Error message, _ -> invalid id message
+      | Ok _, None -> invalid id "missing field `items`"
+      | Ok _, Some (J.Array items) ->
+          with_thread ctx id params (fun thread ->
+              match Content_wiring.injected_items_error items with
+              | Some message -> invalid id message
+              | None ->
+                  if direct_input_blocked thread then
+                    invalid id
+                      Native_wiring.direct_input_subagent_error
+                  else begin
+                    (match Store.active_turn thread with
+                    | Some turn ->
+                        turn.Store.items <-
+                          turn.Store.items @ items
+                    | None -> ());
+                    empty id
+                  end)
+      | Ok _, Some _ ->
+          invalid id
+            (Content_wiring.type_error "items" "a sequence"))
   | "thread/compact/start" -> (
       (* thread_compact_start_inner: load_thread parses the id
          first (malformed -> invalid_request "invalid thread id:
@@ -5539,13 +5892,39 @@ let dispatch ctx id wire raw_params =
                   in
                   ctx.notify method_ payload @ empty id))
       | None -> invalid id "missing field `threadId`")
-  | "thread/shellCommand" ->
-      with_thread ctx id params (fun _ ->
-          (match str_field params "command" with
-          | Some command ->
-              ignore (run_capture [ "/bin/sh"; "-c"; command ] (Some ctx.cwd))
-          | None -> ());
-          empty id)
+  | "thread/shellCommand" -> (
+      (* thread_shell_command (deepening73): required
+         threadId/command, trim + empty rejection before
+         the load, negative timeoutMs invalid_params
+         (-32602), then load + direct-input gate; the
+         trimmed command runs on the local host. *)
+      match
+        ( Content_wiring.required_string params "threadId",
+          Content_wiring.required_string params "command",
+          Content_wiring.shell_timeout params )
+      with
+      | Error message, _, _ | _, Error message, _ ->
+          invalid id message
+      | Ok _, Ok command, timeout -> (
+          let command = Content_wiring.trim command in
+          if command = "" then
+            invalid id "command must not be empty"
+          else
+            match timeout with
+            | Error (`Invalid_params, message) ->
+                invalid_params id message
+            | Error (`Decode, message) -> invalid id message
+            | Ok _timeout_ms ->
+                with_thread ctx id params (fun thread ->
+                    if direct_input_blocked thread then
+                      invalid id
+                        Native_wiring.direct_input_subagent_error
+                    else begin
+                      ignore
+                        (run_capture [ "/bin/sh"; "-c"; command ]
+                           (Some ctx.cwd));
+                      empty id
+                    end)))
   | "thread/approveGuardianDeniedAction" -> (
       (* thread_approve_guardian_denied_action_inner: decode the
          GuardianAssessmentEvent first, then load the thread,
@@ -5573,14 +5952,28 @@ let dispatch ctx id wire raw_params =
               if subagent_spawn then
                 invalid id Native_wiring.direct_input_subagent_error
               else empty id))
-  | "thread/backgroundTerminals/list" ->
-      (* thread_background_terminals_list_inner: load_thread
-         first (missing -> "thread not found: {id}"), paginated
-         {data, nextCursor} *)
-      with_thread ctx id params (fun _ ->
-          ok id
-            (J.Object
-               [ ("data", J.Array []); ("nextCursor", J.Null) ]))
+  | "thread/backgroundTerminals/list" -> (
+      (* thread_background_terminals_list (deepening73):
+         load_thread first (missing -> "thread not found:
+         {id}"), then cursor i32 parse ("invalid cursor:
+         {err}") and limit Option<u32> clamped at least 1
+         over the paginated {data, nextCursor}. *)
+      match
+        ( Content_wiring.optional_u32 params "limit",
+          Content_wiring.optional_string params "cursor" )
+      with
+      | Error message, _ | _, Error message -> invalid id message
+      | Ok _limit, Ok _cursor ->
+          with_thread ctx id params (fun _ ->
+              match Content_wiring.background_cursor params with
+              | Error message -> invalid id message
+              | Ok _cursor ->
+                  ok id
+                    (J.Object
+                       [
+                         ("data", J.Array []);
+                         ("nextCursor", J.Null);
+                       ])))
   | "thread/backgroundTerminals/clean" ->
       with_thread ctx id params (fun _ -> empty id)
   | "thread/backgroundTerminals/terminate" -> (

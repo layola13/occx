@@ -1451,3 +1451,32 @@ blocked (0 conversions, 0 real differences).  Live
 marketplace/app/hook catalogs, permissionProfile cwd config
 layers, remote plugin search and native windows/macOS arms
 stay behind these decisions.
+Deepening round 73 (blocked-arm re-audit + thread content/
+command production wiring; appserver round72 dispatch):
+re-audited the 14 blocked entries per arm against upstream
+cfg provenance; all stay blocked (13 windows / 1 macOS),
+none fake-converted, rescan criteria unchanged in the
+verdict registry (basis deepening66+67+68+69+70+71+72+73).
+Next wiring layer: the thread content/command production
+arms in
+`codex_appserver_thread_content_production_wiring_semantics.ml`
+-- thread/searchOccurrences required fields, blank-term
+rejection, limit clamp 1..=250 and visible-message
+occurrences with UTF-16 ranges; thread/items/read itemIds
+1..=100 before id parse with {data} entry shape;
+thread/images/read required index with {url}/{result} or
+"image is unavailable"; thread/inject_items response-item
+parse, remote-image rejection and direct-input gate;
+thread/shellCommand trim/empty and negative-timeout
+rejection before load; search cancel required requestId;
+backgroundTerminals/list i32 cursor after load;
+loaded/list UUID cursor and u32 limit decode;
+metadata/list required threadId with
+{data,nextCursor,unavailableTurnIds} shape.  Wired
+fail-closed in codex_processors.ml with resident negative
+probes.  Generic-note modules stay 0, all 300 inventory
+modules stay Partial, census verdicts unchanged 3,405
+consistent / 14 blocked (0 conversions, 0 real
+differences).  Live SQLite item/metadata stores, image
+hydration, core shell/inject execution and native
+windows/macOS arms stay behind these decisions.
