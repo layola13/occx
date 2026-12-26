@@ -21569,6 +21569,228 @@ let () =
          | Ok _ -> false))
 
 
+
+module Body72 =
+  Codex_tools.Codex_body_let_single_arg_plain_call_semantics
+module Body72_core =
+  Codex_tools.Codex_core_body_let_single_arg_plain_call_semantics
+module Body72_mcp =
+  Codex_tools.Codex_mcp_body_let_single_arg_plain_call_semantics
+module Body72_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_single_arg_plain_call_semantics
+module Body72_tools =
+  Codex_tools.Codex_tools_body_let_single_arg_plain_call_semantics
+
+let body72_all =
+  Body72_core.all_occurrences @ Body72_mcp.all_occurrences
+  @ Body72_rmcp.all_occurrences @ Body72_tools.all_occurrences
+
+let () =
+  check "body72 single arg plain call let bodied total 456"
+    (Body72_core.bodied_occurrences + Body72_mcp.bodied_occurrences
+     + Body72_rmcp.bodied_occurrences
+     + Body72_tools.bodied_occurrences = 456
+     && List.length body72_all = 456
+     && List.length Body72_core.all_occurrences = 135
+     && List.length Body72_mcp.all_occurrences = 74
+     && List.length Body72_rmcp.all_occurrences = 26
+     && List.length Body72_tools.all_occurrences = 221
+     && Body72.count_pattern_kind_agree body72_all = 456
+     && Body72.count_single_arg_plain_call body72_all = 456);
+  check "body72 pattern kind totals"
+    (Body72.count_pattern_kind "ident" body72_all = 456
+     && Body72.count_pattern_kind "mut-ident" body72_all = 0
+     && Body72.count_pattern_kind "tuple" body72_all = 0
+     && Body72.count_mutable body72_all = 0);
+  check "body72 context terminator totals"
+    (Body72.count_context "after-semicolon" body72_all = 282
+     && Body72.count_context "block-head" body72_all = 154
+     && Body72.count_context "after-close-brace" body72_all = 19
+     && Body72.count_context "after-attribute" body72_all = 1
+     && Body72.count_terminator "semicolon" body72_all = 456);
+  check "body72 scan totals"
+    (Body72.count_test_source body72_all = 245
+     && Body72.count_single_line body72_all = 404
+     && Body72.count_binding_name "recorder" body72_all = 34
+     && Body72.count_binding_name "patch" body72_all = 18
+     && Body72.count_binding_name "config" body72_all = 13
+     && Body72.count_callee_name "new_recorder" body72_all = 34
+     && Body72.count_callee_name "wrap_patch" body72_all = 18
+     && Body72.count_callee_name "Some" body72_all = 16
+     && Body72.count_argument_count 0 body72_all = 0
+     && Body72.count_argument_count 1 body72_all = 456
+     && Body72.count_argument_count 2 body72_all = 0
+     && Body72.count_closure_argument body72_all = 4
+     && List.fold_left
+          (fun acc o -> acc + Body72.question_count o)
+          0 body72_all
+        = 9
+     && List.fold_left
+          (fun acc o -> acc + Body72.await_count o)
+          0 body72_all
+        = 4);
+  check "body72 sanitize tool name semantics"
+    (match
+       Body72.find ~source:"codex-mcp/src/codex_apps.rs" ~line:36
+         Body72_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body72.pattern_kind occ = "ident"
+         && Body72.binding_name occ = "tool_name"
+         && Body72.callee_name occ = "sanitize_name"
+         && Body72.argument_count occ = 1
+         && not (Body72.is_test_source occ)
+         && Body72.run ~check:Body72.is_single_arg_plain_call occ
+     | None -> false);
+  check "body72 parse shell script semantics"
+    (match
+       Body72.find ~source:"core/src/tools/registry.rs" ~line:1070
+         Body72_core.all_occurrences
+     with
+     | Some occ ->
+         Body72.binding_name occ = "parsed"
+         && Body72.callee_name occ = "parse_shell_script"
+         && Body72.argument_count occ = 1
+     | None -> false);
+  check "body72 redirect guard semantics"
+    (match
+       Body72.find ~source:"rmcp-client/src/http_headers.rs"
+         ~line:315 Body72_rmcp.all_occurrences
+     with
+     | Some occ ->
+         Body72.binding_name occ
+         = "prevent_proxy_authorization_redirect"
+         && Body72.callee_name occ = "needs_redirect_check"
+         && Body72.argument_count occ = 1
+     | None -> false);
+  check "body72 span totals"
+    (List.fold_left (fun acc o -> acc + Body72.span_lines o) 0 body72_all
+     = 781
+     && List.fold_left
+          (fun acc o -> max acc (Body72.span_lines o))
+          0 body72_all
+        = 39);
+  (* Negative probes: the single-argument plain-call
+     shape must actually constrain -- a [mut] pattern,
+     a tuple pattern, a type ascription, a
+     multi-argument call, a zero-argument call, a
+     path callee, a method callee, a macro callee, a
+     turbofish callee, a fallible [?] tail, an
+     [.await] tail, a top-level operator around the
+     call, a let-else form and a string merely
+     mentioning a plain call are not this family; the
+     plain single-argument shape, a string argument
+     carrying commas and a trailing comma after the
+     single argument are.  A forbidden shape slipping
+     through as a value is the fail-open this probe
+     guards. *)
+  check "body72 negative probe shape rejected"
+    (let probe text =
+       { Body72.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind = "ident"; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body72.is_single_arg_plain_call
+          (probe "let mut name = sanitize_name(tool_name);"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let (name, owner) = sanitize_name(tool_name);"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let name: String = sanitize_name(tool_name);"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let name = sanitize_name(tool_name, connector);"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let name = sanitize_name();"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let name = ToolName::sanitize(tool_name);"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let name = tool_name.sanitize(connector);"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let name = sanitize_name!(tool_name);"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let name = sanitize_name::<String>(tool_name);"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let name = sanitize_name(tool_name)?;"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe "let name = sanitize_name(tool_name).await;"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe
+                "let allowed = ready && sanitize_name(tool_name);"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe
+                "let Some(name) = sanitize_name(tool_name) else { return };"))
+     && not
+          (Body72.is_single_arg_plain_call
+             (probe
+                "let msg = join_label(\"sanitize_name(tool_name)\", name);"))
+     && Body72.is_single_arg_plain_call
+          (probe "let name = sanitize_name(tool_name);")
+     && Body72.is_single_arg_plain_call
+          (probe "let label = join_label(\"a, b\");")
+     && Body72.is_single_arg_plain_call
+          (probe "let name = sanitize_name(tool_name,);")
+     && Body72.argument_count
+          (probe "let name = sanitize_name(tool_name);")
+        = 1
+     && Body72.callee_name
+          (probe "let name = sanitize_name(tool_name);")
+        = "sanitize_name");
+  (* Sandbox/approval constraint probe (standing, tied
+     to this family's sanitize and parse callees): a
+     forbidden prefix rule must deny the destructive
+     command even when the heuristic callback allows
+     everything -- the evaluation binds [Forbidden],
+     never an allow the heuristic tried to grant;
+     likewise the production directory check yields
+     its value only on success, and a missing
+     directory is an error before any name is bound.
+     A forbidden command or path slipping through as
+     a value is the fail-open this probe guards. *)
+  check "body72 negative probe forbidden policy check denies"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body72 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body72-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
