@@ -25052,6 +25052,249 @@ let () =
          | Error _ -> true
          | Ok _ -> false))
 
+module Body85 = Codex_tools.Codex_body_production_vec_semantics
+
+module Body85_core =
+  Codex_tools.Codex_core_body_production_vec_semantics
+
+module Body85_mcp =
+  Codex_tools.Codex_mcp_body_production_vec_semantics
+
+module Body85_rmcp =
+  Codex_tools.Codex_rmcp_client_body_production_vec_semantics
+
+module Body85_shell =
+  Codex_tools.Codex_shell_command_body_production_vec_semantics
+
+module Body85_tools =
+  Codex_tools.Codex_tools_body_production_vec_semantics
+
+let body85_all =
+  Body85_core.all_occurrences @ Body85_mcp.all_occurrences
+  @ Body85_rmcp.all_occurrences @ Body85_shell.all_occurrences
+  @ Body85_tools.all_occurrences
+
+let () =
+  check "body85 production vec bodied total 511"
+    (Body85_core.bodied_occurrences
+     + Body85_mcp.bodied_occurrences
+     + Body85_rmcp.bodied_occurrences
+     + Body85_shell.bodied_occurrences
+     + Body85_tools.bodied_occurrences = 511
+     && List.length body85_all = 511
+     && List.length Body85_core.all_occurrences = 137
+     && List.length Body85_mcp.all_occurrences = 23
+     && List.length Body85_rmcp.all_occurrences = 16
+     && List.length Body85_shell.all_occurrences = 171
+     && List.length Body85_tools.all_occurrences = 164
+     && Body85.count_element_count_agree body85_all = 511
+     && Body85.count_form_agree body85_all = 511
+     && Body85.count_production_vec body85_all = 511);
+  check "body85 form context totals"
+    (Body85.count_form "list" body85_all = 495
+     && Body85.count_form "empty" body85_all = 13
+     && Body85.count_form "repeat" body85_all = 3
+     && Body85.count_element_count 0 body85_all = 13
+     && Body85.count_element_count 1 body85_all = 368
+     && Body85.count_element_count 2 body85_all = 62
+     && Body85.count_element_count 3 body85_all = 46
+     && Body85.count_element_count 4 body85_all = 17
+     && Body85.count_element_count 7 body85_all = 4
+     && Body85.count_element_count 8 body85_all = 1
+     && Body85.count_context "call-argument" body85_all = 284
+     && Body85.count_context "field" body85_all = 132
+     && Body85.count_context "binding-or-assignment" body85_all
+        = 60
+     && Body85.count_context "array-element" body85_all = 16
+     && Body85.count_context "statement" body85_all = 9
+     && Body85.count_context "return" body85_all = 4
+     && Body85.count_context "closure-body" body85_all = 4
+     && Body85.count_context "match-arm" body85_all = 2
+     && Body85.count_reference body85_all = 0);
+  check "body85 element scan totals"
+    (Body85.count_test_source body85_all = 0
+     && Body85.count_single_line body85_all = 238
+     && List.fold_left
+          (fun acc o -> acc + Body85.element_count o)
+          0 body85_all
+        = 734
+     && List.fold_left
+          (fun acc o -> acc + Body85.question_count o)
+          0 body85_all
+        = 2
+     && List.fold_left
+          (fun acc o -> acc + Body85.await_count o)
+          0 body85_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body85.macro_count o)
+          0 body85_all
+        = 173);
+  check "body85 dangerous command shell vector semantics"
+    (match
+       Body85.find
+         ~source:
+           "shell-command/src/command_safety/is_dangerous_command.rs"
+         ~line:201 Body85_shell.all_occurrences
+     with
+     | Some occ ->
+         occ.Body85.element_count = 3
+         && occ.Body85.form = "list"
+         && occ.Body85.context = "binding-or-assignment"
+         && Body85.is_production_vec occ
+         && Body85.run ~check:Body85.is_production_vec occ
+     | None -> false);
+  check "body85 approval cache key vector semantics"
+    (match
+       Body85.find ~source:"core/src/tools/approvals.rs" ~line:317
+         Body85_core.all_occurrences
+     with
+     | Some occ ->
+         occ.Body85.element_count = 1
+         && occ.Body85.context = "match-arm"
+         && occ.Body85.end_line = 325
+     | None -> false);
+  check "body85 execpolicy amendment arguments semantics"
+    (match
+       Body85.find ~source:"execpolicy/src/amend.rs" ~line:118
+         Body85_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.Body85.element_count = 3
+         && Body85.macro_count occ = 3
+         && occ.Body85.context = "binding-or-assignment"
+     | None -> false);
+  check "body85 shlex fallback vector semantics"
+    (match
+       Body85.find ~source:"shell-command/src/parse_command.rs"
+         ~line:2023 Body85_shell.all_occurrences
+     with
+     | Some occ ->
+         occ.Body85.element_count = 1
+         && occ.Body85.context = "closure-body"
+         && occ.Body85.text = "vec![script.to_string()]"
+     | None -> false);
+  check "body85 repeat form semantics"
+    (match
+       Body85.find
+         ~source:"core/src/tools/executed_tool_calls/seen_ids.rs"
+         ~line:27 Body85_core.all_occurrences
+     with
+     | Some occ ->
+         occ.Body85.form = "repeat"
+         && occ.Body85.element_count = 1
+         && occ.Body85.text = "vec![0; ID_FILTER_WORDS]"
+     | None -> false);
+  check "body85 empty form semantics"
+    (match
+       Body85.find ~source:"apply-patch/src/parser.rs" ~line:358
+         Body85_tools.all_occurrences
+     with
+     | Some occ ->
+         occ.Body85.form = "empty" && occ.Body85.element_count = 0
+     | None -> false);
+  check "body85 span totals"
+    (List.fold_left (fun acc o -> acc + Body85.span_lines o) 0
+       body85_all
+     = 2002
+     && List.fold_left
+          (fun acc o -> max acc (Body85.span_lines o))
+          0 body85_all
+        = 52);
+  (* Negative probes: the production-file [vec!]
+     shape must actually constrain -- a test-file
+     invocation, a [vec] path with no [!], a
+     path-qualified or parenthesized form, a form
+     merely mentioned in a string and a registry
+     field disagreeing with the text are not this
+     family; the list, empty, repeat, trailing-comma
+     and string-element shapes are.  A forbidden
+     shape slipping through as a value -- a defaulted
+     command vector, an approval key for the wrong
+     command, amendment arguments naming the wrong
+     host or decision, a scope list with a fabricated
+     element -- is the fail-open this probe guards:
+     the vector holds exactly the written elements
+     in order, a fallible element propagates before
+     later elements run, and nothing is padded,
+     truncated or defaulted. *)
+  check "body85 negative probe shape rejected"
+    (let probe element_count form context source text =
+       { Body85.source; line = 1; end_line = 1; element_count;
+         form; context; reference = false; text }
+     in
+     let call element_count form text =
+       probe element_count form "call-argument" "probe.rs" text
+     in
+     not
+       (Body85.is_production_vec
+          (probe 1 "list" "call-argument" "probe_tests.rs"
+             "vec![script.to_string()]"))
+     && not
+          (Body85.is_production_vec
+             (call 1 "list" "Vec::from([script])"))
+     && not
+          (Body85.is_production_vec
+             (call 1 "list" "std::vec![script]"))
+     && not
+          (Body85.is_production_vec (call 1 "list" "vec!(script)"))
+     && not
+          (Body85.is_production_vec
+             (call 1 "list" "\"vec![script]\""))
+     && not
+          (Body85.is_production_vec
+             (call 2 "list" "vec![script.to_string()]"))
+     && not
+          (Body85.is_production_vec
+             (call 1 "repeat" "vec![script.to_string()]"))
+     && not
+          (Body85.is_production_vec
+             (probe 1 "list" "after-semicolon" "probe.rs"
+                "vec![script.to_string()]"))
+     && Body85.is_production_vec
+          (call 3 "list"
+             "vec![\"sh\".to_string(), \"-c\".to_string(), \
+              action.clone()]")
+     && Body85.is_production_vec (call 0 "empty" "vec![]")
+     && Body85.is_production_vec
+          (call 1 "repeat" "vec![0; buffer_len]")
+     && Body85.is_production_vec
+          (call 2 "list" "vec![\"read\", \"write\", ]")
+     && Body85.element_count
+          (call 3 "list" "vec![\"a,b\", \"c]d\", value]")
+        = 3);
+  check "body85 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body85 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body85-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

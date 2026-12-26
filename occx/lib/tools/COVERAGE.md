@@ -10,7 +10,8 @@ decision): old occurrence series sealed unchanged
 37,774 after round 81,
 37,264 after round 82,
 36,720 after round 83,
-36,212 after round 84); new
+36,212 after round 84,
+35,701 after round 85); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -18,6 +19,170 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 85 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-84 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens, let families through the computed-
+initializer heads of round 82 and every [format!]
+partition through round 84, 36,212 remaining);
+this round opens the [vec!] macro family and
+bodies its production-file partition, 511
+occurrences.  Only the invocation itself is
+bodied -- the text runs from [vec!] to its
+closing bracket, never the binding, field or
+call it feeds, whose inner occurrences stay in
+their own lens remainders in the old caliber.
+Elements evaluate left to right exactly as
+written and the vector holds exactly those
+values in that order: a fallible element
+propagates its error before any later element
+runs, so a scope list, approval key or command
+vector is never built from a defaulted element;
+the repeat form clones its value the written
+number of times, never a truncated or padded
+count; the empty form is an empty vector, never
+a fabricated hunk, scope or argument.  Masked
+census as in round 30 (string/comment/char-
+literal masked for detection, original text kept
+for verbatim excerpts; 636 files, reproducing
+round 30's [vec!] 1,588 exactly):
+production-file 511 (this round), test-file
+1,077 left for its own round, under the round 81
+test-source definition (basename carries [test],
+or under [tests/] / [benches/]); a production
+file may still carry an inline [cfg(test)]
+module, which this file-level partition does not
+split, exactly as the [format!] partitions
+before it.  Forms: list 495, empty 13, repeat 3;
+element counts zero 13, one 368, two 62, three
+46, four 17, seven 4, eight 1 (734 elements in
+all).  Contexts: call-argument 284, field 132,
+binding-or-assignment 60, array-element 16,
+statement 9, return 4, closure-body 4, match-arm
+2; a leading [&] / [&mut] reference on none.
+15 of 18 crates carry any: shell-command 171,
+core/tools 137, apply-patch 94, git-utils 28,
+codex-mcp 23, rmcp-client 16, tools 15,
+exec-server-protocol 12, code-mode-protocol 6,
+code-mode-runtime 4, execpolicy 1, ext/goal 1,
+file-search 1, file-system 1, file-watcher 1
+(core/unified_exec, code-mode and code-mode-host
+none).  238 single-line, spans total 2,002
+lines, longest 52.  This round bodies all 511
+semantic 1:1 (source, line, end_line,
+element_count, form, context, reference,
+invocation text verbatim with whitespace outside
+string literals collapsed and comments dropped,
+since collapsing would let a line comment
+swallow the following code; shared core
+codex_body_production_vec_semantics.ml derives
+[element_count] / [form] (agreeing with every
+registry field), [is_production_vec] /
+[question_count] / [macro_count] / [await_count]
+on the bodied text, with string literals (raw
+strings included) masked before any bracket scan
+so a bracket or comma inside an element string
+cannot move a boundary; host effects via run's
+check callback):
+
+- codex_core_body_production_vec_semantics.ml:
+  core 137 (core/tools 137, core/unified_exec 0).
+
+- codex_mcp_body_production_vec_semantics.ml:
+  codex-mcp 23.
+
+- codex_rmcp_client_body_production_vec_
+  semantics.ml: rmcp-client 16.
+
+- codex_shell_command_body_production_vec_
+  semantics.ml: shell-command 171.
+
+- codex_tools_body_production_vec_semantics.ml:
+  remaining crates 164 (apply-patch 94, git-utils
+  28, tools 15, exec-server-protocol 12,
+  code-mode-protocol 6, code-mode-runtime 4,
+  execpolicy 1, ext/goal 1, file-search 1,
+  file-system 1, file-watcher 1).
+
+Recount after this round: production-file
+[vec!] absent 0 of 511 bodied here (the 1,077
+test-file invocations remain in the macro
+remainder for their own round); body primary-
+lens remaining 35,701 of 64,250 registered by
+lens (let 603, macro 9,126, if 4,867, match
+1,502, for-loop 1,233, while 117, loop 101,
+return 0, break 0, continue 0, [?] 5,795,
+[.await] 6,995, async block 302, closure approx
+5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned
+expression-statement layer from round 30.
+Equivalent-deduction caliber, synced not
+re-censused (deduction rules frozen as registered
+in EQUIVALENT_DEDUCTION_CENSUS.md; the old
+occurrence series above is the trend caliber and
+this true-residual series is the decision
+caliber, reported side by side, never mixed or
+ratioed against each other): of the 511 heads,
+142 already lay inside an earlier bodied registry
+span and were already deducted there, so the
+true residual falls by the other 369 heads; the
+bodied invocation texts carry 41 unique inner
+primary-lens occurrences beyond the heads
+themselves (macro 38, [?] 2, [if] 1; nested
+[vec!] heads are this family's own heads, not
+counted again), of which 12 were not already
+inside an earlier bodied span (macro 11, all
+[json!], and [if] 1) and none is assert-family,
+so a further 12 are newly deducted; newly
+deducted therefore 369 + 12 = 381, and the true
+residual is about 14,957 (range about
+14,927-15,299, the round 84 range less the 381
+newly deducted), with the assert 30-60, closure
+168 and unclassified-bucket about-180
+uncertainties still visible, never allocated
+away.  Note the macro remainder still contains
+the assert-family occurrences already bodied as
+test assertion steps in earlier rounds, not
+subtracted in the old caliber.  Sampled
+decisions (dangerous-command shell vector
+[vec!["sh".to_string(), "-c".to_string(),
+action.clone()]] in shell-command/src/
+command_safety/is_dangerous_command.rs, carrying
+exactly the written shell, flag and action, never
+a defaulted command; approval cache key vector
+in core/src/tools/approvals.rs holding exactly
+the one exec-command key built from the actual
+environment and command; execpolicy amendment
+arguments naming [{host}] / [{protocol}] /
+[{decision}] in execpolicy/src/amend.rs, never a
+defaulted allow; shlex fallback vector
+[vec![script.to_string()]] in shell-command/src/
+parse_command.rs, holding exactly the script
+being parsed) match the bodied texts and fail
+closed; no production deviation found this
+round.  Negative probes added: a test-file
+invocation, a [vec] path with no [!], a
+path-qualified [std::vec!], a parenthesized
+[vec!(..)] form, a form merely mentioned in a
+string, a registry field disagreeing with the
+text and an unknown context are rejected by
+[is_production_vec], the list, empty, repeat,
+trailing-comma and string-element (comma and
+bracket inside element strings) shapes are
+accepted, the production [policy_check] binds
+[Forbidden] for [rm -rf /some/important/folder]
+even under an allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error before
+the name is bound (sandbox/approval standing
+probes, resident in selftest).  ococ overlap:
+OCaml list literals have no Rust [vec!] repeat,
+move or [Clone] semantics to reuse; registered
+only, no replacement.  Selftest +13 checks added
+(2,123 total).
 
 Completeness deepening round 84 (2026-12-26, tools
 line): body-level surface opened in round 30

@@ -129,7 +129,7 @@ accounting with differential verdicts.  The assert residual
 30-60 and the closure 168 uncertainty stay visible until
 individually resolved, never allocated away.
 
-## Dual-caliber ledger sync, round 84 (2026-12-26)
+## Dual-caliber ledger sync, round 85 (2026-12-26)
 
 Deduction rules above are frozen as registered;
 this section only syncs the two series forward,
@@ -145,8 +145,8 @@ with other tracks' calibers.
 - Old caliber remaining: 40,974 after round 74,
   40,521 (75), 40,065 (76), 39,623 (77), 39,182
   (78), 38,707 (79), 38,266 (80), 37,774 (81),
-  37,264 (82), 36,720 (83), **36,212 / 64,250
-  after round 84**.
+  37,264 (82), 36,720 (83), 36,212 (84),
+  **35,701 / 64,250 after round 85**.
 - Round 84 bodied the test-file captured-
   identifier-only [format!] family, 508 heads
   (the last [format!] partition; recount 1,541 =
@@ -167,5 +167,28 @@ with other tracks' calibers.
   (range about 15,308-15,680; round 83 about
   15,594 less the 256 newly deducted heads), with
   the assert 30-60, closure 168 and
+  unclassified-bucket about-180 uncertainties
+  still explicit, never allocated away.
+
+- Round 85 bodied the production-file [vec!]
+  family, 511 heads (recount 1,588 reproducing
+  round 30 exactly: 511 production-file bodied
+  here, 1,077 test-file left for their own round;
+  list 495, empty 13, repeat 3).
+- Equivalent deduction for round 85: 142 of the
+  511 heads already lay inside an earlier bodied
+  registry span and were already deducted; the
+  bodied texts carry 41 unique inner primary-lens
+  occurrences beyond the heads (macro 38, [?] 2,
+  [if] 1; nested [vec!] heads are this family's
+  own heads, not counted again), of which 12 were
+  not already inside an earlier span (macro 11,
+  all [json!], and [if] 1; none assert-family)
+  and are newly deducted with the other 369
+  heads, 381 in all.
+- **True residual after round 85: about 14,957**
+  (range about 14,927-15,299; round 84 about
+  15,338 less the 381 newly deducted), with the
+  assert 30-60, closure 168 and
   unclassified-bucket about-180 uncertainties
   still explicit, never allocated away.
