@@ -2964,3 +2964,111 @@ selftest 72/72, codex_tools_selftest 2204/2204, all
 dune -j 2.  ococ overlap: none (opencode has no
 sandbox-override, denied-read or approval-resolution
 surface to reuse); registered only.
+
+## Unit-test surface tenth round (tools, 2026-12-26)
+
+Denominator expands into core/src/tools/network_approval_
+tests.rs: 26 of 28 named cases truly run in the new
+codex_network_approval_upstream_unit_test_selftest (33/33:
+26 named + 7 resident probes).  The tools unit-test registry
+rises 619 -> 645 named cases, pinned 645/645 in this
+denominator.  Still unregistered: core/src/tools remainder
+(spec_plan, multi_agents, runtimes, registry/router, context
+and other handler files), core/src/unified_exec, codex-mcp
+and other crates.  Occurrence caliber unchanged (frozen,
+equivalent-deduction residual about 14,714; long tail
+registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| pending dedupe by host/port/environment/turn/execution | 4 | pure semantic | 一致 |
+| session approved scope, protocol/port preservation, commit-wait + stale-grant replacement | 3 | pure semantic + mock IO (commit permit explicit) | 一致 after fixes 1, 3 |
+| pending owner drop denies waiters, preserves replacement, cancels only on denial | 2 | mock IO (cancellation token injected), fail-open priority | 一致 after fix 2 |
+| allow decisions + approval-flow gates | 3 | pure semantic, fail-open priority | 一致 |
+| active-call trigger context + ambiguous attribution | 2 | pure semantic | 一致 after fix 4 |
+| blocked-request observer/outcome precedence/disconnect fallback/inactive+ambiguous+attributed targeting | 9 | pure semantic + mock IO (log sink, cancellation token), fail-open priority | 一致 after fixes 4, 5 |
+| denial message bound, deferred finish reuse, attribution until last owner drops | 3 | pure semantic + mock IO (registration refcount) | 一致 after fixes 6, 7 |
+
+Blocked, frozen by cluster (2 named, 6 test_case instances,
+not fake-pinned):
+- execution_cancellation_respects_network_approval_boundary
+  (pending_review / accepted_review /
+  turn_finishes_during_review): live Session, turn command
+  lifecycle, event channels and elicitation pause state;
+  root/session supply.
+- manual_prompt_wakeups (allow once / denial / session
+  grant): live Session prompt queue with waker accounting;
+  the queue-close-on-session-grant semantics is transcribed
+  in the owner publish path but the wake counts need the
+  async prompt machinery.
+
+Fixes (tools partition only, codex_approval_policy_objects
+network section transcribed to upstream shape):
+1. Fail-open: can_discard_session_policy ignored recorded
+   session grants/denials and an in-flight policy commit, so
+   idle eviction could drop host decisions.  It now requires
+   the commit permit free and both host sets empty.
+2. Fail-open: publish/drop resolved by key alone, so a stale
+   owner dropping deleted a newer same-key replacement and
+   its waiters.  Owners now carry their exact pending
+   generation (physically compared), publish is OnceLock
+   first-wins, drop defaults to Deny and cancels the
+   execution only on denial.
+3. Session readers and sync ignored the session_policy_
+   commit permit: a reader could observe pre-commit state
+   and a sync could copy a half-committed grant set.  Both
+   now wait out an in-flight commit (explicit Commit_pending
+   / retry), and a session denial overrides a fresh
+   Approved/ApprovedForSession commit; amendment allow/deny
+   clear the opposite set.
+4. Active calls carried only ids: trigger context, tool
+   name namespace, root turn and environment were dropped,
+   and attribution could not check environment or root
+   inheritance.  Calls now preserve the full
+   GuardianNetworkAccessTrigger and resolve_request_
+   attribution transcribes the tagged/untagged rules.
+5. record_call_outcome recorded for inactive calls and
+   never cancelled; there was no record_call_outcome_if_
+   absent or record_blocked_request at all, so blocked
+   denials never reached the owner call and disconnect
+   fallbacks could replace a specific denial.  Explicit
+   outcomes replace fallbacks, fallbacks never replace
+   recorded outcomes, inactive/ambiguous/unknown-tagged
+   denials record nothing and cancel nothing.
+6. truncate_rejection_message was a bare 2,000-byte cap with
+   no marker; it now delegates to the 900-token middle
+   truncation (events.rs) over codex_truncation.
+7. Deferred finish keyed off a local cancelled flag only;
+   it now reads the shared cancellation token (abandoned
+   message) and registration clone/drop keeps attribution
+   until the last owner drops.
+
+Wiring rechecked: begin_network_approval gate registers
+nothing when the flow is off (Never / no proxy / non-managed
+profile); the blocked-request observer marks shared ingress
+and logs before recording; session grant/denial writes live
+in the commit path, not in owner publish.  Root/session
+binding of handle_inline_policy_request remains registered,
+not fake-wired.
+
+Resident negative probes added: session denial overrides a
+fresh session approval; amendment deny clears the grant and
+allow clears the denial; non-deny blocked requests record
+nothing; blocked denials never guess an owner (zero calls,
+unknown tag, environment mismatch); a published denial
+cannot be flipped to allow; host keys case-fold for dedupe;
+the begin gate registers nothing when the flow is off.
+Prior probes unchanged.
+
+Selftest: codex_network_approval_upstream_unit_test_
+selftest 33/33, codex_exec_sandbox_upstream_unit_test_
+selftest 25/25, codex_shell_snapshot_upstream_unit_test_
+selftest 38/38, codex_shell_command_parse_upstream_unit_
+test_selftest 93/93, codex_shell_command_upstream_unit_
+test_selftest 102/102, codex_tools_upstream_unit_test_
+selftest 113/113, codex_apply_patch_upstream_unit_test_
+selftest 72/72, codex_tools_selftest 2204/2204, all
+dune -j 2 (own build dir under .tmp-cache/ut10-tools).
+ococ overlap: none (opencode has no network-approval
+service, pending host approvals or blocked-request outcome
+surface to reuse); registered only.

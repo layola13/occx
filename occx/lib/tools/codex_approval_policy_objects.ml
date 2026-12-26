@@ -731,8 +731,19 @@ let host_key ~environment_id ~host ~protocol ~port =
     port;
   }
 
+(* HostApprovalKey::from_request *)
+let host_key_from_request ~environment_id ~host ~protocol ~port =
+  host_key ~environment_id ~host ~protocol ~port
+
 let host_key_string k =
   Printf.sprintf "%s|%s|%s|%d" k.environment_id k.host k.protocol_label k.port
+
+let approval_id_for_key k =
+  Printf.sprintf "network#%s#%s#%s#%d" k.environment_id k.protocol_label
+    k.host k.port
+
+let format_network_target ~protocol ~host ~port =
+  Printf.sprintf "%s://%s:%d" protocol host port
 
 type pending_approval_decision = Allow_once | Allow_for_session | Deny
 
@@ -748,33 +759,105 @@ let permission_profile_allows_network_approval_flow = function
   | `Managed -> true
   | `Disabled | `External -> false
 
+(* events.rs truncate_rejection_message: 900-token middle
+   truncation (utils/string truncate_middle_with_token_budget),
+   marker included; not a bare byte cap. *)
+let rejection_message_max_tokens = 900
+
 let truncate_rejection_message message =
-  let cap = 2_000 in
-  if String.length message <= cap then message
-  else String.sub message 0 cap
+  fst
+    (Codex_truncation.truncate_middle_with_token_budget message
+       rejection_message_max_tokens)
 
 let network_approval_outcome_to_result = function
   | Some rejection -> Error (Rejected (truncate_rejection_message rejection))
   | None -> Ok ()
 
-(* NetworkApprovalService: session-approved/denied hosts, manual
-   prompt serialization (one permit), pending host approvals
-   shared per (host, turn, execution), active call registry with
-   per-call outcomes. *)
+(* CancellationToken: shared, one-way. *)
+type cancellation_token = { mutable cancelled : bool }
+
+let create_cancellation_token () = { cancelled = false }
+let cancel_token token = token.cancelled <- true
+let token_is_cancelled token = token.cancelled
+
+let abandoned_network_approval_outcome token =
+  if token.cancelled then Some abandoned_network_approval_message else None
+
+(* ToolName (protocol/src/tool_name.rs): namespace split is
+   preserved; Display concatenates a non-default namespace. *)
+type tool_name = { tool_namespace : string option; tool_name : string }
+
+let plain_tool_name name = { tool_namespace = None; tool_name = name }
+
+let namespaced_tool_name namespace name =
+  { tool_namespace = Some namespace; tool_name = name }
+
+let tool_name_is_default_namespace = function
+  | { tool_namespace = None; _ }
+  | { tool_namespace = Some ("" | "functions"); _ } ->
+      true
+  | _ -> false
+
+let tool_name_to_string name =
+  match name.tool_namespace with
+  | Some namespace when not (tool_name_is_default_namespace name) ->
+      namespace ^ name.tool_name
+  | _ -> name.tool_name
+
+(* GuardianNetworkAccessTrigger, preserved verbatim per call. *)
+type guardian_network_access_trigger = {
+  trigger_call_id : string;
+  trigger_tool_name : string;
+  trigger_command : string list;
+  trigger_cwd : string;
+  trigger_sandbox_permissions : string;
+  trigger_additional_permissions : string option;
+  trigger_justification : string option;
+  trigger_tty : bool option;
+}
+
+type active_network_approval_call = {
+  registration_id : string;
+  turn_id : string;
+  root_turn_id : string option;
+  trigger : guardian_network_access_trigger;
+  call_tool_name : tool_name;
+  command : string;
+  call_environment_id : string;
+  call_cancellation_token : cancellation_token;
+}
+
+(* PendingHostApproval: OnceLock decision; the first publish
+   wins, later publishes are dropped. *)
 type pending_host_approval = {
   mutable decided : pending_approval_decision option;
   mutable waiters : int;
 }
 
+let create_pending_host_approval () = { decided = None; waiters = 0 }
+
+let pending_set_decision pending decision =
+  match pending.decided with
+  | Some _ -> false
+  | None ->
+      pending.decided <- Some decision;
+      true
+
+(* NetworkApprovalService.  session_policy_commit is the
+   one-permit semaphore serializing policy writes against
+   readers: while a commit permit is held, readers wait (here:
+   they observe [Commit_pending] and must retry after release)
+   and the policy cannot be discarded. *)
 type network_approval_service = {
   mutable session_approved_hosts : string list;
   mutable session_denied_hosts : string list;
   mutable manual_prompt_hosts : string list;
   mutable pending : (string * pending_host_approval) list;
-  mutable active_calls : (string * string option) list;
-      (* registration_id -> execution_id *)
+  mutable active_calls : (string * active_network_approval_call) list;
   mutable call_outcomes : (string * string) list;
   mutable manual_prompt_permit_taken : bool;
+  mutable session_policy_commit_taken : bool;
+  mutable shared_ingress_registered : bool;
 }
 
 let create_network_approval_service () =
@@ -786,6 +869,8 @@ let create_network_approval_service () =
     active_calls = [];
     call_outcomes = [];
     manual_prompt_permit_taken = false;
+    session_policy_commit_taken = false;
+    shared_ingress_registered = false;
   }
 
 let pending_key_string ~host ~turn_id ~execution_id =
@@ -793,7 +878,8 @@ let pending_key_string ~host ~turn_id ~execution_id =
   ^ Option.value execution_id ~default:""
 
 (* get_or_create_pending_approval: concurrent requests for the
-   same key share one pending approval; only the creator prompts. *)
+   same (host, turn, execution) share one pending approval;
+   only the creator is the owner. *)
 let get_or_create_pending_approval service ~host ~turn_id ~execution_id =
   let key = pending_key_string ~host ~turn_id ~execution_id in
   match List.assoc_opt key service.pending with
@@ -801,116 +887,468 @@ let get_or_create_pending_approval service ~host ~turn_id ~execution_id =
       existing.waiters <- existing.waiters + 1;
       (existing, false)
   | None ->
-      let created = { decided = None; waiters = 1 } in
+      let created = create_pending_host_approval () in
+      created.waiters <- 1;
       service.pending <- (key, created) :: service.pending;
       (created, true)
 
-(* PendingHostApprovalOwner::publish_and_remove + drop semantics:
-   publishing removes the pending entry; AllowForSession records
-   the host as session-approved and clears the manual-prompt
-   marker; dropping without completing publishes Deny. *)
+(* PendingHostApprovalOwner: removes and resolves the exact
+   pending generation it created.  Dropping an unfinished
+   owner publishes decision_on_drop (Deny by default), so
+   coalesced waiters fail closed, and never deletes a newer
+   same-key replacement. *)
+type pending_host_approval_owner = {
+  owner_service : network_approval_service;
+  owner_host : host_approval_key;
+  owner_turn_id : string;
+  owner_execution_id : string option;
+  owner_pending : pending_host_approval;
+  owner_execution_cancellation : cancellation_token option;
+  mutable decision_on_drop : pending_approval_decision;
+  mutable owner_completed : bool;
+  mutable owner_prompt_permit_held : bool;
+}
+
+let create_pending_owner service ~host ~turn_id ~execution_id ~pending
+    ~execution_cancellation =
+  {
+    owner_service = service;
+    owner_host = host;
+    owner_turn_id = turn_id;
+    owner_execution_id = execution_id;
+    owner_pending = pending;
+    owner_execution_cancellation = execution_cancellation;
+    decision_on_drop = Deny;
+    owner_completed = false;
+    owner_prompt_permit_held = false;
+  }
+
+let set_decision_on_drop owner decision = owner.decision_on_drop <- decision
+
+let owner_cancel_execution_if_denied owner decision =
+  if decision = Deny then
+    Option.iter cancel_token owner.owner_execution_cancellation
+
+let owner_publish_and_remove owner decision =
+  let service = owner.owner_service in
+  let hk = host_key_string owner.owner_host in
+  (* A session grant closes the endpoint prompt queue; other
+     decisions return the permit to the next waiter. *)
+  if owner.owner_prompt_permit_held then begin
+    owner.owner_prompt_permit_held <- false;
+    service.manual_prompt_permit_taken <- false;
+    if decision = Allow_for_session then
+      service.manual_prompt_hosts <-
+        List.filter (fun h -> h <> hk) service.manual_prompt_hosts
+  end;
+  (* Remove only this generation: a stale owner must not
+     delete a replacement registered under the same key. *)
+  let key =
+    pending_key_string ~host:owner.owner_host ~turn_id:owner.owner_turn_id
+      ~execution_id:owner.owner_execution_id
+  in
+  (match List.assoc_opt key service.pending with
+  | Some current when current == owner.owner_pending ->
+      service.pending <- List.remove_assoc key service.pending
+  | _ -> ());
+  ignore (pending_set_decision owner.owner_pending decision)
+
+let complete_pending_owner owner decision =
+  owner_cancel_execution_if_denied owner decision;
+  owner_publish_and_remove owner decision;
+  owner.owner_completed <- true
+
+let drop_pending_owner_record owner =
+  if not owner.owner_completed then begin
+    owner_cancel_execution_if_denied owner owner.decision_on_drop;
+    owner_publish_and_remove owner owner.decision_on_drop;
+    owner.owner_completed <- true
+  end
+
+(* Legacy key-addressed publish, kept for existing callers:
+   resolves whatever generation is current for the key.
+   Session approved/denied sets are NOT written here; upstream
+   writes them in the inline-policy commit path below. *)
 let publish_pending_decision service ~host ~turn_id ~execution_id decision =
   let key = pending_key_string ~host ~turn_id ~execution_id in
   (match List.assoc_opt key service.pending with
-  | Some pending -> pending.decided <- Some decision
+  | Some pending ->
+      ignore (pending_set_decision pending decision);
+      service.pending <- List.remove_assoc key service.pending
   | None -> ());
-  service.pending <- List.remove_assoc key service.pending;
-  let hk = host_key_string host in
-  (match decision with
-  | Allow_for_session ->
-      if not (List.mem hk service.session_approved_hosts) then
-        service.session_approved_hosts <- hk :: service.session_approved_hosts;
-      service.manual_prompt_hosts <-
-        List.filter (fun h -> h <> hk) service.manual_prompt_hosts
-  | Allow_once -> ()
-  | Deny ->
-      if not (List.mem hk service.session_denied_hosts) then
-        service.session_denied_hosts <- hk :: service.session_denied_hosts);
   pending_decision_to_network decision
 
 let drop_pending_owner service ~host ~turn_id ~execution_id ~decision_on_drop =
   publish_pending_decision service ~host ~turn_id ~execution_id
     decision_on_drop
 
-(* session_host_decision: a session denial wins over a session
-   approval for the same host. *)
-let session_host_decision service host =
-  let hk = host_key_string host in
-  if List.mem hk service.session_denied_hosts then
-    Some (Net_deny reason_not_allowed)
-  else if List.mem hk service.session_approved_hosts then Some Net_allow
-  else None
+(* session_policy_commit permit (one permit). *)
+let try_acquire_session_policy_commit service =
+  if service.session_policy_commit_taken then false
+  else begin
+    service.session_policy_commit_taken <- true;
+    true
+  end
 
-(* can_discard_session_policy: only when nothing is pending,
-   active, or manually prompting. *)
+let release_session_policy_commit service =
+  service.session_policy_commit_taken <- false
+
+(* session_host_decision: readers wait for an in-flight
+   commit; a session denial wins over a session approval. *)
+type session_host_decision_result =
+  | Commit_pending
+  | Session_decision of network_decision option
+
+let session_host_decision_result service host =
+  if service.session_policy_commit_taken then Commit_pending
+  else
+    let hk = host_key_string host in
+    if List.mem hk service.session_denied_hosts then
+      Session_decision (Some (Net_deny reason_not_allowed))
+    else if List.mem hk service.session_approved_hosts then
+      Session_decision (Some Net_allow)
+    else Session_decision None
+
+let session_host_decision service host =
+  match session_host_decision_result service host with
+  | Session_decision decision -> decision
+  | Commit_pending -> Some (Net_deny reason_not_allowed)
+
+(* can_discard_session_policy: idle eviction must preserve
+   host decisions, including a policy being committed. *)
 let can_discard_session_policy service =
-  service.pending = [] && service.active_calls = []
-  && service.manual_prompt_hosts = []
+  (not service.session_policy_commit_taken)
+  && service.session_approved_hosts = []
+  && service.session_denied_hosts = []
 
 (* sync_session_approved_hosts_to: replace the target
    session's approval cache with the source session's
-   currently approved hosts (network_approval.rs: clone the
-   source set under its lock, clear the target, extend from
-   the clone).  Stale grants in the target that the source
+   currently approved hosts, after any in-flight source
+   commit lands.  Stale grants in the target that the source
    no longer holds must not survive the sync; a union would
-   keep approving hosts the source session never granted. *)
-let sync_session_approved_hosts_to ~from ~into =
-  into.session_approved_hosts <-
-    List.map (fun hk -> hk) from.session_approved_hosts
+   keep approving hosts the source session never granted.
+   Returns false while the source commit is pending (the
+   caller retries after release); the target is untouched
+   until then. *)
+let sync_session_approved_hosts_to_result ~from ~into =
+  if from.session_policy_commit_taken then false
+  else begin
+    into.session_approved_hosts <-
+      List.map (fun hk -> hk) from.session_approved_hosts;
+    true
+  end
 
-(* Manual prompts serialize on a single permit; a second prompt
-   for a host already approved for the session resolves without
-   prompting. *)
+let sync_session_approved_hosts_to ~from ~into =
+  ignore (sync_session_approved_hosts_to_result ~from ~into)
+
+(* Inline-policy commit for an approved review decision
+   (network_approval.rs handle_inline_policy_request): a
+   session denial already recorded for the host overrides a
+   fresh approval, including ApprovedForSession. *)
+type approved_review = Approved_once | Approved_for_session
+
+let commit_approved_decision service host review =
+  let hk = host_key_string host in
+  if List.mem hk service.session_denied_hosts then Deny
+  else
+    match review with
+    | Approved_for_session ->
+        if not (List.mem hk service.session_approved_hosts) then
+          service.session_approved_hosts <- hk :: service.session_approved_hosts;
+        Allow_for_session
+    | Approved_once -> Allow_once
+
+(* Network-policy amendment commit: Allow clears any session
+   denial and records the grant; Deny clears any grant and
+   records the denial. *)
+let commit_network_policy_amendment service host ~allow =
+  let hk = host_key_string host in
+  if allow then begin
+    service.session_denied_hosts <-
+      List.filter (fun h -> h <> hk) service.session_denied_hosts;
+    if not (List.mem hk service.session_approved_hosts) then
+      service.session_approved_hosts <- hk :: service.session_approved_hosts;
+    Allow_for_session
+  end
+  else begin
+    service.session_approved_hosts <-
+      List.filter (fun h -> h <> hk) service.session_approved_hosts;
+    if not (List.mem hk service.session_denied_hosts) then
+      service.session_denied_hosts <- hk :: service.session_denied_hosts;
+    Deny
+  end
+
+(* Manual prompts serialize on a single permit. *)
 let try_take_manual_prompt_permit service =
   if service.manual_prompt_permit_taken then false
-  else (
+  else begin
     service.manual_prompt_permit_taken <- true;
-    true)
+    true
+  end
 
 let release_manual_prompt_permit service =
   service.manual_prompt_permit_taken <- false
 
-(* Active call registry + attribution: exactly one active call
-   attributes a proxy request; zero or many is unattributed /
-   ambiguous and never guesses. *)
+(* Active call registry + attribution: exactly one active
+   call attributes an untagged proxy request; zero or many is
+   unattributed / ambiguous and never guesses. *)
 type call_attribution =
   | Attribution_none
-  | Attribution_single of string
+  | Attribution_single of active_network_approval_call
   | Attribution_ambiguous
 
-let register_call service ~registration_id ~execution_id =
+let register_active_call service call =
   service.active_calls <-
-    (registration_id, execution_id) :: service.active_calls
+    (call.registration_id, call)
+    :: List.remove_assoc call.registration_id service.active_calls;
+  call
+
+let register_call service ~registration_id ~execution_id =
+  let call =
+    {
+      registration_id;
+      turn_id = "";
+      root_turn_id = None;
+      trigger =
+        {
+          trigger_call_id = registration_id;
+          trigger_tool_name = "exec_command";
+          trigger_command = [];
+          trigger_cwd = "";
+          trigger_sandbox_permissions = "UseDefault";
+          trigger_additional_permissions = None;
+          trigger_justification = None;
+          trigger_tty = None;
+        };
+      call_tool_name = plain_tool_name "exec_command";
+      command = "";
+      call_environment_id = Option.value execution_id ~default:"";
+      call_cancellation_token = create_cancellation_token ();
+    }
+  in
+  ignore (register_active_call service call)
+
+let resolve_active_call_attribution service =
+  match service.active_calls with
+  | [] -> Attribution_none
+  | [ (_, call) ] -> Attribution_single call
+  | _ -> Attribution_ambiguous
+
+let resolve_single_active_call service =
+  match resolve_active_call_attribution service with
+  | Attribution_single call -> Some call
+  | Attribution_none | Attribution_ambiguous -> None
+
+let resolve_active_call_by_execution_id service execution_id =
+  List.assoc_opt execution_id service.active_calls
+
+(* resolve_request_attribution: a verified execution tag
+   establishes the owner and its root turn, but only when the
+   request environment matches the call environment; an
+   untagged request may use the single active call without
+   inheriting its root. *)
+type network_request_attribution = {
+  owner_call : active_network_approval_call option;
+  attribution_environment_id : string option;
+  reviewed_action_root_turn_id : string option;
+}
+
+let resolve_request_attribution service ~execution_id ~environment_id =
+  match execution_id with
+  | Some execution_id -> (
+      match resolve_active_call_by_execution_id service execution_id with
+      | None -> None
+      | Some call ->
+          let environment_id =
+            Option.value environment_id ~default:call.call_environment_id
+          in
+          if call.call_environment_id = environment_id then
+            Some
+              {
+                owner_call = Some call;
+                attribution_environment_id = Some environment_id;
+                reviewed_action_root_turn_id = call.root_turn_id;
+              }
+          else None)
+  | None -> (
+      match environment_id with
+      | Some environment_id ->
+          let owner_call =
+            match resolve_active_call_attribution service with
+            | Attribution_single call
+              when call.call_environment_id = environment_id ->
+                Some call
+            | _ -> None
+          in
+          Some
+            {
+              owner_call;
+              attribution_environment_id = Some environment_id;
+              reviewed_action_root_turn_id = None;
+            }
+      | None -> (
+          match resolve_active_call_attribution service with
+          | Attribution_none ->
+              Some
+                {
+                  owner_call = None;
+                  attribution_environment_id = None;
+                  reviewed_action_root_turn_id = None;
+                }
+          | Attribution_single call ->
+              Some
+                {
+                  owner_call = Some call;
+                  attribution_environment_id = Some call.call_environment_id;
+                  reviewed_action_root_turn_id = None;
+                }
+          | Attribution_ambiguous -> None))
+
+(* Call outcomes.  Explicit network-review outcomes replace
+   generic blocked-request fallbacks; fallbacks never replace
+   an outcome already recorded.  Recording an outcome for an
+   inactive call is a no-op and cancels nothing. *)
+let store_call_outcome service ~registration_id ~outcome =
+  match List.assoc_opt registration_id service.active_calls with
+  | None -> None
+  | Some call ->
+      service.call_outcomes <-
+        (registration_id, outcome)
+        :: List.remove_assoc registration_id service.call_outcomes;
+      Some call.call_cancellation_token
 
 let record_call_outcome service ~registration_id ~outcome =
-  service.call_outcomes <-
-    (registration_id, outcome)
-    :: List.remove_assoc registration_id service.call_outcomes
+  Option.iter cancel_token
+    (store_call_outcome service ~registration_id ~outcome)
+
+let record_call_outcome_if_absent service ~registration_id ~outcome =
+  match List.assoc_opt registration_id service.active_calls with
+  | None -> ()
+  | Some call ->
+      if not (List.mem_assoc registration_id service.call_outcomes) then
+        service.call_outcomes <-
+          (registration_id, outcome) :: service.call_outcomes;
+      cancel_token call.call_cancellation_token
 
 let take_call_outcome service registration_id =
   let outcome = List.assoc_opt registration_id service.call_outcomes in
   service.call_outcomes <- List.remove_assoc registration_id service.call_outcomes;
   outcome
 
-let resolve_active_call_attribution service =
-  match service.active_calls with
-  | [] -> Attribution_none
-  | [ (registration_id, _) ] -> Attribution_single registration_id
-  | _ -> Attribution_ambiguous
+(* network_policy_decision.rs denied_network_policy_message *)
+type blocked_request = {
+  blocked_host : string;
+  blocked_reason : string;
+  blocked_client : string option;
+  blocked_method : string option;
+  blocked_mode : string option;
+  blocked_protocol : string;
+  blocked_decision : string option;
+  blocked_source : string option;
+  blocked_port : int option;
+  blocked_execution_id : string option;
+}
 
-let resolve_active_call_by_execution_id service execution_id =
-  List.find_map
-    (fun (registration_id, exec) ->
-      if exec = Some execution_id then Some registration_id else None)
-    service.active_calls
+let trim_ascii s =
+  let n = String.length s in
+  let is_space c = c = ' ' || c = '\t' || c = '\n' || c = '\r' in
+  let rec lo i = if i < n && is_space s.[i] then lo (i + 1) else i in
+  let rec hi i = if i > 0 && is_space s.[i - 1] then hi (i - 1) else i in
+  let a = lo 0 and b = hi n in
+  if b <= a then "" else String.sub s a (b - a)
 
-(* NetworkApprovalRegistration::finish is idempotent (OnceLock):
-   the first finish removes the call and takes its outcome;
-   later finishes return the same outcome. *)
+let denied_network_policy_message blocked =
+  match blocked.blocked_decision with
+  | Some "deny" ->
+      let host = trim_ascii blocked.blocked_host in
+      if host = "" then Some "Network access was blocked by policy."
+      else
+        let detail =
+          match blocked.blocked_reason with
+          | "denied" ->
+              "domain is explicitly denied by policy and cannot be approved \
+               from this prompt"
+          | "not_allowed" ->
+              "domain is not on the allowlist for the current sandbox mode"
+          | "not_allowed_local" ->
+              "local/private network addresses are blocked by the sandbox \
+               policy"
+          | "method_not_allowed" ->
+              "request method is blocked by the current network mode"
+          | "proxy_disabled" -> "network proxy is disabled"
+          | _ -> "request is blocked by network policy"
+        in
+        Some
+          (Printf.sprintf "Network access to %S was blocked: %s." host detail)
+  | _ -> None
+
+(* record_blocked_request: an execution-tagged denial targets
+   that call; an untagged denial targets the single active
+   call only, never a guessed one among many. *)
+let record_blocked_request service blocked =
+  match denied_network_policy_message blocked with
+  | None -> ()
+  | Some message ->
+      let owner_call =
+        match blocked.blocked_execution_id with
+        | Some execution_id ->
+            resolve_active_call_by_execution_id service execution_id
+        | None -> resolve_single_active_call service
+      in
+      Option.iter
+        (fun call ->
+          record_call_outcome_if_absent service
+            ~registration_id:call.registration_id ~outcome:message)
+        owner_call
+
+(* sandboxing violation.rs record_network_sandbox_violation *)
+let debug_string_option = function
+  | None -> "None"
+  | Some value -> Printf.sprintf "Some(%S)" value
+
+let network_sandbox_violation_log blocked =
+  let port =
+    match blocked.blocked_port with
+    | None -> "None"
+    | Some port -> Printf.sprintf "Some(%d)" port
+  in
+  let mode =
+    match blocked.blocked_mode with
+    | None -> "None"
+    | Some mode -> Printf.sprintf "Some(%s)" mode
+  in
+  Printf.sprintf
+    "recorded sandbox violation: resource=network \
+     backend=managed_network_proxy protocol=%s host=%s port=%s reason=%s \
+     method=%s mode=%s client=%s decision=%s source=%s"
+    blocked.blocked_protocol blocked.blocked_host port blocked.blocked_reason
+    (debug_string_option blocked.blocked_method)
+    mode
+    (debug_string_option blocked.blocked_client)
+    (debug_string_option blocked.blocked_decision)
+    (debug_string_option blocked.blocked_source)
+
+(* build_blocked_request_observer: marks shared ingress and
+   logs the violation before recording the outcome.  The log
+   sink is injected (mock IO seam). *)
+let build_blocked_request_observer service ~log =
+  service.shared_ingress_registered <- true;
+  fun blocked ->
+    log (network_sandbox_violation_log blocked);
+    record_blocked_request service blocked
+
+(* NetworkApprovalRegistration::finish is idempotent
+   (OnceLock): the first finish removes the call and takes
+   its outcome; later finishes return the same outcome.
+   Dropping the registration finishes it. *)
 type network_registration = {
   registration_id : string;
   mutable finish_outcome : string option option;
+  mutable registration_refcount : int;
 }
+
+let create_network_registration registration_id =
+  { registration_id; finish_outcome = None; registration_refcount = 1 }
 
 let finish_registration service registration =
   match registration.finish_outcome with
@@ -922,27 +1360,60 @@ let finish_registration service registration =
       registration.finish_outcome <- Some outcome;
       outcome
 
+(* Arc<NetworkApprovalRegistration> clone/drop: the call
+   stays attributed until the last owner drops. *)
+let clone_network_registration registration =
+  registration.registration_refcount <-
+    registration.registration_refcount + 1;
+  registration
+
+let drop_network_registration service registration =
+  registration.registration_refcount <-
+    registration.registration_refcount - 1;
+  if registration.registration_refcount <= 0 then
+    ignore (finish_registration service registration)
+
 type deferred_network_approval = {
   registration : network_registration;
+  deferred_cancellation_token : cancellation_token;
   mutable cancelled : bool;
   has_execution_proxy : bool;
   shared_ingress_for_remote : bool;
 }
 
-let finish_deferred_network_approval service deferred =
+let create_deferred_network_approval ~registration ~cancellation_token =
+  {
+    registration;
+    deferred_cancellation_token = cancellation_token;
+    cancelled = false;
+    has_execution_proxy = false;
+    shared_ingress_for_remote = false;
+  }
+
+let clone_deferred_network_approval deferred =
+  ignore (clone_network_registration deferred.registration);
+  deferred
+
+let drop_deferred_network_approval service deferred =
+  drop_network_registration service deferred.registration
+
+let finish_deferred_network_approval_record service deferred =
   let outcome =
     match finish_registration service deferred.registration with
     | Some _ as outcome -> outcome
     | None ->
-        if deferred.cancelled then
-          Some abandoned_network_approval_message
+        if deferred.cancelled || deferred.deferred_cancellation_token.cancelled
+        then Some abandoned_network_approval_message
         else None
   in
   network_approval_outcome_to_result outcome
 
-(* begin_network_approval gate: no proxy, a Never policy, or a
-   non-managed permission profile means no approval flow at all
-   (the sandbox/proxy default decides). *)
+let finish_deferred_network_approval service deferred =
+  finish_deferred_network_approval_record service deferred
+
+(* begin_network_approval gate: no proxy, a Never policy, or
+   a non-managed permission profile means no approval flow
+   at all (the sandbox/proxy default decides). *)
 type begin_network_approval =
   | No_network_approval_flow
   | Active_flow of deferred_network_approval
@@ -954,15 +1425,17 @@ let begin_network_approval service ~has_proxy ~policy ~profile
     || (not (allows_network_approval_flow policy))
     || not (permission_profile_allows_network_approval_flow profile)
   then No_network_approval_flow
-  else (
+  else begin
     register_call service ~registration_id ~execution_id;
     Active_flow
       {
-        registration = { registration_id; finish_outcome = None };
+        registration = create_network_registration registration_id;
+        deferred_cancellation_token = create_cancellation_token ();
         cancelled = false;
         has_execution_proxy = true;
         shared_ingress_for_remote = false;
-      })
+      }
+  end
 
 (* ---------- orchestrator.rs: run order ---------- *)
 
