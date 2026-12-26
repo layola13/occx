@@ -22535,6 +22535,245 @@ let () =
          | Ok _ -> false))
 
 
+
+module Body76 =
+  Codex_tools.Codex_body_let_remaining_path_call_semantics
+module Body76_core =
+  Codex_tools
+  .Codex_core_body_let_remaining_path_call_semantics
+module Body76_mcp =
+  Codex_tools
+  .Codex_mcp_body_let_remaining_path_call_semantics
+module Body76_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_remaining_path_call_semantics
+module Body76_tools =
+  Codex_tools
+  .Codex_tools_body_let_remaining_path_call_semantics
+
+let body76_all =
+  Body76_core.all_occurrences @ Body76_mcp.all_occurrences
+  @ Body76_rmcp.all_occurrences @ Body76_tools.all_occurrences
+
+let () =
+  check "body76 remaining path call let bodied total 456"
+    (Body76_core.bodied_occurrences + Body76_mcp.bodied_occurrences
+     + Body76_rmcp.bodied_occurrences
+     + Body76_tools.bodied_occurrences = 456
+     && List.length body76_all = 456
+     && List.length Body76_core.all_occurrences = 111
+     && List.length Body76_mcp.all_occurrences = 168
+     && List.length Body76_rmcp.all_occurrences = 99
+     && List.length Body76_tools.all_occurrences = 78
+     && Body76.count_pattern_kind_agree body76_all = 456
+     && Body76.count_remaining_path_call body76_all = 456
+     && Body76.count_mutable body76_all = 232);
+  check "body76 pattern context terminator totals"
+    (Body76.count_pattern_kind "mut-ident" body76_all = 232
+     && Body76.count_pattern_kind "ident" body76_all = 151
+     && Body76.count_pattern_kind "tuple" body76_all = 72
+     && Body76.count_pattern_kind "struct" body76_all = 1
+     && Body76.count_context "after-semicolon" body76_all = 316
+     && Body76.count_context "block-head" body76_all = 118
+     && Body76.count_context "after-close-brace" body76_all = 22
+     && Body76.count_terminator "semicolon" body76_all = 456);
+  check "body76 argument count totals"
+    (Body76.count_argument_count 1 body76_all = 233
+     && Body76.count_argument_count 2 body76_all = 106
+     && Body76.count_argument_count 3 body76_all = 85
+     && Body76.count_argument_count 4 body76_all = 13
+     && Body76.count_argument_count 5 body76_all = 9
+     && Body76.count_argument_count 6 body76_all = 5
+     && Body76.count_argument_count 7 body76_all = 4
+     && Body76.count_argument_count 11 body76_all = 1
+     && Body76.count_argument_count 0 body76_all = 0);
+  check "body76 path segment totals"
+    (Body76.count_path_segments 2 body76_all = 371
+     && Body76.count_path_segments 3 body76_all = 57
+     && Body76.count_path_segments 4 body76_all = 28);
+  check "body76 scan totals"
+    (Body76.count_test_source body76_all = 290
+     && Body76.count_single_line body76_all = 277
+     && Body76.count_binding_name "manager" body76_all = 46
+     && Body76.count_binding_name "config" body76_all = 18
+     && Body76.count_binding_name "result" body76_all = 14
+     && Body76.count_binding_name "observation" body76_all = 14
+     && Body76.count_leaf_name "with_capacity" body76_all = 43
+     && Body76.count_leaf_name "pin" body76_all = 42
+     && Body76.count_leaf_name "new_uninitialized" body76_all = 31
+     && Body76.count_leaf_name "channel" body76_all = 28
+     && Body76.count_leaf_name "clone" body76_all = 0
+     && Body76.count_closure_argument body76_all = 12
+     && List.fold_left
+          (fun acc o -> acc + Body76.question_count o)
+          0 body76_all
+        = 0
+     && List.fold_left
+          (fun acc o -> acc + Body76.await_count o)
+          0 body76_all
+        = 5);
+  check "body76 approval payload semantics"
+    (match
+       Body76.find ~source:"core/src/tools/approvals.rs" ~line:212
+         Body76_core.all_occurrences
+     with
+     | Some occ ->
+         Body76.pattern_kind occ = "mut-ident"
+         && Body76.binding_name occ = "payload"
+         && Body76.callee_path occ
+            = "PermissionRequestPayload::bash"
+         && Body76.leaf_name occ = "bash"
+         && Body76.argument_count occ = 3
+         && not (Body76.is_test_source occ)
+         && Body76.run ~check:Body76.is_remaining_path_call occ
+     | None -> false);
+  check "body76 launch permissions semantics"
+    (match
+       Body76.find
+         ~source:"core/src/tools/runtimes/unified_exec.rs" ~line:579
+         Body76_core.all_occurrences
+     with
+     | Some occ ->
+         Body76.binding_name occ = "permissions"
+         && Body76.callee_path occ
+            = "TerminalPermissions::for_launch"
+         && Body76.argument_count occ = 6
+     | None -> false);
+  check "body76 split declaration semantics"
+    (match
+       Body76.find
+         ~source:"code-mode-runtime/src/runtime/globals.rs"
+         ~line:187 Body76_tools.all_occurrences
+     with
+     | Some occ ->
+         Body76.pattern_kind occ = "tuple"
+         && Body76.binding_name occ = ""
+         && Body76.leaf_name occ = "split_tool_declaration"
+         && Body76.path_segments occ = 2
+         && Body76.argument_count occ = 2
+     | None -> false);
+  check "body76 span totals"
+    (List.fold_left (fun acc o -> acc + Body76.span_lines o) 0 body76_all
+     = 1332
+     && List.fold_left
+          (fun acc o -> max acc (Body76.span_lines o))
+          0 body76_all
+        = 26);
+  (* Negative probes: the remaining path-call shape
+     must actually constrain -- a discard, type-
+     ascribed or constructor pattern, a bare-
+     identifier or macro callee, a zero-argument path
+     call, a turbofish path call, a [::clone] leaf, a
+     method chain, a fallible [?] tail, an [.await]
+     tail, a top-level operator around the call, a
+     let-else form and a string merely mentioning a
+     path call are not this family; the [mut], tuple,
+     struct, multi-argument, sole-string-argument and
+     trailing-comma shapes are.  A forbidden shape
+     slipping through as a value is the fail-open
+     this probe guards. *)
+  check "body76 negative probe shape rejected"
+    (let probe pattern_kind text =
+       { Body76.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body76.is_remaining_path_call
+          (probe "discard" "let _ = Vec::with_capacity(4);"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "typed"
+                "let x: Vec<u8> = Vec::with_capacity(4);"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ctor" "let Some(x) = Path::callee(arg);"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ident" "let x = callee(arg);"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ident" "let x = Path::callee!(arg);"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ident" "let x = Vec::new();"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "tuple"
+                "let (tx, rx) = mpsc::channel::<u8>(2);"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ident" "let x = Arc::clone(&session);"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ident"
+                "let x = Path::callee(arg).expect(\"ok\");"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ident" "let x = Path::callee(arg)?;"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ident" "let x = Path::callee(arg).await;"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ident" "let x = Path::callee(arg) + 1;"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "tuple"
+                "let (a, b) = Path::callee(arg) else { return; };"))
+     && not
+          (Body76.is_remaining_path_call
+             (probe "ident" "let x = \"Path::callee(arg)\";"))
+     && Body76.is_remaining_path_call
+          (probe "mut-ident"
+             "let mut payload = Payload::bash(cmd, why, cwd);")
+     && Body76.is_remaining_path_call
+          (probe "tuple" "let (tx, rx) = mpsc::channel(2);")
+     && Body76.is_remaining_path_call
+          (probe "struct"
+             "let Rendered { fragments, .. } = render::verified(ctx);")
+     && Body76.is_remaining_path_call
+          (probe "mut-ident"
+             "let mut cmd = process::background_command(\"git\");")
+     && Body76.argument_count
+          (probe "mut-ident"
+             "let mut cmd = process::background_command(\"git\");")
+        = 1
+     && Body76.is_remaining_path_call
+          (probe "ident" "let x = Path::callee(arg,);"));
+  check "body76 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body76 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body76-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;
