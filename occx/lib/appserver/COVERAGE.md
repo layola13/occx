@@ -8683,3 +8683,53 @@ one unrelated sigterm check flaked once and passed on rerun);
   create/update/delete reject with name kept); full
   appserver selftest 1631 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/appserver86).
+
+## Deepening round 87 (fs decode production wiring)
+
+- Dispatched as round 86; that project/section layer already
+  landed in 99082d0f as round 86, so this next layer is
+  numbered 87 to keep the ledger monotonic.
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked per arm against upstream cfg provenance
+  (daemon windows backend 4 and prepare-install windows 2
+  gated transitively through cfg(windows) parent modules,
+  console exit / sandbox-log attachment / permission
+  validation 5 cases gated cfg(windows)/cfg(target_os =
+  "windows") on the test fn, managed preferences 1 gated
+  cfg(target_os = "macos") on test and loader).  All 14
+  stay blocked (13 windows / 1 macOS), none fake-converted;
+  per-arm rescan criteria remain in the verdict registry
+  (basis now deepening66+...+87): re-scan each arm on a
+  native windows/macOS host, convert only then.
+- Production wiring layer in
+  `codex_appserver_fs_decode_production_wiring_semantics.ml`:
+  the fs/* arms answered fail-open at decode.  Fixed in
+  codex_processors.ml fs_dispatch: fs/remove wrong-typed
+  recursive/force reject instead of defaulting to true
+  (recursive tree removal / missing-path swallow),
+  fs/createDirectory wrong-typed recursive rejects instead
+  of default-true parent creation, fs/copy recursive is the
+  serde-default bool (null rejects) with required
+  sourcePath/destinationPath strings, fs/writeFile
+  dataBase64 required String, fs/watch|unwatch watchId
+  required String (malformed unwatch keeps the
+  registration), every path arm required String path, and
+  fs/createUniqueDirectory resolveSymlinksThrough/
+  subdirectories strict Option types.  The absolute-path
+  check, base64 validation, unique-directory claim and
+  watch table stay behind these decisions.  ococ overlap
+  (no app-server fs surface) registered only.
+- Generic-note Partial modules: 0 (unchanged). All 300
+  inventory modules remain Partial (live backends pending).
+- Census verdicts: 3,419 of 3,419 registered, unchanged
+  3,405 consistent / 14 blocked (0 conversions, 0 real
+  differences; 14 native windows/macOS arms remain blocked
+  with rescan criteria).
+- Selftest: 5 new deepening87 checks incl. production and
+  negative probes (blocked registry, fs decode drops
+  nothing, remove wrong-typed recursive/force removes
+  nothing, create/copy/write malformed creates nothing,
+  watch/unwatch wrong-typed watchId keeps registration);
+  full appserver selftest 1636 checks, 0 failures (dune
+  -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/r86-appserver).

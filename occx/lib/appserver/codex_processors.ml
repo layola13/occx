@@ -60,6 +60,8 @@ module Config_write_wiring =
   Codex_appserver_config_write_production_wiring_semantics
 module Project_section_wiring =
   Codex_appserver_project_section_decode_production_wiring_semantics
+module Fs_decode_wiring =
+  Codex_appserver_fs_decode_production_wiring_semantics
 
 
 type command_session = {
@@ -790,8 +792,9 @@ let rec create_dir_all path =
         create_dir_all path
       end
 
-let fs_dispatch ctx id wire params =
-  let path = str_field params "path" in
+let fs_dispatch_body ctx id wire params
+    (decoded : Fs_decode_wiring.decoded) =
+  let path = decoded.Fs_decode_wiring.path in
   (* AbsolutePathBuf params reject relative/tilde paths at
      deserialization, before the arm runs (deepening67);
      createUniqueDirectory (plain PathBuf) and unwatch (no
@@ -817,7 +820,7 @@ let fs_dispatch ctx id wire params =
       | Unix.Unix_error (err, _, _) -> fs_error id err
       | Sys_error _ -> fs_error id Unix.ENOENT)
   | "fs/writeFile", Some path -> (
-      match str_field params "dataBase64" with
+      match decoded.Fs_decode_wiring.data_base64 with
       | None -> invalid id "missing field `dataBase64`"
       | Some data -> (
           (* STANDARD decode first; invalid base64 rejects
@@ -836,7 +839,7 @@ let fs_dispatch ctx id wire params =
       (* recursive defaults to true; errors propagate instead
          of an unconditional empty success (deepening67) *)
       try
-        if Fs_wiring.default_true (bool_field params "recursive") then
+        if Fs_wiring.default_true decoded.Fs_decode_wiring.recursive then
           create_dir_all path
         else Unix.mkdir path 0o755;
         empty id
@@ -1151,9 +1154,11 @@ let fs_dispatch ctx id wire params =
          removed, never its target tree; recursive=false on
          a directory is remove_dir (deepening67) *)
       let recursive =
-        Fs_wiring.default_true (bool_field params "recursive")
+        Fs_wiring.default_true decoded.Fs_decode_wiring.recursive
       in
-      let force = Fs_wiring.default_true (bool_field params "force") in
+      let force =
+        Fs_wiring.default_true decoded.Fs_decode_wiring.force
+      in
       try
         (match (Unix.lstat path).Unix.st_kind with
         | Unix.S_DIR ->
@@ -1166,7 +1171,10 @@ let fs_dispatch ctx id wire params =
       | Sys_error _ ->
           if force then empty id else fs_error id Unix.ENOENT)
   | "fs/copy", _ -> (
-      match (str_field params "sourcePath", str_field params "destinationPath") with
+      match
+        ( decoded.Fs_decode_wiring.source_path,
+          decoded.Fs_decode_wiring.destination_path )
+      with
       | Some src, Some dst
         when not
                (Fs_wiring.is_absolute_path src
@@ -1175,7 +1183,7 @@ let fs_dispatch ctx id wire params =
       | Some src, Some dst -> (
           try
             fs_copy
-              ~recursive:(bool_field params "recursive" = Some true)
+              ~recursive:decoded.Fs_decode_wiring.copy_recursive
               src dst;
             empty id
           with
@@ -1187,7 +1195,7 @@ let fs_dispatch ctx id wire params =
       (* watchId is required and connection-scoped: a
          duplicate registration rejects, the response is
          {path} only (deepening67) *)
-      let watch_id = str_field params "watchId" in
+      let watch_id = decoded.Fs_decode_wiring.watch_id in
       let already_registered =
         match watch_id with
         | Some watch_id -> Hashtbl.mem ctx.watches watch_id
@@ -1201,7 +1209,7 @@ let fs_dispatch ctx id wire params =
   | "fs/unwatch", _ -> (
       match
         Fs_wiring.unwatch_decision
-          ~watch_id:(str_field params "watchId")
+          ~watch_id:decoded.Fs_decode_wiring.watch_id
       with
       | Error message -> invalid id message
       | Ok watch_id ->
@@ -1209,6 +1217,17 @@ let fs_dispatch ctx id wire params =
           empty id)
   | _, None -> invalid id "missing field `path`"
   | _ -> invalid id "unknown fs method"
+
+(* Strict decode first (deepening87): a wrong-typed
+   recursive/force no longer defaults to true on the
+   destructive fs/remove arm, and wrong-typed
+   path/dataBase64/sourcePath/destinationPath/watchId are
+   type errors, not missing fields; decode rejects before
+   any filesystem effect or watch registration. *)
+let fs_dispatch ctx id wire params =
+  match Fs_decode_wiring.decode wire params with
+  | Error message -> invalid id message
+  | Ok decoded -> fs_dispatch_body ctx id wire params decoded
 
 (* ---------- command / process processors ---------- *)
 

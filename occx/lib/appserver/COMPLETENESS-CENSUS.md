@@ -1841,3 +1841,24 @@ stay Partial, census verdicts unchanged 3,405 consistent /
 14 blocked (0 conversions, 0 real differences).  The
 sqlite project/section store and native windows/macOS
 arms stay behind these decisions.
+Deepening round 87 (blocked-arm re-audit + fs decode
+production wiring; dispatched as round 86, already landed):
+re-audited the 14 blocked entries per arm against upstream
+cfg provenance; all stay blocked (13 windows / 1 macOS),
+none fake-converted, rescan criteria unchanged in the
+verdict registry (basis deepening66+...+87).  Next wiring
+layer: the fs/* arms in
+`codex_appserver_fs_decode_production_wiring_semantics.ml`
+-- fs/remove strict Option<bool> recursive/force (no
+default-true on malformed input), fs/createDirectory
+strict recursive, fs/copy serde-default recursive bool
+with required source/destination strings, fs/writeFile
+required dataBase64, fs/watch|unwatch required watchId,
+required path strings, createUniqueDirectory strict
+Option resolveSymlinksThrough/subdirectories.  Wired
+fail-closed in codex_processors.ml fs_dispatch with
+resident negative probes.  Generic-note modules stay 0,
+all 300 inventory modules stay Partial, census verdicts
+unchanged 3,405 consistent / 14 blocked (0 conversions,
+0 real differences).  The unique-directory claim machinery
+and native windows/macOS arms stay behind these decisions.

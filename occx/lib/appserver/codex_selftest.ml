@@ -35888,6 +35888,161 @@ for line in sys.stdin:
       && any86 {|"name":"Sec86"|} section_list
       && not (any86 "Renamed86" section_list)));
 
+  (* deepening round 87 (dispatched as round 86, already
+     landed): 14 blocked arms re-audited unchanged (13
+     windows / 1 macOS); fs/* production arms wired
+     fail-closed at decode with resident negative probes. *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_fs_decode_production_wiring_semantics
+   in
+   let contains87 needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any87 needle lines = List.exists (contains87 needle) lines in
+   let err87 = function Error message -> message | Ok _ -> "" in
+   check "deepening87 blocked registry unchanged 14 = 13 windows + 1 macos"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 1);
+   check "negative probe fs decode drops nothing"
+     (contains87 "expected a boolean"
+        (err87
+           (M.decode "fs/remove"
+              (J.Object
+                 [
+                   ("path", J.String "/tmp/x87");
+                   ("recursive", J.String "yes");
+                 ])))
+      && contains87 "expected a boolean"
+           (err87
+              (M.decode "fs/copy"
+                 (J.Object
+                    [
+                      ("sourcePath", J.String "/tmp/a87");
+                      ("destinationPath", J.String "/tmp/b87");
+                      ("recursive", J.Null);
+                    ])))
+      && contains87 "expected a string"
+           (err87
+              (M.decode "fs/writeFile"
+                 (J.Object
+                    [
+                      ("path", J.String "/tmp/x87");
+                      ("dataBase64", J.Number "42");
+                    ])))
+      && contains87 "expected a string"
+           (err87
+              (M.decode "fs/watch"
+                 (J.Object
+                    [
+                      ("watchId", J.Number "42");
+                      ("path", J.String "/tmp");
+                    ])))
+      && contains87 "missing field `watchId`"
+           (err87 (M.decode "fs/unwatch" (J.Object [])))
+      && contains87 "sequence of strings"
+           (err87
+              (M.decode "fs/createUniqueDirectory"
+                 (J.Object
+                    [
+                      ("path", J.String "/tmp/x87");
+                      ("subdirectories", J.Array [ J.Number "7" ]);
+                    ]))));
+   let home87 =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest87-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home87 0o755 with Unix.Unix_error _ -> ());
+   let tree87 = Filename.concat home87 "tree" in
+   (try Unix.mkdir tree87 0o755 with Unix.Unix_error _ -> ());
+   let leaf87 = Filename.concat tree87 "leaf.txt" in
+   let oc87 = open_out_bin leaf87 in
+   output_string oc87 "leaf87";
+   close_out oc87;
+   let store87 = Store.create () in
+   let ctx87 =
+     Proc.create_context ~store:store87 ~codex_home:home87
+       ~cwd:"/tmp" ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch87 wire params =
+     Proc.dispatch ctx87 (R.Integer_id 87L) wire (Some params)
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let bad_remove =
+     dispatch87 "fs/remove"
+       (J.Object
+          [ ("path", J.String tree87); ("recursive", J.String "yes") ])
+   in
+   let bad_force =
+     dispatch87 "fs/remove"
+       (J.Object
+          [
+            ("path", J.String (Filename.concat home87 "missing87"));
+            ("force", J.Number "0");
+          ])
+   in
+   check "negative probe fs/remove wrong-typed recursive/force removes nothing"
+     (any87 "expected a boolean" bad_remove
+      && any87 "expected a boolean" bad_force
+      && Sys.file_exists leaf87);
+   let nested87 = Filename.concat home87 "a87/b87" in
+   let bad_create =
+     dispatch87 "fs/createDirectory"
+       (J.Object
+          [ ("path", J.String nested87); ("recursive", J.String "yes") ])
+   in
+   let copy_dst87 = Filename.concat home87 "copy87" in
+   let bad_copy =
+     dispatch87 "fs/copy"
+       (J.Object
+          [
+            ("sourcePath", J.String tree87);
+            ("destinationPath", J.String copy_dst87);
+            ("recursive", J.Null);
+          ])
+   in
+   let write_dst87 = Filename.concat home87 "written87.txt" in
+   let bad_write =
+     dispatch87 "fs/writeFile"
+       (J.Object
+          [ ("path", J.String write_dst87); ("dataBase64", J.Number "42") ])
+   in
+   check "negative probe fs create/copy/write malformed creates nothing"
+     (any87 "expected a boolean" bad_create
+      && not (Sys.file_exists (Filename.concat home87 "a87"))
+      && any87 "expected a boolean" bad_copy
+      && not (Sys.file_exists copy_dst87)
+      && any87 "expected a string" bad_write
+      && not (Sys.file_exists write_dst87));
+   let bad_watch =
+     dispatch87 "fs/watch"
+       (J.Object [ ("watchId", J.Number "42"); ("path", J.String home87) ])
+   in
+   let good_watch =
+     dispatch87 "fs/watch"
+       (J.Object [ ("watchId", J.String "w87"); ("path", J.String home87) ])
+   in
+   let bad_unwatch =
+     dispatch87 "fs/unwatch" (J.Object [ ("watchId", J.Number "42") ])
+   in
+   let dup_watch =
+     dispatch87 "fs/watch"
+       (J.Object [ ("watchId", J.String "w87"); ("path", J.String home87) ])
+   in
+   check "negative probe fs watch/unwatch wrong-typed watchId keeps registration"
+     (any87 "expected a string" bad_watch
+      && any87 {|"path":|} good_watch
+      && any87 "expected a string" bad_unwatch
+      && any87 "already" dup_watch));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
