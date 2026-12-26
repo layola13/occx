@@ -7,6 +7,7 @@
   codex_json_schema
   codex_tool_search
   codex_mcp_tools
+  codex_mcp_pagination
   codex_multi_agents
   codex_code_mode_tools
   codex_exec_server_surface
@@ -612,4 +613,9 @@
 (test
  (name codex_stdin_approval_upstream_unit_test_selftest)
  (modules codex_stdin_approval_upstream_unit_test_selftest)
+ (libraries codex_tools unix))
+
+(test
+ (name codex_mcp_pagination_upstream_unit_test_selftest)
+ (modules codex_mcp_pagination_upstream_unit_test_selftest)
  (libraries codex_tools unix))

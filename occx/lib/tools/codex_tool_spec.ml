@@ -526,3 +526,73 @@ let create_tools_json_for_responses_lite tools =
    array serialized, embeddable verbatim. *)
 let create_tools_raw_json_for_responses_api tools =
   Json.to_string (create_tools_json_for_responses_api tools)
+
+(* core/src/tools/hosted_spec.rs create_web_search_tool
+   semantic 1:1 (unit-test round 12).  Before this round
+   only the spec_plan gate existed; the mode-to-access
+   mapping itself had no production body, so Disabled
+   absence and Cached/Indexed access shaping were
+   unpinned.  Config values enter as the upstream
+   protocol shapes; filters/location convert field for
+   field (Into), context size serializes lowercase. *)
+type web_search_mode = Ws_disabled | Ws_cached | Ws_indexed | Ws_live
+
+type web_search_tool_type = Ws_text | Ws_text_and_image
+
+type web_search_context_size = Ws_low | Ws_medium | Ws_high
+
+let web_search_context_size_to_string = function
+  | Ws_low -> "low"
+  | Ws_medium -> "medium"
+  | Ws_high -> "high"
+
+type web_search_config = {
+  config_filters : web_search_filters option;
+  config_user_location : web_search_user_location option;
+  config_search_context_size : web_search_context_size option;
+}
+
+type web_search_tool_options = {
+  options_web_search_mode : web_search_mode option;
+  options_web_search_config : web_search_config option;
+  options_web_search_tool_type : web_search_tool_type;
+}
+
+let web_search_text_and_image_content_types = [ "text"; "image" ]
+
+let create_web_search_tool options =
+  let access =
+    match options.options_web_search_mode with
+    | Some Ws_cached -> Some (false, None)
+    | Some Ws_indexed -> Some (true, Some true)
+    | Some Ws_live -> Some (true, None)
+    | Some Ws_disabled | None -> None
+  in
+  match access with
+  | None -> None
+  | Some (external_web_access, indexed_web_access) ->
+      let search_content_types =
+        match options.options_web_search_tool_type with
+        | Ws_text -> None
+        | Ws_text_and_image ->
+            Some web_search_text_and_image_content_types
+      in
+      let config_field pick =
+        match options.options_web_search_config with
+        | None -> None
+        | Some config -> pick config
+      in
+      Some
+        (Web_search
+           {
+             external_web_access = Some external_web_access;
+             indexed_web_access;
+             filters = config_field (fun c -> c.config_filters);
+             user_location =
+               config_field (fun c -> c.config_user_location);
+             search_context_size =
+               config_field (fun c ->
+                   Option.map web_search_context_size_to_string
+                     c.config_search_context_size);
+             search_content_types;
+           })

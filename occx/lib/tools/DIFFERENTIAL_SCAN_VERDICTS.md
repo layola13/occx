@@ -3177,3 +3177,99 @@ build dir under .tmp-cache/ut11-tools).  ococ overlap: none
 (opencode has no stdin-approval review, terminal permission
 snapshots or output-delta quota surface to reuse);
 registered only.
+
+## Unit-test surface twelfth round (tools, 2026-12-27)
+
+Denominator expands into codex-mcp/src/pagination_tests.rs
+(all 9 named cases) and core/src/tools/hosted_spec_tests.rs
+(both named cases): 11 named cases truly run in the new
+codex_mcp_pagination_upstream_unit_test_selftest (27/27:
+upstream assertions verbatim, plus resident probes and the
+assert-step spot check below).  The tools unit-test registry
+rises 655 -> 666 named cases, pinned 666/666 in this
+denominator.  Still unregistered: core/src/tools remainder
+(spec_plan, multi_agents, runtimes, registry/router, context
+and other handler files), core/src/unified_exec remainder
+(process, process_manager, mod, handlers/unified_exec),
+codex-mcp remainder and other crates; async_watcher/oneshot
+blocked clusters from round 11 unchanged.  Occurrence
+caliber unchanged (frozen, equivalent-deduction residual
+about 14,714; long tail registered, not cleared per
+family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| collect all pages incl. empty cursor, request sequence | 1 | mock IO (fetch seam sees exactly the upstream cursor) | 一致 after fix 1 |
+| repeated cursor (nonconsecutive), page/item/cursor bounds | 5 | mock IO, fail-open priority (bounds reject before another fetch) | 一致 after fix 1 |
+| page failure forwarding | 1 | mock IO | 一致 after fix 1 |
+| default 30s timeout, one deadline across timely pages | 2 | mock IO (paused-clock seam; fetch advances it by the upstream sleep) | 一致 after fix 1 |
+| web search preserves configured options / absent when disabled | 2 | pure semantic | 一致 after fix 2 |
+
+Blocked this round: none in the two files (skip count 0).
+Wiring gaps registered, not fake-wired: binding_clients
+resources/templates/tools-list callers and the spec_plan
+hosted-spec caller still enter through host/root supply;
+the production bodies below are what those callers must
+bind (root-owned supply, same register as prior rounds).
+
+Fixes (tools partition only):
+1. FAIL-OPEN: collect_paginated existed only as verbatim
+   text in body registries and assertion steps
+   (codex_mcp_catalog_plugin_test_semantics); no production
+   body enforced MAX_MCP_CATALOG_PAGES=100,
+   MAX_MCP_CATALOG_ITEMS=2,048 (codex-apps 8,192),
+   MAX_MCP_PAGINATION_CURSOR_BYTES=65,536, repeated-cursor
+   rejection or the single overall timeout (default 30s),
+   so a hostile/buggy MCP server could page a catalog
+   without bound.  New codex_mcp_pagination.ml transcribes
+   pagination.rs semantic 1:1: page limit checked before
+   fetching another page, item bound cumulative across
+   pages (saturating), oversized/repeated cursor rejected
+   before following it, page errors forwarded verbatim,
+   deadline measured once across all pages and beating a
+   late page result/error, Rust Duration Debug wording.
+2. create_web_search_tool had no production body (only
+   the spec_plan hosted gate): Disabled/None absence,
+   Cached external=false, Indexed external+indexed=true,
+   Live external=true, text-and-image content types and
+   config filters/location/context-size conversion were
+   unpinned.  Transcribed into codex_tool_spec.ml.
+
+Equivalent-deduction spot check (assert family first, per
+user direction): all 26 *_test_semantics.ml assertion-step
+bodies are present in the tools dune module list and
+referenced from codex_tools_selftest (reachable, not dead
+registries); 6,325 assert/assert_eq/assert_ne/
+assert_matches/assert_snapshot steps counted in-tree;
+sampled step text verified verbatim upstream (goal
+accounting Assert_eq "28, recorded.turn_delta" against
+ext/goal/tests/accounting.rs) and pinned reachable in the
+new selftest.  No broken wiring found, so no deduction
+rule tightening this round; the about-180 unclassified
+bucket and 30-60 assert residual stay registered as-is.
+
+Resident negative probes added: exactly-at-limit item/
+cursor/page bounds pass while one past rejects (upstream
+cases); consecutive repeated cursor rejected; mid-stream
+page failure delivers no partial catalog; deadline beats
+a late page error; codex-apps 8,192 limit wording;
+Duration Debug sub-second shapes; web search absent for
+mode None, Cached grants no external access and no
+content types without config, Indexed marks indexed
+access.  Prior probes unchanged.
+
+Selftest: codex_mcp_pagination_upstream_unit_test_selftest
+27/27, codex_stdin_approval_upstream_unit_test_selftest
+57/57, codex_network_approval_upstream_unit_test_selftest
+33/33, codex_exec_sandbox_upstream_unit_test_selftest
+25/25, codex_shell_snapshot_upstream_unit_test_selftest
+38/38, codex_shell_command_parse_upstream_unit_test_
+selftest 93/93, codex_shell_command_upstream_unit_test_
+selftest 102/102, codex_tools_upstream_unit_test_selftest
+113/113, codex_apply_patch_upstream_unit_test_selftest
+72/72, codex_tools_selftest 2204/2204 (one watch_missing
+load flake on the parallel first run, clean rerun, same
+known flake as round 15), all dune -j 2 (own build dir
+under .tmp-cache/ut12-tools).  ococ overlap: none
+(opencode has no MCP catalog pagination bounds or hosted
+web-search spec surface to reuse); registered only.
