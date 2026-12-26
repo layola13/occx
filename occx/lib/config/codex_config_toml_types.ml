@@ -101,19 +101,170 @@ let web_search_mode_to_string = function
   | Live -> "live"
 
 (* ToolsToml.web_search (config_toml.rs
-   deserialize_optional_web_search_tool_config): a bare boolean is
-   the legacy toggle and deserializes to None either way; only a
-   table is a WebSearchToolConfig. *)
-let tools_web_search_config raw =
-  match T.get_path [ "tools"; "web_search" ] raw with
-  | None | Some (T.Boolean _) -> Ok None
-  | Some (T.Table _ as table) -> Ok (Some table)
-  | Some v ->
+   deserialize_optional_web_search_tool_config over the untagged
+   WebSearchToolConfigInput, round 80): a bare boolean is the
+   legacy toggle and deserializes to None either way; a table is
+   a WebSearchToolConfig; anything else -- including a table
+   whose known fields are ill-typed or duplicated -- is the
+   untagged-enum wording, the inner error swallowed.  The
+   extractor previously mis-worded the non-table arm and
+   returned an ill-typed table unvalidated, and
+   tools_toml_of_raw silently defaulted ill-typed enabled /
+   storage values, dropped non-table sub-tables, an ill-typed
+   history and datetime storage / recent spellings, and kept
+   the first sighting of duplicated fields.  Both now decode
+   strictly in document order (unknown keys ignored, a
+   duplicate known field errors before its second value). *)
+let tools_invalid_type value expected =
+  Error
+    (Printf.sprintf "invalid type: %s, expected %s" (T.unexpected value)
+       expected)
+
+let tools_unknown_variant value variants =
+  Error
+    (Printf.sprintf "unknown variant `%s`, expected %s" value
+       (match variants with
+       | [ one ] -> Printf.sprintf "`%s`" one
+       | [ first; second ] ->
+           Printf.sprintf "`%s` or `%s`" first second
+       | many ->
+           "one of "
+           ^ String.concat ", " (List.map (Printf.sprintf "`%s`") many)))
+
+let tools_string_of_value = function
+  | T.String s -> Some s
+  | T.Datetime (s, _) -> Some s
+  | _ -> None
+
+let tools_decode_bool = function
+  | T.Boolean b -> Ok b
+  | v -> tools_invalid_type v "a boolean"
+
+let tools_decode_string value =
+  match tools_string_of_value value with
+  | Some s -> Ok s
+  | None -> tools_invalid_type value "a string"
+
+let tools_decode_enum name variants value =
+  match tools_string_of_value value with
+  | Some s ->
+      if List.mem s variants then Ok s
+      else tools_unknown_variant s variants
+  | None -> tools_invalid_type value ("enum " ^ name)
+
+(* Plain struct walk over [entries]: known fields decode in
+   document order through [handlers], unknown keys are ignored
+   without decoding, a duplicate known field errors before its
+   second value decodes. *)
+let tools_decode_struct struct_name initial handlers value =
+  match value with
+  | T.Table entries ->
+      let rec go seen acc = function
+        | [] -> Ok acc
+        | (k, v) :: rest -> (
+            match List.assoc_opt k handlers with
+            | None -> go seen acc rest
+            | Some handler ->
+                if List.mem k seen then
+                  Error (Printf.sprintf "duplicate field `%s`" k)
+                else (
+                  match handler acc v with
+                  | Ok acc -> go (k :: seen) acc rest
+                  | Error _ as e -> e))
+      in
+      go [] initial entries
+  | v -> tools_invalid_type v ("struct " ^ struct_name)
+
+let tools_opt_field decode apply acc value =
+  match decode value with
+  | Ok decoded -> Ok (apply acc (Some decoded))
+  | Error _ as e -> e
+
+let tools_decode_web_search_location value =
+  tools_decode_struct "WebSearchLocation" ()
+    [
+      ("country", tools_opt_field tools_decode_string (fun () _ -> ()));
+      ("region", tools_opt_field tools_decode_string (fun () _ -> ()));
+      ("city", tools_opt_field tools_decode_string (fun () _ -> ()));
+      ("timezone", tools_opt_field tools_decode_string (fun () _ -> ()));
+    ]
+    value
+
+let tools_decode_string_list = function
+  | T.Array items ->
+      let rec go = function
+        | [] -> Ok ()
+        | item :: rest -> (
+            match tools_decode_string item with
+            | Ok _ -> go rest
+            | Error _ as e -> e)
+      in
+      go items
+  | v -> tools_invalid_type v "a sequence"
+
+(* The validated raw web_search table, or None for the legacy
+   boolean; every other shape is the untagged wording. *)
+let tools_decode_web_search_input value =
+  match value with
+  | T.Boolean _ -> Ok None
+  | T.Table _ -> (
+      match
+        tools_decode_struct "WebSearchToolConfig" ()
+          [
+            ( "context_size",
+              tools_opt_field
+                (tools_decode_enum "WebSearchContextSize"
+                   [ "low"; "medium"; "high" ])
+                (fun () _ -> ()) );
+            ( "allowed_domains",
+              tools_opt_field tools_decode_string_list (fun () _ -> ())
+            );
+            ( "location",
+              tools_opt_field tools_decode_web_search_location
+                (fun () _ -> ()) );
+          ]
+          value
+      with
+      | Ok () -> Ok (Some value)
+      | Error _ ->
+          Error
+            "data did not match any variant of untagged enum \
+             WebSearchToolConfigInput")
+  | _ ->
       Error
-        (Printf.sprintf
-           "invalid type: %s, expected a boolean or struct \
-            WebSearchToolConfig"
-           (T.unexpected v))
+        "data did not match any variant of untagged enum \
+         WebSearchToolConfigInput"
+
+(* The single [tools] sighting of a raw root table: a second
+   sighting is duplicate-field before its value decodes. *)
+let tools_root_table raw =
+  match raw with
+  | T.Table entries -> (
+      match
+        List.filter_map
+          (fun (k, v) -> if k = "tools" then Some v else None)
+          entries
+      with
+      | [] -> Ok None
+      | [ table ] -> Ok (Some table)
+      | _ :: _ :: _ -> Error "duplicate field `tools`")
+  | v -> tools_invalid_type v "struct ConfigToml"
+
+let tools_web_search_config raw =
+  match tools_root_table raw with
+  | Error _ as e -> e
+  | Ok None -> Ok None
+  | Ok (Some tools) -> (
+      match
+        tools_decode_struct "ToolsToml" None
+          [
+            ( "web_search",
+              fun _acc v -> tools_decode_web_search_input v );
+          ]
+          tools
+      with
+      | Ok web_search -> Ok web_search
+      | Error _ as e -> e)
 
 (* ToolsToml typed view (config_toml.rs ToolsToml +
    ExperimentalRequestUserInput/UpdatePlanToolConfig/
@@ -131,52 +282,80 @@ type tools_toml = {
   notes : (bool option * string option) option;
 }
 
+let tools_decode_enabled_struct struct_name default_enabled value =
+  tools_decode_struct struct_name default_enabled
+    [ ("enabled", fun _acc v -> tools_decode_bool v) ]
+    value
+
 let tools_toml_of_raw raw =
-  match tools_web_search_config raw with
-  | Error e -> Error e
-  | Ok web_search ->
-      let table key =
-        match T.get_path [ "tools"; key ] raw with
-        | Some (T.Table _ as t) -> Some t
-        | _ -> None
-      in
-      let enabled_default key default =
-        match table key with
-        | None -> None
-        | Some t -> (
-            match T.get "enabled" t with
-            | Some (T.Boolean b) -> Some b
-            | _ -> Some default)
-      in
-      Ok
-        {
-          web_search;
-          experimental_request_user_input =
-            enabled_default "experimental_request_user_input" true;
-          update_plan = enabled_default "update_plan" false;
-          image_generation_storage =
-            (match table "image_generation" with
-            | None -> None
-            | Some t -> (
-                match T.get "storage" t with
-                | Some (T.String storage) -> Some storage
-                | _ -> Some "codex_home"));
-          history =
-            (match T.get_path [ "tools"; "history" ] raw with
-            | Some (T.Boolean b) -> Some b
-            | _ -> None);
-          notes =
-            (match table "notes" with
-            | None -> None
-            | Some t ->
-                Some
-                  ( (match T.get "enabled" t with
-                    | Some (T.Boolean b) -> Some b
-                    | _ -> None),
-                    match T.get "recent" t with
-                    | Some (T.String recent) -> Some recent
-                    | _ -> None ));
-        }
+  let empty =
+    {
+      web_search = None;
+      experimental_request_user_input = None;
+      update_plan = None;
+      image_generation_storage = None;
+      history = None;
+      notes = None;
+    }
+  in
+  match tools_root_table raw with
+  | Error _ as e -> e
+  | Ok None -> Ok empty
+  | Ok (Some tools) ->
+      tools_decode_struct "ToolsToml" empty
+        [
+          ( "web_search",
+            fun acc v ->
+              match tools_decode_web_search_input v with
+              | Ok web_search -> Ok { acc with web_search }
+              | Error _ as e -> e );
+          ( "experimental_request_user_input",
+            tools_opt_field
+              (tools_decode_enabled_struct
+                 "ExperimentalRequestUserInput" true)
+              (fun acc v ->
+                { acc with experimental_request_user_input = v }) );
+          ( "update_plan",
+            tools_opt_field
+              (tools_decode_enabled_struct "UpdatePlanToolConfig" false)
+              (fun acc v -> { acc with update_plan = v }) );
+          ( "image_generation",
+            tools_opt_field
+              (fun value ->
+                tools_decode_struct "ImageGenerationToolConfig"
+                  "codex_home"
+                  [
+                    ( "storage",
+                      fun _acc v ->
+                        tools_decode_enum "ImageGenerationStorage"
+                          [ "codex_home"; "workspace" ] v );
+                  ]
+                  value)
+              (fun acc v -> { acc with image_generation_storage = v })
+          );
+          ( "history",
+            tools_opt_field tools_decode_bool (fun acc v ->
+                { acc with history = v }) );
+          ( "notes",
+            tools_opt_field
+              (fun value ->
+                tools_decode_struct "NotesToolConfig" (None, None)
+                  [
+                    ( "enabled",
+                      tools_opt_field tools_decode_bool
+                        (fun (_enabled, recent) enabled ->
+                          (enabled, recent)) );
+                    ( "recent",
+                      tools_opt_field
+                        (tools_decode_enum "RecentNotes"
+                           [ "none"; "names"; "content" ])
+                        (fun (enabled, _recent) recent ->
+                          (enabled, recent)) );
+                  ]
+                  value)
+              (fun acc v -> { acc with notes = v }) );
+        ]
+        tools
 
 (* upstream WebSearchMode::restrict_to *)
 let web_search_restrict_to a b =
@@ -5042,7 +5221,8 @@ let validate_field root (key, value) =
 
 (* Duplicated cluster fields at the ConfigToml root (round 79:
    the nested config-TOML structs plus projects /
-   forced_chatgpt_workspace_id) are duplicate-field errors
+   forced_chatgpt_workspace_id; round 80: tools / audio /
+   realtime) are duplicate-field errors
    before the second value decodes, as serde's generated
    visitor does; previously both sightings were checked and
    extraction kept the first.  An ill-typed first sighting
@@ -5060,6 +5240,9 @@ let nested_config_root_fields =
     "responses";
     "projects";
     "forced_chatgpt_workspace_id";
+    "tools";
+    "audio";
+    "realtime";
   ]
 
 let validate_fields_in_document_order root entries =

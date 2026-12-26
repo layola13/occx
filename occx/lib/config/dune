@@ -117,7 +117,8 @@
   codex_config_policy_realtime_enums_toml
   codex_config_hook_network_thread_store_toml
   codex_config_requirements_enums_toml
-  codex_config_nested_config_toml)
+  codex_config_nested_config_toml
+  codex_config_realtime_tools_toml)
  (libraries unix str))
 
 (test

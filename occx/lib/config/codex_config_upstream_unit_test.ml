@@ -184,12 +184,12 @@ let () =
             }
      && Ty.tools_web_search_config (parse "[tools]\nweb_search = 'x'\n")
         = Error
-            "invalid type: string \"x\", expected a boolean or struct \
-             WebSearchToolConfig"
+            "data did not match any variant of untagged enum \
+             WebSearchToolConfigInput"
      && Ty.tools_web_search_config (parse "[tools]\nweb_search = 1\n")
         = Error
-            "invalid type: integer `1`, expected a boolean or struct \
-             WebSearchToolConfig");
+            "data did not match any variant of untagged enum \
+             WebSearchToolConfigInput");
   check "tools_experimental_request_user_input_defaults_to_enabled"
     (decode_ok "[tools.experimental_request_user_input]\n"
     && (match

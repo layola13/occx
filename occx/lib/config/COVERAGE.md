@@ -10773,3 +10773,101 @@ none is invented here; duplicated ConfigToml root fields
 outside this cluster keep their existing checked-twice /
 first-wins extraction behaviour pending their own pins;
 schemars shapes stay with the schema track.
+
+## Completeness deepening round 80 (2026-12-26)
+
+Registry unchanged this round (unit-surface files' check
+names untouched; counts from the test run below): the six
+unit-surface files register 640 check names, all unique
+(upstream 147, requirements 160, loader 92, misc 135, cloud
+59, model-provider 47); remaining unregistered 0, blocked
+0.  Three new config_test check names (360 total).  One new
+semantic file (codex_config_realtime_tools_toml.ml, 571
+lines).
+
+Cluster: config/src/config_toml.rs MicrophoneChannels /
+RealtimeAudioConfig / RealtimeConfig / RealtimeToml /
+RealtimeAudioToml / ToolsToml / NotesToolConfig /
+ExperimentalRequestUserInput / UpdatePlanToolConfig /
+ImageGenerationToolConfig / WebSearchToolConfigInput plus
+protocol/src/config_types.rs WebSearchLocation /
+WebSearchToolConfig typed serde surface (previously only
+the generic field-check table, the flattened profile-side
+ToolsToml bodies of round 63 and the hand-rolled tools
+extractor).  Exact pins in three new checks (~150
+assertion arms: MicrophoneChannels untagged NonZeroU16
+edges 1/65535/0/negative/65536/float/string/datetime/
+boolean/table/list-with-ill-typed-element, as_slice,
+untagged encode, derived Debug; empty tables decode to
+the derived defaults; full realtime/audio/tools tables
+incl. datetime string and enum spellings; RealtimeConfig
+missing-field arms in declaration order with
+present-field errors first (its fields carry no serde
+default despite the derived Default); unknown keys
+ignored repeated and ill-typed at every struct;
+duplicated known fields at every struct incl. the
+type/voice deserialize spellings; non-table struct
+wording for all nine structs; legacy boolean web_search
+decoding to None either way and the untagged
+WebSearchToolConfigInput wording swallowing inner
+context_size/allowed_domains/location/duplicate errors;
+materialized sub-struct defaults (enabled true/false,
+storage codex_home) with no invented Default for the
+three sub-structs; WebSearchLocation/WebSearchToolConfig
+merge overlay-wins with recursive location; encode
+declaration order with None skipping, voice
+skip_serializing and the legacy boolean never
+re-emitted, decode/encode round-trips; derived Debug for
+every struct; wiring through Ty.decode for the valid
+full cluster document, per-field path + message pins,
+duplicated tools/audio/realtime root fields before the
+second value decodes with ill-typed-first precedence,
+and extractor strictness below).
+
+Production fixes from the deepened pins:
+tools_web_search_config reported a non-bool non-table
+web_search as "invalid type: ..., expected a boolean or
+struct WebSearchToolConfig" instead of the untagged
+WebSearchToolConfigInput wording, returned an ill-typed
+web_search table unvalidated, and kept the first
+sighting of duplicated tools / web_search fields;
+tools_toml_of_raw silently defaulted an ill-typed
+enabled / storage, dropped a non-table sub-table, an
+ill-typed history and datetime storage / recent
+spellings, and kept the first sighting of duplicated
+fields at every level; and duplicated tools / audio /
+realtime fields at the ConfigToml root were checked
+twice and extracted first-wins instead of
+duplicate-field.  The typed decode/encode/Debug/Default/
+as_slice/merge bodies had no exact struct-level bodies;
+all added in the new file with upstream semantics,
+reusing the round-63 profile-side WebSearchLocation /
+WebSearchToolConfig / NotesToolConfig types and
+decoders, the round-75 ImageGenerationStorage /
+RecentNotes / WebSearchContextSize bodies and the
+round-76 realtime enum bodies.  Two config_test and two
+upstream-unit expectations updated to the untagged
+wording (check names and counts unchanged).
+
+ococ overlap registration (registration only, no
+linking): ococ has no realtime / audio / tools
+config-TOML struct surface.  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2,
+separate build dir): config_test 360, upstream 147 (146
+consistent / 1 drift / 0 blocked), requirements 160/160,
+loader 92/92, misc 135/135, cloud 59/59, model-provider
+47/47, sandbox surface 56.  Remaining: 0 unregistered,
+0 blocked.  Long tail, honestly: RealtimeAudioConfig
+derives no serde upstream so no decode/encode body is
+invented; the core consumer's RealtimeToml ->
+RealtimeConfig resolution over the defaults and its
+RealtimeAudioToml -> RealtimeAudioConfig field copy
+stay with the consumer; From<WebSearchToolConfig> for
+WebSearchConfig and the WebSearchFilters /
+WebSearchUserLocation cluster stay for their own pin;
+duplicated ConfigToml root fields outside the pinned
+clusters keep their existing checked-twice / first-wins
+extraction behaviour pending their own pins; schemars
+shapes stay with the schema track.

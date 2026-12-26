@@ -5821,15 +5821,15 @@ all "inv" (fun src -> err src = gateway_err)
          | Ok v ->
              Ty.tools_web_search_config v
              = Error
-                 "invalid type: floating point `1.5`, expected a boolean \
-                  or struct WebSearchToolConfig"
+                 "data did not match any variant of untagged enum \
+                  WebSearchToolConfigInput"
          | Error _ -> false)
      && (match T.parse "[tools]\nweb_search = []\n" with
          | Ok v ->
              Ty.tools_web_search_config v
              = Error
-                 "invalid type: sequence, expected a boolean or struct \
-                  WebSearchToolConfig"
+                 "data did not match any variant of untagged enum \
+                  WebSearchToolConfigInput"
          | Error _ -> false)
      (* config.toml decoder spelling (6) *)
      && List.for_all
@@ -22877,6 +22877,989 @@ all "inv" (fun src -> err src = gateway_err)
          with
          | Error _ -> true
          | Ok _ -> false));
+
+  check "round80 realtime audio structs decode wording"
+    (let module R = Codex_config.Codex_config_realtime_tools_toml in
+     let module P = Codex_config.Codex_config_policy_realtime_enums_toml in
+     let table entries = T.Table entries in
+     let mic_err =
+       Error
+         "data did not match any variant of untagged enum \
+          MicrophoneChannels"
+     in
+     (* MicrophoneChannels untagged NonZeroU16 arms *)
+     R.decode_microphone_channels (T.Integer 1L)
+     = Ok (R.Single_channel 1L)
+     && R.decode_microphone_channels (T.Integer 65535L)
+        = Ok (R.Single_channel 65535L)
+     && R.decode_microphone_channels (T.Array [])
+        = Ok (R.Multiple_channels [])
+     && R.decode_microphone_channels
+          (T.Array [ T.Integer 2L; T.Integer 65535L ])
+        = Ok (R.Multiple_channels [ 2L; 65535L ])
+     && R.decode_microphone_channels (T.Integer 0L) = mic_err
+     && R.decode_microphone_channels (T.Integer (-1L)) = mic_err
+     && R.decode_microphone_channels (T.Integer 65536L) = mic_err
+     && R.decode_microphone_channels (T.Float 1.0) = mic_err
+     && R.decode_microphone_channels (T.String "1") = mic_err
+     && R.decode_microphone_channels
+          (T.Datetime ("2026-01-02", T.Local_date))
+        = mic_err
+     && R.decode_microphone_channels (T.Boolean true) = mic_err
+     && R.decode_microphone_channels (table []) = mic_err
+     && R.decode_microphone_channels
+          (T.Array [ T.Integer 1L; T.Integer 0L ])
+        = mic_err
+     && R.decode_microphone_channels
+          (T.Array [ T.Integer 65536L ])
+        = mic_err
+     && R.decode_microphone_channels (T.Array [ T.String "1" ])
+        = mic_err
+     && R.microphone_channels_as_slice (R.Single_channel 3L) = [ 3L ]
+     && R.microphone_channels_as_slice (R.Multiple_channels [ 1L; 2L ])
+        = [ 1L; 2L ]
+     && R.microphone_channels_as_slice (R.Multiple_channels []) = []
+     && R.encode_microphone_channels (R.Single_channel 3L)
+        = T.Integer 3L
+     && R.encode_microphone_channels (R.Multiple_channels [ 1L; 2L ])
+        = T.Array [ T.Integer 1L; T.Integer 2L ]
+     && R.microphone_channels_debug (R.Single_channel 3L) = "Single(3)"
+     && R.microphone_channels_debug (R.Multiple_channels [ 1L; 2L ])
+        = "Multiple([1, 2])"
+     && R.microphone_channels_debug (R.Multiple_channels [])
+        = "Multiple([])"
+     (* empty tables decode to the derived defaults *)
+     && R.decode_realtime_toml (table []) = Ok R.default_realtime_toml
+     && R.decode_realtime_audio_toml (table [])
+        = Ok R.default_realtime_audio_toml
+     && R.default_realtime_config
+        = {
+            R.rc_version = P.V2;
+            rc_session_type = P.Conversational;
+            rc_transport = P.Web_rtc;
+          }
+     && R.default_realtime_audio_config
+        = {
+            R.rac_microphone_channel = None;
+            rac_microphone = None;
+            rac_speaker = None;
+          }
+     (* full tables, datetime string spellings *)
+     && R.decode_realtime_toml
+          (table
+             [
+               ("version", T.String "v3");
+               ("type", T.String "transcription");
+               ("transport", T.String "websocket");
+               ("voice", T.Datetime ("2026-01-02", T.Local_date));
+             ])
+        = Ok
+            {
+              R.rt_version = Some P.V3;
+              rt_session_type = Some P.Transcription;
+              rt_transport = Some P.Websocket;
+              rt_legacy_voice = Some "2026-01-02";
+            }
+     && R.decode_realtime_audio_toml
+          (table
+             [
+               ( "microphone_channel",
+                 T.Array [ T.Integer 1L; T.Integer 2L ] );
+               ("microphone", T.String "mic");
+               ("speaker", T.Datetime ("2026-01-02", T.Local_date));
+             ])
+        = Ok
+            {
+              R.rat_microphone_channel =
+                Some (R.Multiple_channels [ 1L; 2L ]);
+              rat_microphone = Some "mic";
+              rat_speaker = Some "2026-01-02";
+            }
+     && R.decode_realtime_audio_toml
+          (table [ ("microphone_channel", T.Integer 4L) ])
+        = Ok
+            {
+              R.default_realtime_audio_toml with
+              rat_microphone_channel = Some (R.Single_channel 4L);
+            }
+     (* RealtimeConfig requires every field, declaration order *)
+     && R.decode_realtime_config
+          (table
+             [
+               ("version", T.String "v1");
+               ("type", T.String "conversational");
+               ("transport", T.String "webrtc");
+             ])
+        = Ok
+            {
+              R.rc_version = P.V1;
+              rc_session_type = P.Conversational;
+              rc_transport = P.Web_rtc;
+            }
+     && R.decode_realtime_config (table [])
+        = Error "missing field `version`"
+     && R.decode_realtime_config
+          (table [ ("version", T.String "v1") ])
+        = Error "missing field `type`"
+     && R.decode_realtime_config
+          (table
+             [
+               ("transport", T.String "webrtc");
+               ("version", T.String "v1");
+             ])
+        = Error "missing field `type`"
+     && R.decode_realtime_config
+          (table
+             [
+               ("version", T.String "v1");
+               ("type", T.String "conversational");
+             ])
+        = Error "missing field `transport`"
+     (* present-field errors beat missing-field *)
+     && R.decode_realtime_config
+          (table [ ("version", T.String "v9") ])
+        = Error
+            "unknown variant `v9`, expected one of `v1`, `v2`, `v3`"
+     && R.decode_realtime_config (table [ ("type", T.Integer 1L) ])
+        = Error
+            "invalid type: integer `1`, expected enum RealtimeWsMode"
+     (* unknown keys ignored repeated and ill-typed *)
+     && R.decode_realtime_toml
+          (table
+             [
+               ("bogus", T.Integer 1L);
+               ("bogus", table [ ("x", T.Boolean true) ]);
+               ("version", T.String "v1");
+             ])
+        = Ok { R.default_realtime_toml with rt_version = Some P.V1 }
+     && R.decode_realtime_config
+          (table
+             [
+               ("bogus", T.Integer 1L);
+               ("version", T.String "v2");
+               ("type", T.String "conversational");
+               ("transport", T.String "websocket");
+             ])
+        = Ok
+            {
+              R.rc_version = P.V2;
+              rc_session_type = P.Conversational;
+              rc_transport = P.Websocket;
+            }
+     (* duplicated known fields, deserialize spellings *)
+     && R.decode_realtime_toml
+          (table
+             [
+               ("type", T.String "conversational");
+               ("type", T.String "transcription");
+             ])
+        = Error "duplicate field `type`"
+     && R.decode_realtime_toml
+          (table
+             [ ("voice", T.String "a"); ("voice", T.String "b") ])
+        = Error "duplicate field `voice`"
+     && R.decode_realtime_toml
+          (table
+             [
+               ("version", T.String "v1");
+               ("version", T.String "bogus");
+             ])
+        = Error "duplicate field `version`"
+     && R.decode_realtime_toml
+          (table
+             [
+               ("version", T.String "bogus");
+               ("version", T.String "v1");
+             ])
+        = Error
+            "unknown variant `bogus`, expected one of `v1`, `v2`, `v3`"
+     && R.decode_realtime_audio_toml
+          (table
+             [
+               ("microphone", T.String "a");
+               ("microphone", T.Integer 1L);
+             ])
+        = Error "duplicate field `microphone`"
+     (* ill-typed known fields *)
+     && R.decode_realtime_toml (table [ ("voice", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a string"
+     && R.decode_realtime_toml
+          (table [ ("transport", T.Datetime ("webrtc", T.Local_date)) ])
+        = Ok
+            { R.default_realtime_toml with rt_transport = Some P.Web_rtc }
+     && R.decode_realtime_toml
+          (table [ ("transport", T.Datetime ("bogus", T.Local_date)) ])
+        = Error
+            "unknown variant `bogus`, expected `webrtc` or `websocket`"
+     && R.decode_realtime_audio_toml
+          (table [ ("microphone_channel", T.Integer 0L) ])
+        = mic_err
+     && R.decode_realtime_audio_toml
+          (table [ ("speaker", T.Boolean true) ])
+        = Error "invalid type: boolean `true`, expected a string"
+     (* non-table struct wording *)
+     && R.decode_realtime_toml (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct RealtimeToml"
+     && R.decode_realtime_audio_toml (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected struct \
+             RealtimeAudioToml"
+     && R.decode_realtime_config (T.Boolean false)
+        = Error
+            "invalid type: boolean `false`, expected struct \
+             RealtimeConfig"
+     (* encode: declaration order, None skipping, voice skipped *)
+     && R.encode_realtime_toml R.default_realtime_toml = table []
+     && R.encode_realtime_toml
+          {
+            R.rt_version = Some P.V3;
+            rt_session_type = Some P.Transcription;
+            rt_transport = Some P.Websocket;
+            rt_legacy_voice = Some "legacy";
+          }
+        = table
+            [
+              ("version", T.String "v3");
+              ("type", T.String "transcription");
+              ("transport", T.String "websocket");
+            ]
+     && R.encode_realtime_config R.default_realtime_config
+        = table
+            [
+              ("version", T.String "v2");
+              ("type", T.String "conversational");
+              ("transport", T.String "webrtc");
+            ]
+     && R.encode_realtime_audio_toml
+          {
+            R.rat_microphone_channel = Some (R.Single_channel 2L);
+            rat_microphone = None;
+            rat_speaker = Some "spk";
+          }
+        = table
+            [
+              ("microphone_channel", T.Integer 2L);
+              ("speaker", T.String "spk");
+            ]
+     (* decode/encode round-trips *)
+     && (match
+           R.decode_realtime_toml
+             (table
+                [
+                  ("transport", T.String "websocket");
+                  ("version", T.String "v1");
+                ])
+         with
+        | Ok decoded ->
+            R.encode_realtime_toml decoded
+            = table
+                [
+                  ("version", T.String "v1");
+                  ("transport", T.String "websocket");
+                ]
+        | Error _ -> false)
+     (* derived Debug *)
+     && R.realtime_toml_debug R.default_realtime_toml
+        = "RealtimeToml { version: None, session_type: None, \
+           transport: None, legacy_voice: None }"
+     && R.realtime_toml_debug
+          {
+            R.rt_version = Some P.V3;
+            rt_session_type = Some P.Transcription;
+            rt_transport = Some P.Websocket;
+            rt_legacy_voice = Some "v";
+          }
+        = "RealtimeToml { version: Some(V3), session_type: \
+           Some(Transcription), transport: Some(Websocket), \
+           legacy_voice: Some(\"v\") }"
+     && R.realtime_config_debug R.default_realtime_config
+        = "RealtimeConfig { version: V2, session_type: \
+           Conversational, transport: WebRtc }"
+     && R.realtime_audio_toml_debug
+          {
+            R.rat_microphone_channel =
+              Some (R.Multiple_channels [ 1L; 2L ]);
+            rat_microphone = Some "mic";
+            rat_speaker = None;
+          }
+        = "RealtimeAudioToml { microphone_channel: \
+           Some(Multiple([1, 2])), microphone: Some(\"mic\"), \
+           speaker: None }"
+     && R.realtime_audio_config_debug
+          {
+            R.rac_microphone_channel = Some (R.Single_channel 1L);
+            rac_microphone = None;
+            rac_speaker = Some "spk";
+          }
+        = "RealtimeAudioConfig { microphone_channel: \
+           Some(Single(1)), microphone: None, speaker: Some(\"spk\") }");
+
+  check "round80 tools structs decode merge encode debug"
+    (let module R = Codex_config.Codex_config_realtime_tools_toml in
+     let module E = Codex_config.Codex_config_tui_tools_enums_toml in
+     let table entries = T.Table entries in
+     let untagged =
+       Error
+         "data did not match any variant of untagged enum \
+          WebSearchToolConfigInput"
+     in
+     (* empty tables and materialized serde defaults *)
+     R.decode_tools_toml (table []) = Ok R.default_tools_toml
+     && R.decode_experimental_request_user_input (table [])
+        = Ok { R.erui_enabled = true }
+     && R.decode_update_plan_tool_config (table [])
+        = Ok { R.uptc_enabled = false }
+     && R.decode_image_generation_tool_config (table [])
+        = Ok { R.igtc_storage = E.Storage_codex_home }
+     && R.decode_notes_tool_config (table [])
+        = Ok R.default_notes_tool_config
+     && R.decode_web_search_tool_config (table [])
+        = Ok R.default_web_search_tool_config
+     && R.decode_web_search_location (table [])
+        = Ok R.default_web_search_location
+     (* full ToolsToml table *)
+     && R.decode_tools_toml
+          (table
+             [
+               ( "web_search",
+                 table
+                   [
+                     ("context_size", T.String "high");
+                     ( "allowed_domains",
+                       T.Array
+                         [
+                           T.String "example.com";
+                           T.Datetime ("2026-01-02", T.Local_date);
+                         ] );
+                     ( "location",
+                       table
+                         [
+                           ("country", T.String "US");
+                           ("timezone", T.String "UTC");
+                         ] );
+                   ] );
+               ( "experimental_request_user_input",
+                 table [ ("enabled", T.Boolean false) ] );
+               ("update_plan", table []);
+               ( "image_generation",
+                 table [ ("storage", T.String "workspace") ] );
+               ("history", T.Boolean true);
+               ( "notes",
+                 table
+                   [
+                     ("enabled", T.Boolean true);
+                     ("recent", T.String "content");
+                   ] );
+             ])
+        = Ok
+            {
+              R.tt_web_search =
+                Some
+                  {
+                    R.ws_context_size = Some Prof.Context_high;
+                    ws_allowed_domains =
+                      Some [ "example.com"; "2026-01-02" ];
+                    ws_location =
+                      Some
+                        {
+                          R.location_country = Some "US";
+                          location_region = None;
+                          location_city = None;
+                          location_timezone = Some "UTC";
+                        };
+                  };
+              tt_experimental_request_user_input =
+                Some { R.erui_enabled = false };
+              tt_update_plan = Some { R.uptc_enabled = false };
+              tt_image_generation =
+                Some { R.igtc_storage = E.Storage_workspace };
+              tt_history = Some true;
+              tt_notes =
+                Some
+                  {
+                    R.notes_enabled = Some true;
+                    notes_recent = Some Prof.Recent_content;
+                  };
+            }
+     (* legacy boolean web_search is None either way *)
+     && R.decode_tools_toml (table [ ("web_search", T.Boolean true) ])
+        = Ok R.default_tools_toml
+     && R.decode_tools_toml (table [ ("web_search", T.Boolean false) ])
+        = Ok R.default_tools_toml
+     && R.decode_web_search_tool_input (T.Boolean true) = Ok None
+     && R.decode_web_search_tool_input (T.Boolean false) = Ok None
+     (* untagged wording swallows inner errors *)
+     && R.decode_web_search_tool_input (T.String "x") = untagged
+     && R.decode_web_search_tool_input (T.Integer 1L) = untagged
+     && R.decode_web_search_tool_input (T.Array []) = untagged
+     && R.decode_web_search_tool_input
+          (T.Datetime ("2026-01-02", T.Local_date))
+        = untagged
+     && R.decode_web_search_tool_input
+          (table [ ("context_size", T.String "huge") ])
+        = untagged
+     && R.decode_web_search_tool_input
+          (table [ ("allowed_domains", T.Array [ T.Integer 1L ]) ])
+        = untagged
+     && R.decode_web_search_tool_input
+          (table
+             [
+               ( "location",
+                 table [ ("country", T.Integer 1L) ] );
+             ])
+        = untagged
+     && R.decode_web_search_tool_input
+          (table
+             [
+               ("context_size", T.String "low");
+               ("context_size", T.String "high");
+             ])
+        = untagged
+     && R.decode_tools_toml (table [ ("web_search", T.Integer 1L) ])
+        = untagged
+     (* unknown keys ignored repeated and ill-typed, every level *)
+     && R.decode_tools_toml
+          (table
+             [
+               ("bogus", T.Integer 1L);
+               ("bogus", T.String "x");
+               ("history", T.Boolean false);
+             ])
+        = Ok { R.default_tools_toml with tt_history = Some false }
+     && R.decode_web_search_tool_input
+          (table [ ("bogus", T.Integer 1L); ("bogus", T.Boolean true) ])
+        = Ok (Some R.default_web_search_tool_config)
+     && R.decode_notes_tool_config
+          (table [ ("bogus", T.Integer 1L) ])
+        = Ok R.default_notes_tool_config
+     && R.decode_experimental_request_user_input
+          (table [ ("bogus", T.Integer 1L) ])
+        = Ok { R.erui_enabled = true }
+     (* duplicated known fields at every struct *)
+     && R.decode_tools_toml
+          (table
+             [
+               ("history", T.Boolean true);
+               ("history", T.Boolean false);
+             ])
+        = Error "duplicate field `history`"
+     && R.decode_tools_toml
+          (table
+             [
+               ("web_search", T.Boolean true);
+               ("web_search", table []);
+             ])
+        = Error "duplicate field `web_search`"
+     && R.decode_tools_toml
+          (table
+             [
+               ("notes", table []);
+               ("notes", T.Integer 1L);
+             ])
+        = Error "duplicate field `notes`"
+     && R.decode_experimental_request_user_input
+          (table
+             [
+               ("enabled", T.Boolean true);
+               ("enabled", T.String "x");
+             ])
+        = Error "duplicate field `enabled`"
+     && R.decode_image_generation_tool_config
+          (table
+             [
+               ("storage", T.String "workspace");
+               ("storage", T.String "codex_home");
+             ])
+        = Error "duplicate field `storage`"
+     && R.decode_notes_tool_config
+          (table
+             [
+               ("recent", T.String "names");
+               ("recent", T.String "content");
+             ])
+        = Error "duplicate field `recent`"
+     (* ill-typed first sighting errors first *)
+     && R.decode_tools_toml
+          (table
+             [
+               ("history", T.String "yes");
+               ("history", T.Boolean true);
+             ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     (* ill-typed known fields and enum wordings *)
+     && R.decode_update_plan_tool_config
+          (table [ ("enabled", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a boolean"
+     && R.decode_image_generation_tool_config
+          (table [ ("storage", T.String "tmp") ])
+        = Error
+            "unknown variant `tmp`, expected `codex_home` or \
+             `workspace`"
+     && R.decode_image_generation_tool_config
+          (table [ ("storage", T.Integer 1L) ])
+        = Error
+            "invalid type: integer `1`, expected enum \
+             ImageGenerationStorage"
+     && R.decode_image_generation_tool_config
+          (table
+             [ ("storage", T.Datetime ("workspace", T.Local_date)) ])
+        = Ok { R.igtc_storage = E.Storage_workspace }
+     && R.decode_notes_tool_config
+          (table [ ("recent", T.String "all") ])
+        = Error
+            "unknown variant `all`, expected one of `none`, `names`, \
+             `content`"
+     && R.decode_notes_tool_config
+          (table [ ("recent", T.Boolean true) ])
+        = Error
+            "invalid type: boolean `true`, expected enum RecentNotes"
+     && R.decode_tools_toml (table [ ("history", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected a boolean"
+     (* non-table struct wording *)
+     && R.decode_tools_toml (T.Boolean true)
+        = Error "invalid type: boolean `true`, expected struct ToolsToml"
+     && R.decode_experimental_request_user_input (T.Boolean true)
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             ExperimentalRequestUserInput"
+     && R.decode_update_plan_tool_config (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct \
+             UpdatePlanToolConfig"
+     && R.decode_image_generation_tool_config (T.Integer 1L)
+        = Error
+            "invalid type: integer `1`, expected struct \
+             ImageGenerationToolConfig"
+     && R.decode_notes_tool_config (T.Array [])
+        = Error "invalid type: sequence, expected struct NotesToolConfig"
+     && R.decode_tools_toml (table [ ("notes", T.Boolean true) ])
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             NotesToolConfig"
+     (* merge: overlay wins, location recursive *)
+     && R.web_search_location_merge
+          {
+            R.location_country = Some "US";
+            location_region = Some "CA";
+            location_city = None;
+            location_timezone = Some "UTC";
+          }
+          {
+            R.location_country = None;
+            location_region = Some "NY";
+            location_city = Some "NYC";
+            location_timezone = None;
+          }
+        = {
+            R.location_country = Some "US";
+            location_region = Some "NY";
+            location_city = Some "NYC";
+            location_timezone = Some "UTC";
+          }
+     && R.web_search_tool_config_merge
+          {
+            R.ws_context_size = Some Prof.Context_low;
+            ws_allowed_domains = Some [ "a.example" ];
+            ws_location =
+              Some
+                {
+                  R.default_web_search_location with
+                  location_country = Some "US";
+                };
+          }
+          {
+            R.ws_context_size = None;
+            ws_allowed_domains = Some [ "b.example" ];
+            ws_location =
+              Some
+                {
+                  R.default_web_search_location with
+                  location_city = Some "SF";
+                };
+          }
+        = {
+            R.ws_context_size = Some Prof.Context_low;
+            ws_allowed_domains = Some [ "b.example" ];
+            ws_location =
+              Some
+                {
+                  R.location_country = Some "US";
+                  location_region = None;
+                  location_city = Some "SF";
+                  location_timezone = None;
+                };
+          }
+     && R.web_search_tool_config_merge R.default_web_search_tool_config
+          R.default_web_search_tool_config
+        = R.default_web_search_tool_config
+     && (R.web_search_tool_config_merge
+           {
+             R.default_web_search_tool_config with
+             ws_location = Some R.default_web_search_location;
+           }
+           R.default_web_search_tool_config)
+          .R.ws_location
+        = Some R.default_web_search_location
+     && (R.web_search_tool_config_merge
+           R.default_web_search_tool_config
+           {
+             R.default_web_search_tool_config with
+             ws_location = Some R.default_web_search_location;
+           })
+          .R.ws_location
+        = Some R.default_web_search_location
+     (* encode: declaration order, None skipping, defaults written *)
+     && R.encode_tools_toml R.default_tools_toml = table []
+     && R.encode_tools_toml
+          {
+            R.tt_web_search = Some R.default_web_search_tool_config;
+            tt_experimental_request_user_input =
+              Some { R.erui_enabled = true };
+            tt_update_plan = Some { R.uptc_enabled = false };
+            tt_image_generation =
+              Some { R.igtc_storage = E.Storage_codex_home };
+            tt_history = Some false;
+            tt_notes = Some R.default_notes_tool_config;
+          }
+        = table
+            [
+              ("web_search", table []);
+              ( "experimental_request_user_input",
+                table [ ("enabled", T.Boolean true) ] );
+              ("update_plan", table [ ("enabled", T.Boolean false) ]);
+              ( "image_generation",
+                table [ ("storage", T.String "codex_home") ] );
+              ("history", T.Boolean false);
+              ("notes", table []);
+            ]
+     && R.encode_experimental_request_user_input { R.erui_enabled = false }
+        = table [ ("enabled", T.Boolean false) ]
+     && R.encode_image_generation_tool_config
+          { R.igtc_storage = E.Storage_workspace }
+        = table [ ("storage", T.String "workspace") ]
+     (* decode/encode round-trip drops the legacy boolean *)
+     && (match
+           R.decode_tools_toml
+             (table
+                [
+                  ("web_search", T.Boolean true);
+                  ("history", T.Boolean true);
+                ])
+         with
+        | Ok decoded ->
+            R.encode_tools_toml decoded
+            = table [ ("history", T.Boolean true) ]
+        | Error _ -> false)
+     (* derived Debug *)
+     && R.tools_toml_debug R.default_tools_toml
+        = "ToolsToml { web_search: None, \
+           experimental_request_user_input: None, update_plan: None, \
+           image_generation: None, history: None, notes: None }"
+     && R.tools_toml_debug
+          {
+            R.tt_web_search = Some R.default_web_search_tool_config;
+            tt_experimental_request_user_input =
+              Some { R.erui_enabled = true };
+            tt_update_plan = Some { R.uptc_enabled = false };
+            tt_image_generation =
+              Some { R.igtc_storage = E.Storage_workspace };
+            tt_history = Some true;
+            tt_notes =
+              Some
+                {
+                  R.notes_enabled = Some false;
+                  notes_recent = Some Prof.Recent_names;
+                };
+          }
+        = "ToolsToml { web_search: Some(WebSearchToolConfig { \
+           context_size: None, allowed_domains: None, location: \
+           None }), experimental_request_user_input: \
+           Some(ExperimentalRequestUserInput { enabled: true }), \
+           update_plan: Some(UpdatePlanToolConfig { enabled: false \
+           }), image_generation: Some(ImageGenerationToolConfig { \
+           storage: Workspace }), history: Some(true), notes: \
+           Some(NotesToolConfig { enabled: Some(false), recent: \
+           Some(Names) }) }"
+     && R.experimental_request_user_input_debug { R.erui_enabled = true }
+        = "ExperimentalRequestUserInput { enabled: true }"
+     && R.update_plan_tool_config_debug { R.uptc_enabled = false }
+        = "UpdatePlanToolConfig { enabled: false }"
+     && R.image_generation_tool_config_debug
+          { R.igtc_storage = E.Storage_codex_home }
+        = "ImageGenerationToolConfig { storage: CodexHome }"
+     && R.notes_tool_config_debug R.default_notes_tool_config
+        = "NotesToolConfig { enabled: None, recent: None }"
+     && R.web_search_tool_config_debug
+          {
+            R.ws_context_size = Some Prof.Context_medium;
+            ws_allowed_domains = Some [ "example.com" ];
+            ws_location = None;
+          }
+        = "WebSearchToolConfig { context_size: Some(Medium), \
+           allowed_domains: Some([\"example.com\"]), location: None }"
+     && R.web_search_location_debug
+          {
+            R.default_web_search_location with
+            location_country = Some "US";
+          }
+        = "WebSearchLocation { country: Some(\"US\"), region: None, \
+           city: None, timezone: None }");
+
+  check "round80 realtime tools wiring extractor strictness"
+    (let table entries = T.Table entries in
+     let untagged =
+       "data did not match any variant of untagged enum \
+        WebSearchToolConfigInput"
+     in
+     (* Ty.decode accepts the valid full cluster document *)
+     (match
+        Ty.decode
+          (table
+             [
+               ( "tools",
+                 table
+                   [
+                     ("web_search", T.Boolean true);
+                     ("history", T.Boolean true);
+                     ( "notes",
+                       table [ ("recent", T.String "names") ] );
+                   ] );
+               ( "audio",
+                 table
+                   [
+                     ("microphone_channel", T.Integer 2L);
+                     ("microphone", T.String "mic");
+                   ] );
+               ( "realtime",
+                 table
+                   [
+                     ("version", T.String "v3");
+                     ("type", T.String "transcription");
+                     ("voice", T.String "legacy");
+                   ] );
+             ])
+      with
+     | Ok _ -> true
+     | Error _ -> false)
+     (* per-field path + message pins through Ty.decode *)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ( "audio",
+                    table [ ("microphone_channel", T.Integer 0L) ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "audio"; "microphone_channel" ]
+            && e.Ty.message
+               = "data did not match any variant of untagged enum \
+                  MicrophoneChannels"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ( "realtime",
+                    table [ ("voice", T.Integer 1L) ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "realtime"; "voice" ]
+            && e.Ty.message
+               = "invalid type: integer `1`, expected a string"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [ ("tools", table [ ("web_search", T.String "x") ]) ])
+         with
+        | Error e ->
+            e.Ty.path = [ "tools"; "web_search" ]
+            && e.Ty.message = untagged
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ( "tools",
+                    table
+                      [
+                        ( "image_generation",
+                          table [ ("storage", T.String "tmp") ] );
+                      ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "tools"; "image_generation"; "storage" ]
+            && e.Ty.message
+               = "unknown variant `tmp`, expected `codex_home` or \
+                  `workspace`"
+        | Ok _ -> false)
+     (* duplicated cluster root fields before the second value *)
+     && List.for_all
+          (fun key ->
+            match
+              Ty.decode
+                (table [ (key, table []); (key, T.Integer 1L) ])
+            with
+            | Error e ->
+                e.Ty.path = []
+                && e.Ty.message
+                   = Printf.sprintf "duplicate field `%s`" key
+            | Ok _ -> false)
+          [ "tools"; "audio"; "realtime" ]
+     (* ill-typed first sighting beats the duplicate *)
+     && (match
+           Ty.decode
+             (table
+                [
+                  ("tools", table [ ("history", T.String "yes") ]);
+                  ("tools", table []);
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "tools"; "history" ]
+            && e.Ty.message
+               = "invalid type: string \"yes\", expected a boolean"
+        | Ok _ -> false)
+     (* extractor: untagged wording, validated table *)
+     && Ty.tools_web_search_config
+          (table [ ("tools", table [ ("web_search", T.String "x") ]) ])
+        = Error untagged
+     && Ty.tools_web_search_config
+          (table
+             [
+               ( "tools",
+                 table
+                   [
+                     ( "web_search",
+                       table [ ("context_size", T.String "huge") ] );
+                   ] );
+             ])
+        = Error untagged
+     && Ty.tools_web_search_config
+          (table
+             [
+               ( "tools",
+                 table
+                   [
+                     ("web_search", T.Boolean true);
+                     ("web_search", table []);
+                   ] );
+             ])
+        = Error "duplicate field `web_search`"
+     && Ty.tools_web_search_config
+          (table [ ("tools", table []); ("tools", table []) ])
+        = Error "duplicate field `tools`"
+     && Ty.tools_web_search_config (table [ ("tools", T.Integer 1L) ])
+        = Error "invalid type: integer `1`, expected struct ToolsToml"
+     && Ty.tools_web_search_config (table []) = Ok None
+     (* extractor: no silent defaults or drops *)
+     && Ty.tools_toml_of_raw
+          (table
+             [
+               ( "tools",
+                 table
+                   [
+                     ( "experimental_request_user_input",
+                       table [ ("enabled", T.String "yes") ] );
+                   ] );
+             ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && Ty.tools_toml_of_raw
+          (table
+             [
+               ( "tools",
+                 table
+                   [
+                     ( "image_generation",
+                       table [ ("storage", T.Integer 1L) ] );
+                   ] );
+             ])
+        = Error
+            "invalid type: integer `1`, expected enum \
+             ImageGenerationStorage"
+     && Ty.tools_toml_of_raw
+          (table
+             [
+               ( "tools",
+                 table [ ("update_plan", T.Boolean true) ] );
+             ])
+        = Error
+            "invalid type: boolean `true`, expected struct \
+             UpdatePlanToolConfig"
+     && Ty.tools_toml_of_raw
+          (table
+             [ ("tools", table [ ("history", T.String "yes") ]) ])
+        = Error "invalid type: string \"yes\", expected a boolean"
+     && Ty.tools_toml_of_raw
+          (table
+             [
+               ( "tools",
+                 table
+                   [
+                     ( "notes",
+                       table
+                         [
+                           ("enabled", T.Boolean true);
+                           ("enabled", T.Boolean false);
+                         ] );
+                   ] );
+             ])
+        = Error "duplicate field `enabled`"
+     && Ty.tools_toml_of_raw
+          (table [ ("tools", table []); ("tools", table []) ])
+        = Error "duplicate field `tools`"
+     (* extractor: datetime enum spellings decode *)
+     && (match
+           Ty.tools_toml_of_raw
+             (table
+                [
+                  ( "tools",
+                    table
+                      [
+                        ( "image_generation",
+                          table
+                            [
+                              ( "storage",
+                                T.Datetime ("workspace", T.Local_date) );
+                            ] );
+                        ( "notes",
+                          table
+                            [
+                              ( "recent",
+                                T.Datetime ("names", T.Local_date) );
+                            ] );
+                      ] );
+                ])
+         with
+        | Ok tools ->
+            tools.Ty.image_generation_storage = Some "workspace"
+            && tools.Ty.notes = Some (None, Some "names")
+        | Error _ -> false)
+     (* extractor: unknown keys still ignored, defaults kept *)
+     && (match
+           Ty.tools_toml_of_raw
+             (table
+                [
+                  ( "tools",
+                    table
+                      [
+                        ("bogus", T.Integer 1L);
+                        ("experimental_request_user_input", table []);
+                        ("update_plan", table []);
+                        ("image_generation", table []);
+                      ] );
+                ])
+         with
+        | Ok tools ->
+            tools.Ty.experimental_request_user_input = Some true
+            && tools.Ty.update_plan = Some false
+            && tools.Ty.image_generation_storage = Some "codex_home"
+        | Error _ -> false));
+
 
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1
