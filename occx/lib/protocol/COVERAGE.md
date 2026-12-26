@@ -12643,3 +12643,58 @@ the exe under the same TMPDIR; full protocol selfcheck:
 second run 4,101 ok / 2 FAIL from the two deviation pins
 corrected above; runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 15 (protocol line, denominator 399
+unchanged): app-server v2 permission-approval wire
+strictness cluster after the depth tail stayed at 0 named
+cases -- PermissionsRequestApprovalResponse /
+GrantedPermissionProfile / RequestPermissionProfile /
+AdditionalPermissionProfile, AdditionalFileSystemPermissions
+entries and FileSystemSpecialPath, and the permissions /
+command-execution approval params (protocol/v2/
+permissions.rs + item.rs): 0 upstream cases transcribed
+(these types have none of their own), 24 checks in
+codex_permission_approval_wire_strict_unit_depth_probes.ml
+(lion four-way: pure semantics 24, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+a forged grant must never decode with wrong-typed
+network.enabled / strictAutoReview dropped to absent,
+malformed read/write roots or sandbox entries, or the
+serde(skip) inherited_metadata special path a client may
+never submit; a forged approval prompt must never degrade
+a near-miss humanCommand kind to command, swallow a
+malformed network-approval context, execpolicy /
+network-policy amendment, available decision or command
+action, or fabricate typed identity fields.  First run:
+4,114 ok / 17 FAIL, all in the new surface (16 probes +
+binary-entry gate), frozen as profile-typing,
+special/entry, params-typing and command-nested clusters.
+All were real production gaps fixed in production bodies
+only: normalize_specs checked presence/defaults/duplicates
+but not present-field types, so the v2 wire codecs now
+validate Option<bool> enabled/strictAutoReview, typed
+string roots, sandbox-entry shape (relative legacy roots
+stay decodable and fail only at core conversion, as
+upstream), special-path subpath typing and duplicate
+fields, approval params identity/timestamp/cwd typing,
+the closed camelCase kind and network-protocol enums,
+amendment shapes, externally tagged available decisions
+and tagged command actions.  Wiring registry 7 points,
+every registered point has a caller, plus the
+permission_approval_wire_strict_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.
+
+Selftest (unit-test round 15): TMPDIR=
+~/workspace/.tmp-cache/ut15-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut15-protocol-build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+4,131 ok, 0 FAIL, "all self-checks passed" (+28 over the
+4,103 pre-round total: 24 depth probes + 3 count pins +
+1 binary-entry gate; first run 4,114 ok / 17 FAIL as
+above; runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

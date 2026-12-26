@@ -4394,6 +4394,37 @@ let () =
     (match Entry.mcp_wire_strict_depth_gate_entry (J.Object []) with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("unit transcription round15 permission approval wire strict depth: "
+         ^ name)
+        ok)
+    Codex_protocol.Codex_permission_approval_wire_strict_unit_depth_probes
+    .checks;
+  check "unit transcription round15 transcribed case count"
+    (Codex_protocol.Codex_permission_approval_wire_strict_unit_depth_probes
+     .transcribed_case_count
+     = 0);
+  check "unit transcription round15 blocked case count"
+    (Codex_protocol.Codex_permission_approval_wire_strict_unit_depth_probes
+     .blocked_case_count
+     = 0);
+  check "unit transcription round15 check count"
+    (Codex_protocol.Codex_permission_approval_wire_strict_unit_depth_probes
+     .check_count
+     = 24);
+  check "binary entry permission approval gate declines forged grant"
+    (match
+       Entry.permission_approval_wire_strict_depth_gate_entry
+         (J.Object
+            [
+              ( "network",
+                J.Object [ ("enabled", J.String "yes") ] );
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

@@ -2266,3 +2266,9 @@ let residual_wire_strict_depth_gate_entry =
 (* MCP wire-strict unit-depth gate (unit-test round 14 wiring). *)
 let mcp_wire_strict_depth_gate_entry =
   Codex_mcp_wire_strict_unit_depth_probes.mcp_wire_strict_depth_gate
+
+(* Permission-approval wire-strict unit-depth gate (unit-test
+   round 15 wiring). *)
+let permission_approval_wire_strict_depth_gate_entry =
+  Codex_permission_approval_wire_strict_unit_depth_probes
+  .permission_approval_wire_strict_depth_gate

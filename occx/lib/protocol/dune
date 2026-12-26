@@ -163,6 +163,7 @@
   codex_legacy_permissions_unit_depth_probes
   codex_residual_wire_strict_unit_depth_probes
   codex_mcp_wire_strict_unit_depth_probes
+  codex_permission_approval_wire_strict_unit_depth_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry

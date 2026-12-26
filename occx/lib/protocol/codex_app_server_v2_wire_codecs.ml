@@ -1020,6 +1020,57 @@ let core_legacy_read_write_roots permissions =
     in
     go [] [] permissions.core_entries
 
+(* Unit-test round 15 strict field validators: normalize_specs
+   checks presence/defaults/duplicates but not the type of a
+   present field; upstream serde does, and on the permission
+   approval surface a wrong-typed field must error instead of
+   being dropped to None/absent (fail-open). *)
+let validate_no_duplicate_fields json names =
+  match json with
+  | J.Object fields -> (
+      match
+        List.find_opt
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          names
+      with
+      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+      | None -> Ok ())
+  | _ -> Ok ()
+
+let validate_req_string_field json name =
+  match J.find name json with
+  | Some (J.String _) -> Ok ()
+  | None -> Error ("missing field `" ^ name ^ "`")
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected a string")
+
+let validate_opt_string_field json name =
+  match J.find name json with
+  | None | Some J.Null | Some (J.String _) -> Ok ()
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected a string")
+
+let validate_opt_bool_field json name =
+  match J.find name json with
+  | None | Some J.Null | Some (J.Bool _) -> Ok ()
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected a boolean")
+
+let validate_req_int64_field json name =
+  match J.find name json with
+  | Some value -> (
+      match J.as_int64 value with
+      | Some _ -> Ok ()
+      | None -> Error ("invalid type for " ^ name ^ ", expected i64"))
+  | None -> Error ("missing field `" ^ name ^ "`")
+
+let validate_opt_string_array_field json name =
+  match J.find name json with
+  | None | Some J.Null -> Ok ()
+  | Some (J.Array items)
+    when List.for_all (fun item -> J.as_string item <> None) items ->
+      Ok ()
+  | Some _ ->
+      Error ("invalid type for " ^ name ^ ", expected a sequence of strings")
+
 let special_path_to_json = function
   | Core_special_root -> J.Object [ ("kind", J.String "root") ]
   | Core_special_minimal -> J.Object [ ("kind", J.String "minimal") ]
@@ -1041,29 +1092,31 @@ let special_path_to_json = function
       J.Object [ ("kind", J.String "inherited_metadata") ]
 
 let special_path_of_json json =
+  let subpath () =
+    match J.find "subpath" json with
+    | None | Some J.Null -> Ok None
+    | Some (J.String value) -> Ok (Some value)
+    | Some _ -> Error "invalid type for subpath, expected a string"
+  in
+  let* () = validate_no_duplicate_fields json [ "kind"; "path"; "subpath" ] in
   match J.find "kind" json with
   | Some (J.String "root") -> Ok Core_special_root
   | Some (J.String "minimal") -> Ok Core_special_minimal
   | Some (J.String ("project_roots" | "current_working_directory")) ->
-      Ok
-        (Core_special_project_roots
-           (match J.find "subpath" json with
-            | Some (J.String s) -> Some s
-            | _ -> None))
+      let* subpath = subpath () in
+      Ok (Core_special_project_roots subpath)
   | Some (J.String "tmpdir") -> Ok Core_special_tmpdir
   | Some (J.String "slash_tmp") -> Ok Core_special_slash_tmp
   | Some (J.String "unknown") -> (
       match J.find "path" json with
       | Some (J.String path) ->
-          Ok
-            (Core_special_unknown
-               ( path,
-                 match J.find "subpath" json with
-                 | Some (J.String s) -> Some s
-                 | _ -> None ))
-      | _ -> Error "missing field `path`")
+          let* subpath = subpath () in
+          Ok (Core_special_unknown (path, subpath))
+      | None -> Error "missing field `path`"
+      | Some _ -> Error "invalid type for path, expected a string")
   | Some (J.String other) -> Error ("unknown variant `" ^ other ^ "`")
-  | _ -> Error "missing field `kind`"
+  | Some _ -> Error "invalid type for kind, expected a string"
+  | None -> Error "missing field `kind`"
 
 let file_system_special_path_of_json json =
   Result.map special_path_to_json (special_path_of_json json)
@@ -1101,7 +1154,37 @@ let api_entry_to_json entry =
       ("access", J.String (file_system_access_mode_to_string entry.core_entry_access))
     ]
 
+(* Serde shape of FileSystemSandboxEntry without the core
+   path conversion: a relative legacy path string decodes
+   upstream and only fails TryFrom into core, so profile
+   decoding validates shape/type/enum here and leaves path
+   absoluteness to core_file_system_permissions_of_additional. *)
+let validate_api_entry_shape json =
+  let* () = validate_no_duplicate_fields json [ "path"; "access" ] in
+  match (J.find "path" json, J.find "access" json) with
+  | Some path_json, Some (J.String access) -> (
+      let* _ = file_system_access_mode_of_string access in
+      let* () =
+        validate_no_duplicate_fields path_json
+          [ "type"; "path"; "pattern"; "value" ]
+      in
+      match J.find "type" path_json with
+      | Some (J.String "path") -> validate_req_string_field path_json "path"
+      | Some (J.String "glob_pattern") ->
+          validate_req_string_field path_json "pattern"
+      | Some (J.String "special") -> (
+          match J.find "value" path_json with
+          | Some value ->
+              Result.map (fun _ -> ()) (special_path_of_json value)
+          | None -> Error "missing field `value`")
+      | Some (J.String other) -> Error ("unknown variant `" ^ other ^ "`")
+      | Some _ -> Error "invalid type for type, expected a string"
+      | None -> Error "missing field `type`")
+  | Some _, Some _ -> Error "invalid type for access, expected a string"
+  | _ -> Error "missing field `path` or `access`"
+
 let api_entry_of_json json =
+  let* () = validate_api_entry_shape json in
   match (J.find "path" json, J.find "access" json) with
   | Some path_json, Some (J.String access) -> (
       let* access = file_system_access_mode_of_string access in
@@ -1214,6 +1297,21 @@ let additional_file_system_permissions_of_json json =
   let* normalized =
     normalize_specs additional_file_system_permissions_specs json
   in
+  let* () = validate_opt_string_array_field normalized "read" in
+  let* () = validate_opt_string_array_field normalized "write" in
+  let* () =
+    match J.find "entries" normalized with
+    | None -> Ok ()
+    | Some (J.Array items) ->
+        let rec go = function
+          | [] -> Ok ()
+          | item :: rest ->
+              let* () = validate_api_entry_shape item in
+              go rest
+        in
+        go items
+    | Some _ -> Error "invalid type for entries, expected a sequence"
+  in
   match J.find "globScanMaxDepth" normalized with
   | Some (J.Number text) -> (
       match int_of_string_opt text with
@@ -1298,6 +1396,12 @@ let profile_of_json ~deny_unknown_fields json =
         nested_opt "fileSystem" additional_file_system_permissions_specs ]
       json
   in
+  let* () =
+    match J.find "network" normalized with
+    | Some (J.Object _ as network) ->
+        validate_opt_bool_field network "enabled"
+    | _ -> Ok ()
+  in
   (* globScanMaxDepth zero check inside fileSystem *)
   match J.find "fileSystem" normalized with
   | Some (J.Object _ as fs) ->
@@ -1324,6 +1428,12 @@ let granted_permission_profile_of_json json =
       [ nested_skip "network" additional_network_permissions_specs;
         nested_skip "fileSystem" additional_file_system_permissions_specs ]
       json
+  in
+  let* () =
+    match J.find "network" normalized with
+    | Some (J.Object _ as network) ->
+        validate_opt_bool_field network "enabled"
+    | _ -> Ok ()
   in
   match J.find "fileSystem" normalized with
   | Some (J.Object _ as fs) ->
@@ -1384,8 +1494,147 @@ let command_execution_request_approval_params_specs =
     opt_skip "proposedNetworkPolicyAmendments";
     opt_skip "availableDecisions" ]
 
+(* NetworkApprovalContext (v2, camelCase): host required
+   string, protocol closed camelCase enum. *)
+let validate_network_approval_context json =
+  let* () = validate_no_duplicate_fields json [ "host"; "protocol" ] in
+  let* () = validate_req_string_field json "host" in
+  match J.find "protocol" json with
+  | Some (J.String ("http" | "https" | "socks5Tcp" | "socks5Udp")) -> Ok ()
+  | Some (J.String other) -> Error ("unknown variant `" ^ other ^ "`")
+  | None -> Error "missing field `protocol`"
+  | Some _ -> Error "invalid type for protocol, expected a string"
+
+(* NetworkPolicyAmendment (v2): host required, action allow|deny;
+   an unknown action must never degrade to allow. *)
+let validate_network_policy_amendment json =
+  let* () = validate_no_duplicate_fields json [ "host"; "action" ] in
+  let* () = validate_req_string_field json "host" in
+  match J.find "action" json with
+  | Some (J.String ("allow" | "deny")) -> Ok ()
+  | Some (J.String other) -> Error ("unknown variant `" ^ other ^ "`")
+  | None -> Error "missing field `action`"
+  | Some _ -> Error "invalid type for action, expected a string"
+
+(* CommandExecutionApprovalDecision (v2, camelCase externally
+   tagged): unit variants are strings, amendment variants are
+   single-key objects carrying the strict amendment shape. *)
+let validate_approval_decision json =
+  match json with
+  | J.String ("accept" | "acceptForSession" | "decline" | "cancel") -> Ok ()
+  | J.String other -> Error ("unknown variant `" ^ other ^ "`")
+  | J.Object [ ("acceptWithExecpolicyAmendment", inner) ] ->
+      let* () =
+        validate_no_duplicate_fields inner [ "execpolicyAmendment" ]
+      in
+      (match J.find "execpolicyAmendment" inner with
+       | Some (J.Array items)
+         when List.for_all (fun item -> J.as_string item <> None) items ->
+           Ok ()
+       | None -> Error "missing field `execpolicyAmendment`"
+       | Some _ ->
+           Error
+             "invalid type for execpolicyAmendment, expected a sequence of \
+              strings")
+  | J.Object [ ("applyNetworkPolicyAmendment", inner) ] ->
+      let* () =
+        validate_no_duplicate_fields inner [ "networkPolicyAmendment" ]
+      in
+      (match J.find "networkPolicyAmendment" inner with
+       | Some amendment -> validate_network_policy_amendment amendment
+       | None -> Error "missing field `networkPolicyAmendment`")
+  | J.Object _ -> Error "unknown variant for approval decision"
+  | _ -> Error "invalid type for approval decision"
+
+(* CommandAction (v2, tag="type", camelCase). *)
+let validate_command_action json =
+  let* () =
+    validate_no_duplicate_fields json
+      [ "type"; "command"; "name"; "path"; "query" ]
+  in
+  match J.find "type" json with
+  | Some (J.String "read") ->
+      let* () = validate_req_string_field json "command" in
+      let* () = validate_req_string_field json "name" in
+      validate_req_string_field json "path"
+  | Some (J.String "listFiles") ->
+      let* () = validate_req_string_field json "command" in
+      validate_opt_string_field json "path"
+  | Some (J.String "search") ->
+      let* () = validate_req_string_field json "command" in
+      let* () = validate_opt_string_field json "query" in
+      validate_opt_string_field json "path"
+  | Some (J.String "unknown") -> validate_req_string_field json "command"
+  | Some (J.String other) -> Error ("unknown variant `" ^ other ^ "`")
+  | Some _ -> Error "invalid type for type, expected a string"
+  | None -> Error "missing field `type`"
+
+let validate_opt_array_items json name validate =
+  match J.find name json with
+  | None -> Ok ()
+  | Some (J.Array items) ->
+      let rec go = function
+        | [] -> Ok ()
+        | item :: rest ->
+            let* () = validate item in
+            go rest
+      in
+      go items
+  | Some _ -> Error ("invalid type for " ^ name ^ ", expected a sequence")
+
 let command_execution_request_approval_params_of_json json =
-  normalize_specs command_execution_request_approval_params_specs json
+  let* normalized =
+    normalize_specs command_execution_request_approval_params_specs json
+  in
+  let* () =
+    validate_enum_field normalized "kind"
+      [ "command"; "humanCommand"; "writeStdin" ]
+  in
+  let* () = validate_req_string_field normalized "threadId" in
+  let* () = validate_req_string_field normalized "turnId" in
+  let* () = validate_req_string_field normalized "itemId" in
+  let* () = validate_req_int64_field normalized "startedAtMs" in
+  let* () = validate_opt_string_field normalized "approvalId" in
+  let* () = validate_opt_string_field normalized "environmentId" in
+  let* () = validate_opt_string_field normalized "reason" in
+  let* () =
+    match J.find "networkApprovalContext" normalized with
+    | None -> Ok ()
+    | Some context -> validate_network_approval_context context
+  in
+  let* () = validate_opt_string_field normalized "command" in
+  let* () = validate_opt_string_field normalized "cwd" in
+  let* () =
+    validate_opt_array_items normalized "commandActions"
+      validate_command_action
+  in
+  let* () =
+    match J.find "additionalPermissions" normalized with
+    | None -> Ok ()
+    | Some permissions ->
+        Result.map (fun _ -> ())
+          (additional_permission_profile_of_json permissions)
+  in
+  let* () =
+    match J.find "proposedExecpolicyAmendment" normalized with
+    | None -> Ok ()
+    | Some (J.Array items)
+      when List.for_all (fun item -> J.as_string item <> None) items ->
+        Ok ()
+    | Some _ ->
+        Error
+          "invalid type for proposedExecpolicyAmendment, expected a \
+           sequence of strings"
+  in
+  let* () =
+    validate_opt_array_items normalized "proposedNetworkPolicyAmendments"
+      validate_network_policy_amendment
+  in
+  let* () =
+    validate_opt_array_items normalized "availableDecisions"
+      validate_approval_decision
+  in
+  Ok normalized
 
 let permissions_request_approval_params_specs =
   [ req "threadId";
@@ -1401,6 +1650,13 @@ let permissions_request_approval_params_of_json json =
   let* normalized =
     normalize_specs permissions_request_approval_params_specs json
   in
+  let* () = validate_req_string_field normalized "threadId" in
+  let* () = validate_req_string_field normalized "turnId" in
+  let* () = validate_req_string_field normalized "itemId" in
+  let* () = validate_opt_string_field normalized "environmentId" in
+  let* () = validate_req_int64_field normalized "startedAtMs" in
+  let* () = validate_req_string_field normalized "cwd" in
+  let* () = validate_opt_string_field normalized "reason" in
   match J.find "permissions" normalized with
   | Some permissions ->
       let* permissions = request_permission_profile_of_json permissions in
@@ -1430,6 +1686,7 @@ let permissions_request_approval_response_of_json json =
   let* () =
     validate_enum_field normalized "scope" permission_grant_scope_variants
   in
+  let* () = validate_opt_bool_field normalized "strictAutoReview" in
   match J.find "permissions" normalized with
   | Some permissions ->
       let* permissions = granted_permission_profile_of_json permissions in
