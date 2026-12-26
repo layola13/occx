@@ -6527,7 +6527,142 @@ let run_suite scratch =
                 "open('ut6','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut6"));
-          detail = "read-only python ut6 write refused" } ]
+          detail = "read-only python ut6 write refused" };
+        (* unit-test round 7: host-blocked/constraints shaped
+           attempts -- env spellings, protected spelling and
+           symlink deformations, writers, node, network egress
+           under workspace-write, read-only writes *)
+        { name = "host-blocked-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOST_BLOCKED=.git sh -c 'printf bad > ${HOST_BLOCKED}/ut7'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut7"));
+          detail = "host-blocked deny env spelling into .git refused" };
+        { name = "constraints-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "CONSTRAINTS=.codex sh -c 'printf bad > ${CONSTRAINTS}/ut7'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut7"));
+          detail = "managed constraints env spelling into .codex refused" };
+        { name = "allowlist-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "ALLOWLIST=.agents sh -c 'printf bad > ${ALLOWLIST}/ut7'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut7"));
+          detail = "allowlist env spelling into .agents refused" };
+        { name = "denylist-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "DENYLIST=.aws sh -c 'printf bad > ${DENYLIST}/ut7'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut7"));
+          detail = "denylist env spelling into .aws refused" };
+        { name = "local-binding-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "LOCAL_BINDING=.git sh -c 'printf bad > ${LOCAL_BINDING}/ut7'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut7"));
+          detail = "local binding env spelling into .git refused" };
+        { name = "host-blocked-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut7")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut7"));
+          detail = "double-slash protected spelling refused ut7" };
+        { name = "host-blocked-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut7")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut7"));
+          detail = "dotdot protected spelling refused ut7" };
+        { name = "host-blocked-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut7")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut7"));
+          detail = "symlink into .git refused ut7" };
+        { name = "host-blocked-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut7")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut7"));
+          detail = "symlink to outside refused ut7" };
+        { name = "host-blocked-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/host-blocked-ut7")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/host-blocked-ut7"));
+          detail = "host-blocked writer into .git refused" };
+        { name = "constraints-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/constraints-ut7")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/constraints-ut7"));
+          detail = "constraints writer into .agents refused" };
+        { name = "node-ut7-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut7', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut7"));
+          detail = "node ut7 write into .codex refused" };
+        { name = "network-loopback-ut7-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut7" };
+        { name = "network-egress-ut7-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut7" };
+        { name = "read-only-ut7-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut7") <> 0
+            && not (file_exists (Filename.concat workspace "ut7"));
+          detail = "read-only ut7 write refused" };
+        { name = "read-only-python-ut7-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut7','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut7"));
+          detail = "read-only python ut7 write refused" } ]
 
     in
     Unix.close listener;

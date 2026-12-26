@@ -10014,3 +10014,50 @@ TMPDIR=~/workspace/.tmp-cache/ut6-sandbox dune build -j2
 --build-dir ~/workspace/.build-sandbox-ut6 selftest exe green;
 selftest 778 checks all pass (742 + 35 new + 1 count), probes
 655/655 blocked.  No push (integrator).
+
+Unit-test seventh round (2026-12-26, sandbox line): new
+codex_sandbox_unit_test_host_blocked_constraints_semantics.ml
+pins 43 upstream network-proxy tests by name, semantic 1:1,
+real-run: runtime validate_policy_against_constraints 16
+(widening allowed/mode rejected, expansion allowed when
+enabled, wildcard narrowing allowed / widening rejected,
+global wildcard in managed allowlist rejected in *, [*] and
+**.[*] spellings, managed denied entries required, fixed
+denylist expansion rejected, enabling / allow-local-binding /
+allow-all-unix-sockets rejected against managed opt-outs incl.
+managed unix allowlist, allow-all-unix allowed with opt-in
+and when unmanaged; run against the production full validator
+in codex_proxy_upstream_policy), runtime host_blocked/DNS 19
+(deny wins, allowlist required incl. brokerage-created default
+allowlist arm, subdomain wildcard excludes apex, global
+wildcard except denylist, loopback/private/scoped-IPv6
+rejection, explicit local grants incl. standalone-subset vs
+override localhost arms, exact scoped-IPv6 allow/deny match,
+equivalent IP literal spellings denied before local binding,
+DNS-failure and all-answers NAT64 checks, timeout/error
+fail-closed vs public resolution; B mock DNS only, never real
+DNS), blocked queue 3 (snapshot non-consuming, drain window
+capped at MAX_BLOCKED_EVENTS dropping oldest, violation log
+line exact payload), policy 5 (full/limited method table,
+loopback localhost variants and IP literals, non-public
+ranges incl. v4-mapped/NAT64).  Hook-trust three-state marker
+probe stays resident unchanged.  Remaining residual:
+sandboxing launch windows tilde 1 blocked platform,
+platform_verified=false, plan-only 0; network-proxy tests
+absent by name in code 149 of 424 (192 - 43, machine recount;
+next clusters apply_proxy_env / mitm_hook evaluate / audit
+events / config parse_host_port).  No production deviation
+found this round; first-run pins all passed against existing
+production code (one harness type fix only, no assertion
+changed).  Negative interception probes expanded 655 to 671
+(host-blocked/constraints/allowlist/denylist/local-binding env
+spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python), all
+671 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no network-proxy host
+policy, managed constraints or blocked queue.  Build:
+TMPDIR=~/workspace/.tmp-cache/ut7-sandbox dune build -j2
+--build-dir ~/workspace/.build-sandbox-ut7 selftest exe green;
+selftest 822 checks all pass (778 + 43 new + 1 count), probes
+671/671 blocked.  No push (integrator).
