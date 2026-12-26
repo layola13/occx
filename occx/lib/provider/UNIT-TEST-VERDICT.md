@@ -433,3 +433,51 @@ Selftest: dune build -j 2 green; full provider selftest
 742 ok checks, all self-checks passed, including the new
 unit surface round two registry check; no previously passing
 check flipped.
+
+## Round three expansion (2026-12-26, provider unit surface)
+
+Denominator unchanged 1,254. Registered 257 -> 304 (+47 new
+cases pinned in codex_provider_unit_surface_round_three.ml,
+registry_count 47). Remaining unregistered: 950, same
+exclusion classes as round two. No cross-track sums.
+
+Cluster: codex-api realtime_websocket methods.rs (51 upstream
+cases, the largest remaining pure-semantic cluster). Lion
+four-class split: pure semantic 43 (v1 event parsing 13, v2
+event parsing 13, terminal sideband statuses + handshake
+status mapping 2, merge_request_headers precedence 1,
+websocket URL shaping 13 incl. frameless live rewrite,
+intent omission per parser/mode, call-id join, traversal
+encoding and dot-only rejection, webrtc sideband ignoring
+provider base; v1 transcription treated as conversational
+1); mock IO 4 (transcript tail-after-handoff and
+reconnect-reconcile via in-process message channel driving
+events_next_event/take_transcript_tail 2, v2 and
+transcription session-update shape via production outbound
+shaping 2); blocked 4 (writer_policy_failure_reaches_
+realtime_events, websocket_termination_classification_
+preserves_protocol_behavior, e2e_connect_and_exchange_
+events_against_mock_ws_server, send_does_not_block_while_
+next_event_waits_for_inbound_data: async socket timing /
+mock-server surface, not decidable by a unit probe here;
+their session/message shape arms are pinned in the mock-IO
+probes above); implementation detail 0.
+
+First real run: all 47 probes passed, no production fix
+needed, no true difference in this cluster (fail-open arms
+checked first: dot-only call ids rejected with upstream
+wording, traversal call id percent-encoded as one segment,
+intent query override ignored, unsupported scheme errors,
+v1 audio missing shape dropped not defaulted, malformed /
+unknown payloads parse to None). Negative probes permanent
+in the same checks. Wiring: every probe drives production
+entries (parse_realtime_event, events_next_event,
+websocket_url_from_api_url(_for_call),
+client_webrtc_sideband_url, merge_request_headers,
+session_update_message), not local models. Synthetic
+values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+743 ok checks, all self-checks passed, including the new
+unit surface round three registry check; no previously
+passing check flipped.
