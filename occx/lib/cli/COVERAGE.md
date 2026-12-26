@@ -12091,3 +12091,60 @@ wrong); fail-open sweep clean.  selftest 3,295 checks, 0
 failures (dune -j 2, isolated build dir + TMPDIR under
 ~/workspace/.tmp-cache/ut9-cli).  ococ overlap: none
 found.  New-write share: 100%.
+
+## Unit-test surface expansion round 10: exec thread/jsonl + doctor residual (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 387; remaining was 60.  This round pins
++18 executably in codex_cli_unit_exec_doctor_residual_probes
+(resident in selftest, negative neighbours + parameter
+differentials pinned): exec lib_tests 8 (resume lookup
+provider filter, manual/auto review policy in start params,
+resume params only explicit approval overrides, named and
+legacy permissions preserve managed fallbacks -- downgraded
+danger selector transmitted verbatim and never+danger hard
+error, history/persistence matching, hook-trust bypass in
+start+resume config, legacy sandbox when no active
+profile), jsonl raw_events 1 (typed items replace pending
+raw calls without duplication, search/local-shell call-id
+scoping, async message id reuse, pending calls flush as
+started in invocation order at turn end, code-mode exec
+starts immediately), doctor filesystem_paths attribution
+3 (managed-profile inheritance with managed-shadow
+non-attribution and exact human-report snapshot,
+home-relative subtree, scalar grant excludes stale scoped
+origins), doctor sandbox Windows setup-report 3 (refresh
+failure after complete setup fails with measured code,
+oversized report warns larger-than-64-KiB, malformed report
+warns unreadable; clean complete setup and locked account
+differentials), doctor updates 3 (version HTTP probe over
+a real localhost socket: valid/redirect decode, invalid/
+503/407/timeout/oversized rejected with exact wording;
+macOS appcast persisted production feed with absent/
+disabled fallback; staged builds require a newer matching
+extracted bundle, foreign/invalid/symlinked ignored).
+Cumulative pinned: 405 of 447; remaining 42 stay
+assertion-transcribed only.  Lion classes: A pure
+semantics, B mock-IO at classified config/origin/account
+seams with real filesystem fixtures and a real socket.
+Blocked in cluster, not fake-pinned: exec tracing pair 2
+(otel subscriber), filesystem_paths blocked_probe_fixture
+1 (ignored subprocess fixture by upstream design); the
+other 39 remain in their registered clusters
+(debug_sandbox 11, mcp 7, login 5, main 5, platform 9,
+logs_client 2, daemon 1).  Missing production surface
+added: codex_cli_exec_jsonl_collector (raw/typed
+reconciliation state machine), codex_cli_doctor_residual_
+checks (fs source attribution walk, Windows sandbox check
+arm with bounded setup-report reading and account verdicts,
+version http_get_json transport, macOS appcast URL, staged
+bundle scan), resolve_permission_config + managed-downgrade
+validation in codex_cli_exec_thread_resolution.  No
+production deviation found in existing surface (it was
+absent, not wrong); fail-open sweep clean.  One first-run
+probe failure was probe-side (fixture path replaced after
+render instead of in details before render, as upstream),
+fixed without loosening assertions.  selftest 3,313
+checks, 0 failures (dune -j 2, isolated build dir + TMPDIR
+under ~/workspace/.tmp-cache/ut10-cli).  ococ overlap:
+none found.  New-write share: 100%.

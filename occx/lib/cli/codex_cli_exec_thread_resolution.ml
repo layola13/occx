@@ -748,3 +748,90 @@ let resolve_resume_thread_id ~last ~session_id =
 let server_request_method_name serialized_method =
   Option.value serialized_method ~default:"unknown"
 
+
+(* ---- managed permission re-resolution (config permission_config
+   + core managed-downgrade validation, classified inputs) ---- *)
+
+(* resolve_permission_config: an explicit sandbox override wins;
+   an explicit session-flags default_permissions retains the
+   named selection; otherwise the highest layer (low-to-high
+   scan) that selects sandbox_mode / default_permissions decides,
+   falling back to named, then legacy.  Layers enter low-to-high
+   as (has_sandbox_mode, has_default_permissions). *)
+let resolve_permission_config ~sandbox_mode_override
+    ~session_flags_default_permissions ~effective_default_permissions
+    ~effective_sandbox_mode ~layers_low_to_high =
+  match sandbox_mode_override with
+  | Some mode -> Resolution_legacy mode
+  | None ->
+      let named =
+        Option.map
+          (fun id -> Resolution_named id)
+          effective_default_permissions
+      in
+      if session_flags_default_permissions then
+        Option.value named ~default:Resolution_none
+      else
+        let selection =
+          List.fold_left
+            (fun selection (has_sandbox_mode, has_default_permissions) ->
+              let selection =
+                if has_sandbox_mode then
+                  Option.map
+                    (fun mode -> Resolution_legacy mode)
+                    effective_sandbox_mode
+                else selection
+              in
+              if has_default_permissions then named else selection)
+            None layers_low_to_high
+        in
+        (match selection with
+        | Some resolution -> resolution
+        | None -> (
+            match named with
+            | Some resolution -> resolution
+            | None -> (
+                match effective_sandbox_mode with
+                | Some mode -> Resolution_legacy mode
+                | None -> Resolution_none)))
+
+(* SandboxModeRequirement for a selector: the danger selectors
+   (legacy danger-full-access, :danger-full-access) require the
+   danger mode; a named profile with full-disk write requires
+   workspace-write; anything else read-only. *)
+let sandbox_mode_requirement_of_selector = function
+  | Resolution_legacy Danger_full_access
+  | Resolution_named ":danger-full-access" ->
+      Danger_full_access
+  | Resolution_legacy mode -> mode
+  | Resolution_named ":workspace" -> Workspace_write
+  | Resolution_named _ -> Workspace_write
+  | Resolution_none -> Read_only
+
+(* Managed constrain + Never validation: when requirements
+   downgrade a danger request to the read-only profile, pairing
+   it with approval_policy=never is a hard error (approvals
+   disabled on a silent fallback is the fail-open arm); with
+   approvals on, the downgrade proceeds and the original
+   selector is what resume/fork must transmit for validation. *)
+let managed_downgrade_validation ~original_requirement
+    ~constrained_is_read_only ~approval_policy =
+  if
+    original_requirement = Danger_full_access
+    && constrained_is_read_only
+    && approval_policy = "never"
+  then
+    Error
+      "`approval_policy = \"never\"` cannot be used because requirements \
+       do not allow `sandbox_mode = \"danger-full-access\"`; Codex would \
+       fall back to read-only permissions with approvals disabled. Choose \
+       an `approval_policy` based on what you need, such as \
+       `on-request`, or choose an allowed sandbox mode."
+  else Ok ()
+
+(* Named profile effective filesystem entries, sorted: the
+   reload-equality surface for a transmitted selector. *)
+let named_profile_effective_entries profiles profile_id =
+  match List.assoc_opt profile_id profiles with
+  | None -> []
+  | Some entries -> List.sort compare entries
