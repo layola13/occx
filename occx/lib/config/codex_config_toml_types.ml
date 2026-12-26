@@ -2072,31 +2072,52 @@ let decode_history root =
   match T.get "history" root with
   | None -> Ok None
   | Some (T.Table entries as t) ->
-      let* () =
-        check_entries_in_document_order entries (fun k v ->
-            let one = T.Table [ (k, v) ] in
-            match k with
-            | "persistence" -> (
-                match v with
-                | T.String ("save-all" | "none") -> Ok ()
-                | T.String s ->
-                    unknown_variant [ "history"; k ] s
-                      [ "save-all"; "none" ]
-                | _ -> invalid_unit_variant [ "history"; k ])
-            | "max_bytes" ->
-                ignore_decoded
-                  (opt_int_at ~expected:"usize" [ "history" ] one k)
-            | _ -> Ok ())
+      (* HistoryPersistence is a derive enum (round 72): a
+         non-string is "expected enum HistoryPersistence", not
+         the unit-variant wording, and a datetime deserializes
+         as its string spelling.  A duplicate known field is a
+         duplicate-field error at the history path, raised
+         before its second value decodes (round 72; the first
+         sighting used to win silently). *)
+      let check_persistence v =
+        match v with
+        | T.String ("save-all" | "none") -> Ok ()
+        | T.String s | T.Datetime (s, _) ->
+            unknown_variant [ "history"; "persistence" ] s
+              [ "save-all"; "none" ]
+        | _ ->
+            invalid_type [ "history"; "persistence" ] v
+              "enum HistoryPersistence"
       in
+      let rec go seen = function
+        | [] -> Ok ()
+        | (k, v) :: rest -> (
+            match k with
+            | "persistence" | "max_bytes" ->
+                if List.mem k seen then
+                  err [ "history" ]
+                    (Printf.sprintf "duplicate field `%s`" k)
+                else
+                  let* () =
+                    if k = "persistence" then check_persistence v
+                    else
+                      ignore_decoded
+                        (opt_int_at ~expected:"usize" [ "history" ]
+                           (T.Table [ (k, v) ]) k)
+                  in
+                  go (k :: seen) rest
+            | _ -> go seen rest)
+      in
+      let* () = go [] entries in
       let* persistence =
         match T.get "persistence" t with
         | None -> Ok Save_all
         | Some (T.String "save-all") -> Ok Save_all
         | Some (T.String "none") -> Ok History_none
-        | Some (T.String s) ->
-            unknown_variant [ "history"; "persistence" ] s
-              [ "save-all"; "none" ]
-        | Some _ -> invalid_unit_variant [ "history"; "persistence" ]
+        | Some v -> (
+            match check_persistence v with
+            | Ok () -> Ok Save_all
+            | Error _ as e -> e)
       in
       let* max_bytes = opt_int_at ~expected:"usize" [ "history" ] t "max_bytes" in
       Ok (Some { persistence; max_bytes })
@@ -4545,7 +4566,16 @@ let remaining_field_checks : (string * field_check) list =
                 ( "ToolSuggestDiscoverable",
                   [ "type"; "id" ],
                   [
-                    ("type", FEnum [ "connector"; "plugin" ]);
+                    (* ToolSuggestDiscoverableType is a derive
+                       enum (round 72): a non-string is
+                       "expected enum
+                       ToolSuggestDiscoverableType", not the
+                       unit-variant wording, and a datetime
+                       deserializes as its string spelling *)
+                    ( "type",
+                      FDeriveEnum
+                        ( "ToolSuggestDiscoverableType",
+                          [ "connector"; "plugin" ] ) );
                     ("id", FString);
                   ] ) );
             ( "disabled_tools",
@@ -4553,7 +4583,16 @@ let remaining_field_checks : (string * field_check) list =
                 ( "ToolSuggestDisabledTool",
                   [ "type"; "id" ],
                   [
-                    ("type", FEnum [ "connector"; "plugin" ]);
+                    (* ToolSuggestDiscoverableType is a derive
+                       enum (round 72): a non-string is
+                       "expected enum
+                       ToolSuggestDiscoverableType", not the
+                       unit-variant wording, and a datetime
+                       deserializes as its string spelling *)
+                    ( "type",
+                      FDeriveEnum
+                        ( "ToolSuggestDiscoverableType",
+                          [ "connector"; "plugin" ] ) );
                     ("id", FString);
                   ] ) );
           ] ) );

@@ -19679,5 +19679,433 @@ all "inv" (fun src -> err src = gateway_err)
            consolidation_service_tier='fast'\n"
         = None);
 
+  check "round72 history analytics feedback tool suggest decode"
+    (let module H = Codex_config.Codex_config_history_tool_suggest_toml in
+     let parse src =
+       match T.parse src with Ok v -> v | Error _ -> T.Table []
+     in
+     let hist src = H.decode_history (parse src) in
+     let herr src msg = hist src = Error msg in
+     let ts src = H.decode_tool_suggest_config (parse src) in
+     let terr src msg = ts src = Error msg in
+     let hunknown v =
+       "unknown variant `" ^ v ^ "`, expected `save-all` or `none`"
+     in
+     let tunknown v =
+       "unknown variant `" ^ v ^ "`, expected `connector` or `plugin`"
+     in
+     (* empty / derived-Default decode for the whole cluster *)
+     hist "" = Ok H.default_history
+     && H.default_history.H.h_persistence = H.Save_all
+     && H.default_history.H.h_max_bytes = None
+     && H.default_history_persistence = H.Save_all
+     && H.decode_analytics_config (parse "")
+        = Ok H.default_analytics_config
+     && H.default_analytics_config.H.an_enabled = None
+     && H.decode_feedback_config (parse "") = Ok H.default_feedback_config
+     && H.default_feedback_config.H.fb_enabled = None
+     && ts "" = Ok H.default_tool_suggest_config
+     && H.default_tool_suggest_config.H.tsc_discoverables = []
+     && H.default_tool_suggest_config.H.tsc_disabled_tools = []
+     (* full documents + round trips *)
+     && hist "persistence='none'\nmax_bytes=4096\n"
+        = Ok { H.h_persistence = H.Persistence_none; h_max_bytes = Some 4096L }
+     && hist "persistence='save-all'\n"
+        = Ok { H.default_history with H.h_persistence = H.Save_all }
+     && hist "max_bytes=0\n"
+        = Ok { H.default_history with H.h_max_bytes = Some 0L }
+     && H.decode_analytics_config (parse "enabled=false\n")
+        = Ok { H.an_enabled = Some false }
+     && H.decode_feedback_config (parse "enabled=true\n")
+        = Ok { H.fb_enabled = Some true }
+     && (match
+           ts
+             "[[discoverables]]\ntype='connector'\nid='calendar'\n\
+              [[discoverables]]\ntype='plugin'\nid='slack@curated'\n\
+              [[disabled_tools]]\ntype='plugin'\nid='linear'\n"
+         with
+        | Ok c ->
+            c.H.tsc_discoverables
+            = [
+                { H.tsd_kind = H.Connector; tsd_id = "calendar" };
+                { H.tsd_kind = H.Plugin; tsd_id = "slack@curated" };
+              ]
+            && c.H.tsc_disabled_tools
+               = [ { H.tsdt_kind = H.Plugin; tsdt_id = "linear" } ]
+            && H.decode_tool_suggest_config (H.encode_tool_suggest_config c)
+               = Ok c
+        | Error _ -> false)
+     (* HistoryPersistence derive-enum wording *)
+     && herr "persistence='bogus'\n" (hunknown "bogus")
+     && herr "persistence='SaveAll'\n" (hunknown "SaveAll")
+     && herr "persistence='save_all'\n" (hunknown "save_all")
+     && herr "persistence=''\n" (hunknown "")
+     && herr "persistence=2026-01-02\n" (hunknown "2026-01-02")
+     && herr "persistence=2\n"
+          "invalid type: integer `2`, expected enum HistoryPersistence"
+     && herr "persistence=true\n"
+          "invalid type: boolean `true`, expected enum HistoryPersistence"
+     && herr "persistence=[]\n"
+          "invalid type: sequence, expected enum HistoryPersistence"
+     && herr "persistence=1.5\n"
+          "invalid type: floating point `1.5`, expected enum \
+           HistoryPersistence"
+     && herr "persistence={}\n"
+          "invalid type: map, expected enum HistoryPersistence"
+     (* max_bytes usize arms *)
+     && herr "max_bytes=-1\n" "invalid value: integer `-1`, expected usize"
+     && herr "max_bytes='4096'\n"
+          "invalid type: string \"4096\", expected usize"
+     && herr "max_bytes=1.5\n"
+          "invalid type: floating point `1.5`, expected usize"
+     && herr "max_bytes=true\n" "invalid type: boolean `true`, expected usize"
+     && hist "max_bytes=9223372036854775807\n"
+        = Ok
+            { H.default_history with
+              H.h_max_bytes = Some 9223372036854775807L }
+     (* analytics / feedback boolean not coerced *)
+     && H.decode_analytics_config (parse "enabled='false'\n")
+        = Error "invalid type: string \"false\", expected a boolean"
+     && H.decode_analytics_config (parse "enabled=0\n")
+        = Error "invalid type: integer `0`, expected a boolean"
+     && H.decode_feedback_config (parse "enabled=[]\n")
+        = Error "invalid type: sequence, expected a boolean"
+     && H.decode_feedback_config (parse "enabled=1\n")
+        = Error "invalid type: integer `1`, expected a boolean"
+     (* unknown keys ignored repeated / ill-typed at every level,
+        incl. the Rust field name kind *)
+     && hist "bogus=7\nbogus2={x=[1,true]}\npersistence='none'\n"
+        = Ok { H.default_history with H.h_persistence = H.Persistence_none }
+     && H.decode_history
+          (T.Table
+             [ ("bogus", T.Integer 7L); ("bogus", T.String "x");
+               ("max_bytes", T.Integer 3L) ])
+        = Ok { H.default_history with H.h_max_bytes = Some 3L }
+     && H.decode_analytics_config (parse "bogus='x'\nenabled=true\n")
+        = Ok { H.an_enabled = Some true }
+     && ts "bogus=7\n[[discoverables]]\nkind=7\ntype='plugin'\nid='a'\n"
+        = Ok
+            { H.default_tool_suggest_config with
+              H.tsc_discoverables =
+                [ { H.tsd_kind = H.Plugin; tsd_id = "a" } ] }
+     && terr "[[discoverables]]\nkind='plugin'\nid='a'\n"
+          "missing field `type`"
+     (* duplicate known field before its second value decodes;
+        ill-typed first sighting errors first *)
+     && H.decode_history
+          (T.Table
+             [ ("persistence", T.String "none");
+               ("persistence", T.Integer 7L) ])
+        = Error "duplicate field `persistence`"
+     && H.decode_history
+          (T.Table
+             [ ("max_bytes", T.Integer 1L); ("max_bytes", T.String "x") ])
+        = Error "duplicate field `max_bytes`"
+     && H.decode_history
+          (T.Table
+             [ ("persistence", T.Integer 7L);
+               ("persistence", T.String "none") ])
+        = Error
+            "invalid type: integer `7`, expected enum HistoryPersistence"
+     && H.decode_analytics_config
+          (T.Table [ ("enabled", T.Boolean true); ("enabled", T.Integer 7L) ])
+        = Error "duplicate field `enabled`"
+     && H.decode_feedback_config
+          (T.Table [ ("enabled", T.Integer 7L); ("enabled", T.Boolean true) ])
+        = Error "invalid type: integer `7`, expected a boolean"
+     && H.decode_tool_suggest_config
+          (T.Table
+             [ ("discoverables", T.Array []); ("discoverables", T.Integer 7L) ])
+        = Error "duplicate field `discoverables`"
+     && H.decode_disabled_tool
+          (T.Table
+             [ ("type", T.String "plugin"); ("type", T.Integer 7L);
+               ("id", T.String "a") ])
+        = Error "duplicate field `type`"
+     && H.decode_discoverable
+          (T.Table
+             [ ("id", T.String "a"); ("id", T.Integer 7L);
+               ("type", T.String "plugin") ])
+        = Error "duplicate field `id`"
+     (* ToolSuggestDiscoverableType derive-enum wording *)
+     && terr "[[discoverables]]\ntype='bogus'\nid='a'\n" (tunknown "bogus")
+     && terr "[[discoverables]]\ntype='Connector'\nid='a'\n"
+          (tunknown "Connector")
+     && terr "[[disabled_tools]]\ntype=''\nid='a'\n" (tunknown "")
+     && terr "[[discoverables]]\ntype=2026-01-02\nid='a'\n"
+          (tunknown "2026-01-02")
+     && terr "[[discoverables]]\ntype=2\nid='a'\n"
+          "invalid type: integer `2`, expected enum \
+           ToolSuggestDiscoverableType"
+     && terr "[[disabled_tools]]\ntype=true\nid='a'\n"
+          "invalid type: boolean `true`, expected enum \
+           ToolSuggestDiscoverableType"
+     && terr "[[discoverables]]\ntype=[]\nid='a'\n"
+          "invalid type: sequence, expected enum \
+           ToolSuggestDiscoverableType"
+     && terr "[[discoverables]]\ntype={}\nid='a'\n"
+          "invalid type: map, expected enum ToolSuggestDiscoverableType"
+     (* id string arms; datetime spelling decodes *)
+     && ts "[[discoverables]]\ntype='plugin'\nid=2026-01-02\n"
+        = Ok
+            { H.default_tool_suggest_config with
+              H.tsc_discoverables =
+                [ { H.tsd_kind = H.Plugin; tsd_id = "2026-01-02" } ] }
+     && terr "[[discoverables]]\ntype='plugin'\nid=7\n"
+          "invalid type: integer `7`, expected a string"
+     && terr "[[disabled_tools]]\ntype='plugin'\nid=false\n"
+          "invalid type: boolean `false`, expected a string"
+     && ts "[[disabled_tools]]\ntype='connector'\nid=''\n"
+        = Ok
+            { H.default_tool_suggest_config with
+              H.tsc_disabled_tools =
+                [ { H.tsdt_kind = H.Connector; tsdt_id = "" } ] }
+     (* required fields: missing order, present error beats missing *)
+     && terr "[[discoverables]]\nid='a'\n" "missing field `type`"
+     && terr "[[discoverables]]\ntype='plugin'\n" "missing field `id`"
+     && terr "[[discoverables]]\nbogus=1\n" "missing field `type`"
+     && terr "[[disabled_tools]]\nbogus=1\n" "missing field `type`"
+     && terr "[[discoverables]]\nid=7\n"
+          "invalid type: integer `7`, expected a string"
+     && terr "[[discoverables]]\ntype='bogus'\n" (tunknown "bogus")
+     (* container shapes *)
+     && terr "discoverables=7\n" "invalid type: integer `7`, expected a sequence"
+     && terr "disabled_tools='x'\n"
+          "invalid type: string \"x\", expected a sequence"
+     && terr "discoverables=[7]\n"
+          "invalid type: integer `7`, expected struct \
+           ToolSuggestDiscoverable"
+     && terr "disabled_tools=['x']\n"
+          "invalid type: string \"x\", expected struct \
+           ToolSuggestDisabledTool"
+     && terr "discoverables=[[]]\n"
+          "invalid type: sequence, expected struct ToolSuggestDiscoverable"
+     && ts "discoverables=[]\ndisabled_tools=[]\n"
+        = Ok H.default_tool_suggest_config
+     (* document-order first error, both directions *)
+     && herr "persistence='bogus'\nmax_bytes=-1\n" (hunknown "bogus")
+     && herr "max_bytes=-1\npersistence='bogus'\n"
+          "invalid value: integer `-1`, expected usize"
+     && terr
+          "[[discoverables]]\ntype='bogus'\nid='a'\n\
+           [[disabled_tools]]\ntype='plugin'\nid=7\n"
+          (tunknown "bogus")
+     && terr
+          "[[disabled_tools]]\ntype='plugin'\nid=7\n\
+           [[discoverables]]\ntype='bogus'\nid='a'\n"
+          "invalid type: integer `7`, expected a string"
+     (* non-table struct wording *)
+     && H.decode_history (T.Integer 7L)
+        = Error "invalid type: integer `7`, expected struct History"
+     && H.decode_analytics_config (T.String "x")
+        = Error
+            "invalid type: string \"x\", expected struct AnalyticsConfigToml"
+     && H.decode_feedback_config (T.Array [])
+        = Error "invalid type: sequence, expected struct FeedbackConfigToml"
+     && H.decode_tool_suggest_config (T.Boolean true)
+        = Error
+            "invalid type: boolean `true`, expected struct ToolSuggestConfig");
+
+  check "round72 history tool suggest encode debug normalized"
+    (let module H = Codex_config.Codex_config_history_tool_suggest_toml in
+     (* Serialize shapes *)
+     H.encode_history H.default_history
+     = T.Table [ ("persistence", T.String "save-all") ]
+     && H.encode_history
+          { H.h_persistence = H.Persistence_none; h_max_bytes = Some 12L }
+        = T.Table
+            [ ("persistence", T.String "none"); ("max_bytes", T.Integer 12L) ]
+     && H.encode_analytics_config H.default_analytics_config = T.Table []
+     && H.encode_analytics_config { H.an_enabled = Some false }
+        = T.Table [ ("enabled", T.Boolean false) ]
+     && H.encode_feedback_config H.default_feedback_config = T.Table []
+     && H.encode_feedback_config { H.fb_enabled = Some true }
+        = T.Table [ ("enabled", T.Boolean true) ]
+     && H.encode_tool_suggest_config H.default_tool_suggest_config
+        = T.Table [ ("discoverables", T.Array []); ("disabled_tools", T.Array []) ]
+     && H.encode_discoverable { H.tsd_kind = H.Connector; tsd_id = "cal" }
+        = T.Table [ ("type", T.String "connector"); ("id", T.String "cal") ]
+     && H.encode_disabled_tool { H.tsdt_kind = H.Plugin; tsdt_id = "lin" }
+        = T.Table [ ("type", T.String "plugin"); ("id", T.String "lin") ]
+     && H.decode_history
+          (H.encode_history
+             { H.h_persistence = H.Persistence_none; h_max_bytes = Some 1L })
+        = Ok { H.h_persistence = H.Persistence_none; h_max_bytes = Some 1L }
+     && H.decode_analytics_config
+          (H.encode_analytics_config { H.an_enabled = Some true })
+        = Ok { H.an_enabled = Some true }
+     (* enum string / debug surfaces *)
+     && H.history_persistence_to_string H.Save_all = "save-all"
+     && H.history_persistence_to_string H.Persistence_none = "none"
+     && H.history_persistence_of_string "save-all" = Some H.Save_all
+     && H.history_persistence_of_string "none" = Some H.Persistence_none
+     && H.history_persistence_of_string "SaveAll" = None
+     && H.tool_suggest_discoverable_type_to_string H.Connector = "connector"
+     && H.tool_suggest_discoverable_type_to_string H.Plugin = "plugin"
+     && H.tool_suggest_discoverable_type_of_string "plugin" = Some H.Plugin
+     && H.tool_suggest_discoverable_type_of_string "Plugin" = None
+     (* derived Debug *)
+     && H.debug_history H.default_history
+        = "History { persistence: SaveAll, max_bytes: None }"
+     && H.debug_history
+          { H.h_persistence = H.Persistence_none; h_max_bytes = Some 12L }
+        = "History { persistence: None, max_bytes: Some(12) }"
+     && H.debug_analytics_config { H.an_enabled = Some false }
+        = "AnalyticsConfigToml { enabled: Some(false) }"
+     && H.debug_feedback_config H.default_feedback_config
+        = "FeedbackConfigToml { enabled: None }"
+     && H.debug_discoverable { H.tsd_kind = H.Connector; tsd_id = "cal" }
+        = "ToolSuggestDiscoverable { kind: Connector, id: \"cal\" }"
+     && H.debug_disabled_tool { H.tsdt_kind = H.Plugin; tsdt_id = "a\"b" }
+        = "ToolSuggestDisabledTool { kind: Plugin, id: \"a\\\"b\" }"
+     && H.debug_tool_suggest_config H.default_tool_suggest_config
+        = "ToolSuggestConfig { discoverables: [], disabled_tools: [] }"
+     && H.debug_tool_suggest_config
+          { H.tsc_discoverables =
+              [ { H.tsd_kind = H.Plugin; tsd_id = "x" } ];
+            tsc_disabled_tools =
+              [ { H.tsdt_kind = H.Connector; tsdt_id = "y" } ] }
+        = "ToolSuggestConfig { discoverables: [ToolSuggestDiscoverable \
+           { kind: Plugin, id: \"x\" }], disabled_tools: \
+           [ToolSuggestDisabledTool { kind: Connector, id: \"y\" }] }"
+     (* constructors + normalized *)
+     && H.disabled_tool_plugin "lin"
+        = { H.tsdt_kind = H.Plugin; tsdt_id = "lin" }
+     && H.disabled_tool_connector "cal"
+        = { H.tsdt_kind = H.Connector; tsdt_id = "cal" }
+     && H.disabled_tool_normalized (H.disabled_tool_connector " cal ")
+        = Some (H.disabled_tool_connector "cal")
+     && H.disabled_tool_normalized (H.disabled_tool_plugin "\t lin \n")
+        = Some (H.disabled_tool_plugin "lin")
+     && H.disabled_tool_normalized (H.disabled_tool_connector "   ") = None
+     && H.disabled_tool_normalized (H.disabled_tool_plugin "") = None
+     && H.disabled_tool_normalized (H.disabled_tool_connector "a b")
+        = Some (H.disabled_tool_connector "a b")
+     && H.disabled_tool_normalized
+          (H.disabled_tool_connector "\xc2\xa0cal\xe3\x80\x80")
+        = Some (H.disabled_tool_connector "cal")
+     && H.disabled_tool_normalized
+          (H.disabled_tool_plugin "\xe2\x80\x8bx")
+        = Some (H.disabled_tool_plugin "\xe2\x80\x8bx"));
+
+  check "round72 history tool suggest wiring"
+    (let err_path src =
+       match T.parse src with
+       | Ok v -> (
+           match Ty.decode v with
+           | Error e -> Some (e.Ty.path, e.Ty.message)
+           | Ok _ -> None)
+       | Error _ -> None
+     in
+     (* HistoryPersistence derive-enum wording through Ty.decode
+        (was the unit-variant wording before round 72) *)
+     err_path "[history]\npersistence=2\n"
+     = Some
+         ( [ "history"; "persistence" ],
+           "invalid type: integer `2`, expected enum HistoryPersistence" )
+     && err_path "[history]\npersistence=true\n"
+        = Some
+            ( [ "history"; "persistence" ],
+              "invalid type: boolean `true`, expected enum \
+               HistoryPersistence" )
+     && err_path "[history]\npersistence=2026-01-02\n"
+        = Some
+            ( [ "history"; "persistence" ],
+              "unknown variant `2026-01-02`, expected `save-all` or `none`" )
+     && err_path "[history]\npersistence='bogus'\n"
+        = Some
+            ( [ "history"; "persistence" ],
+              "unknown variant `bogus`, expected `save-all` or `none`" )
+     && err_path "[history]\nmax_bytes=-1\n"
+        = Some
+            ( [ "history"; "max_bytes" ],
+              "invalid value: integer `-1`, expected usize" )
+     && err_path "history=7\n"
+        = Some ([ "history" ], "invalid type: integer `7`, expected struct History")
+     && err_path "[history]\npersistence='none'\nmax_bytes=10\nbogus=7\n"
+        = None
+     (* duplicate history field through Ty.decode (programmatic;
+        first sighting used to win silently) *)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "history",
+                    T.Table
+                      [ ("persistence", T.String "none");
+                        ("persistence", T.Integer 7L) ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "history" ]
+            && e.Ty.message = "duplicate field `persistence`"
+        | Ok _ -> false)
+     && (match
+           Ty.decode
+             (T.Table
+                [
+                  ( "history",
+                    T.Table
+                      [ ("max_bytes", T.Integer 1L);
+                        ("max_bytes", T.String "x") ] );
+                ])
+         with
+        | Error e ->
+            e.Ty.path = [ "history" ]
+            && e.Ty.message = "duplicate field `max_bytes`"
+        | Ok _ -> false)
+     (* ToolSuggestDiscoverableType derive-enum wording through
+        Ty.decode (was the unit-variant wording before round 72) *)
+     && err_path "[[tool_suggest.discoverables]]\ntype=2\nid='a'\n"
+        = Some
+            ( [ "tool_suggest"; "discoverables"; "type" ],
+              "invalid type: integer `2`, expected enum \
+               ToolSuggestDiscoverableType" )
+     && err_path "[[tool_suggest.disabled_tools]]\ntype=true\nid='a'\n"
+        = Some
+            ( [ "tool_suggest"; "disabled_tools"; "type" ],
+              "invalid type: boolean `true`, expected enum \
+               ToolSuggestDiscoverableType" )
+     && err_path "[[tool_suggest.discoverables]]\ntype=2026-01-02\nid='a'\n"
+        = Some
+            ( [ "tool_suggest"; "discoverables"; "type" ],
+              "unknown variant `2026-01-02`, expected `connector` or \
+               `plugin`" )
+     && err_path "[[tool_suggest.discoverables]]\ntype='bogus'\nid='a'\n"
+        = Some
+            ( [ "tool_suggest"; "discoverables"; "type" ],
+              "unknown variant `bogus`, expected `connector` or `plugin`" )
+     && err_path "[[tool_suggest.discoverables]]\nid='a'\n"
+        = Some
+            ([ "tool_suggest"; "discoverables" ], "missing field `type`")
+     && err_path "[[tool_suggest.disabled_tools]]\ntype='plugin'\n"
+        = Some
+            ([ "tool_suggest"; "disabled_tools" ], "missing field `id`")
+     && err_path
+          "[[tool_suggest.discoverables]]\nkind=7\ntype='plugin'\nid='a'\n"
+        = None
+     && err_path "[tool_suggest]\nbogus=7\n" = None
+     && err_path "tool_suggest=7\n"
+        = Some
+            ( [ "tool_suggest" ],
+              "invalid type: integer `7`, expected struct ToolSuggestConfig" )
+     (* analytics / feedback wiring *)
+     && err_path "[analytics]\nenabled='false'\n"
+        = Some
+            ( [ "analytics"; "enabled" ],
+              "invalid type: string \"false\", expected a boolean" )
+     && err_path "[feedback]\nenabled=0\n"
+        = Some
+            ( [ "feedback"; "enabled" ],
+              "invalid type: integer `0`, expected a boolean" )
+     && err_path "analytics=7\n"
+        = Some
+            ( [ "analytics" ],
+              "invalid type: integer `7`, expected struct \
+               AnalyticsConfigToml" )
+     && err_path "[analytics]\nenabled=false\nbogus=7\n[feedback]\nenabled=true\n"
+        = None);
+
+
   Printf.printf "%d checks, %d failures\n%!" !checks !failures;
   if !failures > 0 then exit 1

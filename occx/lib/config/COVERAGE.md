@@ -10151,3 +10151,83 @@ MemoriesConfig::from (which defaults V1/false, pinned as
 upstream); the remaining FEnum fields keep their unit-variant
 wording pending their own pins; schemars shapes stay with the
 schema track.
+
+## Completeness deepening round 72 (2026-12-26)
+
+Registry unchanged this round (unit-surface files untouched;
+counts from the test run below): the six unit-surface files
+register 640 check names, all unique (upstream 147, requirements
+160, loader 92, misc 135, cloud 59, model-provider 47); remaining
+unregistered 0, blocked 0.  Three new config_test check names
+(336 total).  One new semantic file
+(codex_config_history_tool_suggest_toml.ml, 388 lines).
+
+Cluster: types.rs History / HistoryPersistence /
+AnalyticsConfigToml / FeedbackConfigToml /
+ToolSuggestDiscoverableType / ToolSuggestDiscoverable /
+ToolSuggestDisabledTool / ToolSuggestConfig typed serde surface
+(previously only the field-check table arms for analytics /
+feedback / tool_suggest and the hand-rolled decode_history
+extractor).  Exact pins in three new checks (~140 assertion
+arms: empty/derived-Default decode for the whole cluster; full
+documents and round trips; HistoryPersistence derive-enum
+wording for bogus/case/underscore/empty/datetime spellings and
+integer/boolean/sequence/float/map enum-expectation wording;
+max_bytes usize negative invalid-value vs string/float/boolean
+invalid-type, zero and i64-max decoding; analytics/feedback
+boolean not coerced; schemars-only deny unknown keys ignored
+even repeated/ill-typed at every level and the Rust field name
+kind ignored as unknown; duplicate known field before the
+second value decodes vs ill-typed first sighting at history,
+analytics, feedback, tool-suggest and entry level;
+ToolSuggestDiscoverableType derive-enum wording incl. datetime;
+id string wording with datetime spelling decoding and empty id
+decoding; required type/id missing order with present-field
+errors beating missing; container sequence/struct wording;
+document-order first error both directions; non-table struct
+wording for all four structs; Serialize persistence always
+materialized with max_bytes skipping when None, enabled
+skipping when None, both tool-suggest vectors materializing
+even empty, entry type-then-id renamed key; enum to/of string;
+derived Debug incl. Rust field name kind; plugin/connector
+constructors and normalized trim matrix incl. Unicode
+Pattern_White_Space (NBSP, ideographic space) trimming and
+zero-width space not trimming; ConfigToml wiring path+wording
+incl. duplicate history fields through Ty.decode).
+
+Production fixes from the deepened pins: HistoryPersistence
+and ToolSuggestDiscoverableType are derive enums, but
+decode_history and the tool_suggest field table used the
+custom string-only "unit variant" wording (FEnum), so a
+non-string persistence/type reported the wrong error and a
+datetime spelling was not an unknown variant; both now report
+"expected enum HistoryPersistence" /
+"expected enum ToolSuggestDiscoverableType" (FDeriveEnum in
+the table).  decode_history also silently kept the first
+sighting of a duplicate persistence/max_bytes (T.get
+first-wins, no duplicate check in its document-order walk);
+a duplicate known field is now the duplicate-field error at
+the history path before its second value decodes.  The typed
+cluster decode, encode, Debug, constructors and normalized
+bodies had no bodies; all added in the new file with upstream
+semantics.
+
+ococ overlap registration (registration only, no linking):
+ococ has no history / analytics / feedback / tool-suggest
+config surface.  Nothing verified to reuse.  No reuse was
+available.
+
+Build + tests green (TMPDIR cache, dune runtest -j 2, separate
+build dir): config_test 336, upstream 147 (146 consistent /
+1 drift / 0 blocked), requirements 160/160, loader 92/92,
+misc 135/135, cloud 59/59, model-provider 47/47, sandbox
+surface 56.  Remaining: 0 unregistered, 0 blocked.
+Long tail, honestly: duplicate known fields are only
+reachable programmatically since TOML text rejects duplicate
+keys at parse; usize values above the TOML i64 range are
+unreachable from TOML text and not pinned programmatically;
+normalized trims the Unicode Pattern_White_Space set (pinned
+for NBSP/ideographic space) but invalid UTF-8 ids are
+unreachable from TOML text; the remaining FEnum fields keep
+their unit-variant wording pending their own pins; schemars
+shapes stay with the schema track.
