@@ -10106,3 +10106,55 @@ Build: TMPDIR=~/workspace/.tmp-cache/ut8-sandbox dune build
 -j2 --build-dir ~/workspace/.build-sandbox-ut8 selftest exe
 green; selftest 869 checks all pass (822 + 46 new + 1 count),
 probes 687/687 blocked. No push (integrator).
+
+Unit-test ninth round (2026-12-26, sandbox line): new
+codex_sandbox_unit_test_proxy_accept_audit_semantics.ml pins 45
+upstream network-proxy tests by name, semantic 1:1, real-run:
+network_policy audit 9 (observer domain+non-domain, decider
+allow override, baseline allow execution id, baseline deny,
+decider ask, metadata fields, non-domain block event,
+not_allowed_local deny, ask source), connect_policy 6 (direct
+connector non-public reject/allow arms with a real loopback
+listener and real dial, policy refresh cannot grant a missing
+dial approval incl. mapped/NAT64 blocked spellings and SOCKS
+name-literal authorization, non-public resolved addresses for
+an allowlisted hostname), http_proxy 22 (CONNECT limited/
+allowlisted/environment-id/brokered-defer/hooked-no-MITM/
+denylisted, all-resolved-blocked policy denial with audit
+allow+deny and one blocked record, plaintext credential
+opt-in, configured forward scheme/port/scope matrix, brokered
+alias plain block, opaque server-first tunnel with real banner
+bytes, inbound CONNECT upstream attribution with a real
+captured upstream head carrying only the controller call id,
+absolute-form HTTPS hooked block with zero upstream dials,
+unix-socket method/allowlist/attempt arms, private-IP
+upstream routing, Host-header validation, hop-by-hop removal),
+socks5 8 (disabled/limited-non-HTTPS/UDP audit events, limited
+MITM, brokered TLS detect, limited without MITM, hooked MITM /
+hooked non-HTTPS).  Production accept/plain/socks/connect
+bodies run against production runtime state (mock DNS only),
+audit emitter, blocked queue, hook compiler/evaluator and
+credential-destination matcher.
+Production deviations fixed: (1) audit tracing field was
+http.request.request_method, upstream is http.request.method.
+(2) forward_connect_tunnel dropped connect_call_id, so inbound
+CONNECT attribution could never reach the upstream connector;
+dial now receives proxy + call id.  Remaining residual:
+sandboxing launch windows tilde 1 blocked platform,
+platform_verified=false, plan-only 0; network-proxy tests
+absent by name in code 58 of 424 in the series count
+(103 - 45; raw machine recount 60, next clusters proxy
+builder/lifecycle, config, certs CA bundle, main_tests,
+runtime unix-socket).  Hook engine wiring, -P profile and
+approved-hosts transport stay registered residuals.
+Negative interception probes expanded 687 to 703
+(proxy-accept/audit/connect/socks env spellings, double-slash/
+dotdot/symlink spellings, writers, node, loopback+egress
+network, read-only shell/python), all 703 blocked in this VM
+(proc-omitted variant); environment-unavailable stays an
+explicit skip, never a pass.  ococ overlap registered only:
+ococ has no network proxy.  Build: TMPDIR=
+~/workspace/.tmp-cache/ut9-sandbox dune build -j2
+--build-dir ~/workspace/.build-sandbox-ut9 selftest exe green;
+selftest 915 checks all pass (869 + 45 new + 1 count), probes
+703/703 blocked.  No push (integrator).

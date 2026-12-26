@@ -1183,7 +1183,10 @@ type forward_tunnel_ops = {
   forward_log : string -> string -> unit;
   allow_upstream_proxy : unit -> (bool, string) result;
   proxy_for_connect : authority -> string option * string option;
-  dial : authority -> string option -> (unit, string) result;
+  (* dial receives the selected upstream proxy and the
+     connect call id for upstream attribution; dropping the
+     call id would lose the attribution header upstream. *)
+  dial : authority -> string option -> string option -> (unit, string) result;
   forward_stream : authority -> (unit, string) result;
   elapsed_ms : unit -> int;
 }
@@ -1202,7 +1205,7 @@ let forward_connect_tunnel forward_ops request =
                 (Printf.sprintf "failed to read upstream proxy setting: %s" err);
               false
         in
-        let proxy, _connect_call_id =
+        let proxy, connect_call_id =
           if allow_upstream_proxy then forward_ops.proxy_for_connect authority
           else (None, None)
         in
@@ -1226,7 +1229,7 @@ let forward_connect_tunnel forward_ops request =
         forward_ops.forward_log "info"
           (Printf.sprintf "CONNECT upstream dial started (target=%s)"
              authority_text);
-        (match forward_ops.dial authority proxy with
+        (match forward_ops.dial authority proxy connect_call_id with
          | Error err ->
              forward_ops.forward_log "warn"
                (Printf.sprintf

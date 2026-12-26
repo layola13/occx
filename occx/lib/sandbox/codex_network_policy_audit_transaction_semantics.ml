@@ -363,7 +363,7 @@ let emit_policy_audit_event state ~timestamp args =
       ("network.transport.protocol", as_policy_protocol args.audit_protocol);
       ("server.address", args.audit_server_address);
       ("server.port", string_of_int args.audit_server_port);
-      ( "http.request.request_method",
+      ( "http.request.method",
         Option.value args.audit_method ~default:default_method );
       ( "client.address",
         Option.value args.audit_client_addr ~default:default_client_address );
