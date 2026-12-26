@@ -10521,3 +10521,59 @@ dune build -j2 --build-dir
 ~/workspace/.tmp-cache/ut15-sandbox-build selftest exe
 green; selftest 1154 checks all pass (1107 + 46 new + 1
 count), probes 799/799 blocked.  No push (integrator).
+
+Unit-test sixteenth round (2026-12-27, sandbox line, resumed
+after restart drain; in-flight work salvaged, not discarded):
+machine recount first -- network-proxy absent by name 0 of 426
+(round 12), so this round takes the approved-hosts /
+hook-trust interception cluster.  New production
+codex_network_approval_session.ml (410 lines) transcribes the
+synchronous state core of upstream
+core/src/tools/network_approval.rs; new
+codex_sandbox_unit_test_approved_host_hook_semantics.ml pins
+24 of the 28 network_approval_tests.rs cases by name,
+semantic 1:1, real-run: lion A pure-semantic (pending dedupe
+scope execution/port/environment/turn, session approved-host
+scope environment + protocol/port with ASCII-lowercased host,
+commit-wait replacing stale grants, owner-drop fail-closed
+preserving replacement generation, denial-only execution
+cancellation, allow-once/session mapping, Never-only flow
+disable, Managed-only profile gate, active-call context and
+ambiguity never guessed, blocked-vs-explicit outcome
+precedence, disconnect fallback cancelling and yielding to
+explicit denial, denial messages bounded to 900 approx
+tokens), plus one approved-hosts priority probe (session
+denial wins over session approval for the identical key;
+approval never leaks across environment/protocol/port).
+B mockable IO: 12 hook-trust marker cases with real shell
+commands against Codex_hook_trust_gate (trusted same-hash
+executes observation and constraint; untrusted/unknown/
+changed-hash/whitespace-edit/forged-hash observation skips
+with visible notice and no marker; constraint skips as
+recorded fail-open residual and no marker; notices carry the
+current hash; three-state decision matrix).  No production
+deviation found in existing code; the denial-bounding
+production function was missing and added (fail-closed:
+denial stays an error).  Remaining residual: sandboxing
+launch windows tilde 1 blocked platform, windows-sandbox-rs
+3 absent by name blocked platform (pure subsets not
+fake-converted), network_approval_tests async/deferred
+remainder 4 registered (execution-cancellation boundary,
+manual prompt wakeups, deferred finish, deferred
+registration; async transport stays with owning lines),
+hook engine wiring to the trust gate, -P profile wiring and
+approved-hosts decider/remote transport registered
+residuals, platform_verified = false, plan-only 0.
+Negative interception probes expanded 799 to 815
+(approved-host/hook-trust/pending-approval/session-denied/
+attribution env spellings, double-slash/dotdot/symlink
+spellings, writers, node, loopback+egress network, read-only
+shell/python), all 815 blocked in this VM (proc-omitted
+variant); environment-unavailable stays an explicit skip,
+never a pass.  ococ overlap registered only: ococ has no
+network approval service or hook trust gate.  Build:
+TMPDIR=~/workspace/.tmp-cache/ut16-sandbox dune build -j2
+--build-dir ~/workspace/.tmp-cache/ut16-sandbox-build
+selftest exe green; selftest 1192 checks all pass (1154 + 37
+new + 1 count), probes 815/815 blocked.  No push
+(integrator).

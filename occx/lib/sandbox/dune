@@ -165,7 +165,9 @@
   codex_sandbox_unit_test_windows_allow_resolved_semantics
   codex_sandbox_unit_test_windows_setup_semantics
   codex_sandbox_unit_test_windows_residual_semantics
-  codex_sandbox_unit_test_spawn_prep_semantics)
+  codex_sandbox_unit_test_spawn_prep_semantics
+  codex_network_approval_session
+  codex_sandbox_unit_test_approved_host_hook_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)
