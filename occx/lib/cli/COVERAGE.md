@@ -12696,3 +12696,81 @@ backspace/formfeed as unicode escapes instead of serde
 -j 2, isolated build dir + TMPDIR=~/workspace/.tmp-cache/
 cli-ut19).  ococ overlap: none found.  New-write share:
 100%.
+
+## Unit-test surface expansion round 20: execpolicy basic parser/engine (2026-12-27)
+
+Cli denominator 447 re-verified closed (447/447, remaining 0,
+round 14), adjacent utils/cli 28/28 (round 15),
+websocket-auth 14/14 (round 18) and execpolicy 8/38
+(round 19), separate calibers, never mixed, no cross-track
+sum.  This round pins the remaining 30 execpolicy
+tests/basic.rs parser/engine cases executably in
+codex_cli_unit_execpolicy_policy_probes (resident in
+selftest, 49 cases with negative neighbours and parameter
+differentials): network domain compilation with later-rule
+override and prompt ignored, wildcard rejection, basic
+match, justification on forbidden/allow and empty
+rejection, add_prefix_rule extension and empty rejection,
+multiple policy files, first-token alias expansion vs tail
+aliases not cartesian-expanded, match/not_match example
+enforcement (list and shlex string forms), strictest
+decision across matches and across commands, heuristics
+fallback, host_executable parsing/dedupe, non-absolute /
+separator-name / wrong-basename rejection, last definition
+wins, basename resolution when allowed, managed basename
+restrictions preserved under absolute amendments
+(canonical and exact-denial arms), examples honouring host
+resolution, canonical resolution using only relevant
+declarations, empty allowlist, path-not-in-allowlist,
+fallback without mapping, exact match not overridden, and
+canonical matching per token (case folding expansion,
+long-s, composed/decomposed accents, U+0345 reorder,
+fullwidth non-match).  Neighbours: invalid
+decision/protocol/pattern/example shapes fail closed with
+upstream wording and type names, example-validation errors
+carry source location with not_match checked before match,
+validation is per-file rules over accumulated host
+declarations, Unicode-whitespace justification rejected,
+dot host names rejected, host paths lexically normalized
+before dedupe, resolve/canonical/decision parameters flip
+outcomes, relative program host fallback absolutizes,
+unknown globals/assignments/juxtaposed calls/duplicate or
+unknown keywords fail closed while positional args,
+comments and semicolons parse, allowed-prefix rendering,
+merge overlay, fingerprint order independence,
+add_network_rule validation, canonical folding neighbours
+(ligature, Kelvin, dotted capital I, Hangul jamo), managed
+network-denial and host-map preservation.  Cumulative
+adjacent pinned: 38 of 38; remaining 0.  Lion class A pure
+semantics throughout; B/C/D none in cluster.  Skip count:
+0, zero silent skips.  Registered residuals, not hidden:
+general Starlark programs beyond the three policy globals
+(assignments, control flow, other builtins, f-string
+interpolation) are rejected fail-closed instead of
+evaluated under upstream standard globals; Windows
+executable lookup folding is a cfg arm not executable on
+Linux; canonical tables carry Unicode 15.0 data, so
+codepoints assigned later fold/decompose as identity.
+Deviations found and fixed (fail-open first): (1) no
+policy engine existed in this partition -- matched rules
+were classified integrator inputs, so a wired caller had
+no prefix matching, host resolution, example validation
+or managed-preservation logic at all.  Production now
+carries codex_cli_execpolicy_policy (PolicyParser over the
+three globals with upstream validation order and error
+wording, first-token alias expansion, exact-before-host
+resolution, canonical NFD/full-fold/NFD matching with
+tabled decomposition/folding/combining-class data,
+compiled network domains, merge overlay, fingerprint and
+preserves_managed_requirements incl. can_weaken_fallback)
+plus codex_cli_execpolicy_canonical_tables.  (2)
+validate_justification trimmed ASCII only, so a
+Unicode-whitespace-only justification passed; now Unicode
+trim like upstream.  (3) validate_host_executable_name
+accepted "." and ".." as bare names; now rejected per
+Path components/file_name semantics.  selftest 3,521
+checks, 0 failures (dune -j 2, isolated build dir
+_build-ut20-cli + TMPDIR=~/workspace/.tmp-cache/ut20-cli;
+first run had the known pid_tracker bash-subshell race
+under 8-track load, rerun green, unrelated).  ococ
+overlap: none found.  New-write share: 100%.

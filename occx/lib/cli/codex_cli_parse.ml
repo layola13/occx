@@ -43,6 +43,7 @@ module Root_wiring_plan = Codex_cli_root_wiring_plan
 module Scan_registry_integration_bodies =
   Codex_cli_scan_registry_integration_cases
 module Execpolicy_test_cases = Codex_cli_execpolicy_test_cases
+module Execpolicy_policy = Codex_cli_execpolicy_policy
 module Exec_server_standalone_tests =
   Codex_cli_exec_server_standalone_tests
 module Adjacent_unit_test_cases = Codex_cli_adjacent_unit_test_cases

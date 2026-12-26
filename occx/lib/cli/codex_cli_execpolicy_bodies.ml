@@ -849,7 +849,7 @@ let parser_globals =
 let validate_justification = function
   | None -> Ok None
   | Some raw ->
-      if String.trim raw = "" then
+      if trim_unicode_whitespace raw = "" then
         Error "justification cannot be empty"
       else Ok (Some raw)
 
@@ -862,6 +862,7 @@ let validate_host_executable_name name =
     Error "host_executable name cannot be empty"
   else if
     String.contains name '/' || String.contains name '\\'
+    || name = "." || name = ".."
   then
     Error
       (Printf.sprintf
