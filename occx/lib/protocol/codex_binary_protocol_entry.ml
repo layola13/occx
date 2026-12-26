@@ -2226,3 +2226,7 @@ let protocol_event_depth_gate_entry =
 (* Model unit-depth gate (unit-test round 4 wiring). *)
 let model_depth_gate_entry =
   Codex_model_unit_depth_probes.model_depth_gate
+
+(* Permissions unit-depth gate (unit-test round 5 wiring). *)
+let permissions_depth_gate_entry =
+  Codex_permissions_unit_depth_probes.permissions_depth_gate

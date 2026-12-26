@@ -12028,3 +12028,62 @@ pre-round total: 17 depth probes + 3 count pins + 1
 binary-entry gate; first run 3,826 ok / 2 FAIL as above,
 runs CPU-starved by concurrent tracks).  Remaining primary
 body occurrences 0 (unchanged).
+
+Unit-test surface round 5 (protocol line, denominator 399
+unchanged): assertion-depth re-verification of the next
+largest remaining named cluster,
+protocol/src/permissions_tests.rs (55 cases).  Every
+upstream assertion was re-read against the Dec-24
+byte-surface pins; the sub-assertions and adversarial
+variants they did not cover are transcribed in
+codex_permissions_unit_depth_probes.ml (19 checks, lion
+four-way: pure semantics 18, mock IO 1 -- gitdir-pointer
+relative/CRLF/dangling variants against real temp dirs,
+blocked 0 in this cluster, implementation detail 0).
+Fail-open probes: forged entry/policy wires (duplicate
+access deny-then-write, duplicate kind
+restricted-then-unrestricted, near-miss access/kind
+spellings, wrong-typed entries and glob depth, legacy
+none alias is deny), inherited-metadata boundaries
+smuggled as write/skip/non-metadata entries,
+same-specificity precedence in every entry order,
+sibling-prefix and dotdot candidates, encoded URI escapes
+with POSIX case sensitivity, slash_tmp/tmpdir/minimal
+scope, invalid deny globs under both behaviors, metadata
+protection scope (an explicit .git rule unprotects only
+.git), the read/write narrowing asymmetry for unknown
+specials, additional roots never reopening a deny, scoped
+materialization escapes clearing all grants, deny
+preservation across policy kinds, and unrepresentable
+denies needing direct enforcement.  First run: 3,849 ok /
+2 FAIL, frozen as two clusters.  One pin was mis-stated
+against upstream production semantics and corrected to
+upstream (not weakened): include_platform_defaults gates
+on can_read, which a minimal write entry also satisfies;
+only minimal deny does not.  One real production gap found
+and fixed in the production body only: glob_pattern_valid
+in Codex_protocol_auxiliary_types accepted a misplaced
+recursive wildcard ("**a", "a**", "a**b", "***") as a
+component star, so such a deny glob silently matched
+narrowly instead of failing closed; globset requires **
+to be one whole path component, and validity now rejects
+any star run that is not exactly that (glob matching
+itself is unchanged).  Wiring registry 17 points, every
+registered point has a caller, plus the
+permissions_depth_gate sub-path re-exported from the
+binary protocol entry.  ococ overlap registered only;
+nothing reused.  Remaining depth tail: 166 named cases
+(221 - 55), plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.
+
+Selftest (unit-test round 5): TMPDIR=
+~/workspace/.tmp-cache/protocol-unit5 dune build -j 2
+--build-dir ~/workspace/.tmp-cache/protocol-unit5/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then the
+exe under the same TMPDIR; full protocol selfcheck: 3,851
+ok, 0 FAIL, "all self-checks passed" (+23 over the 3,828
+pre-round total: 19 depth probes + 3 count pins + 1
+binary-entry gate; first run 3,849 ok / 2 FAIL as above,
+runs CPU-starved by concurrent tracks).  Remaining
+primary body occurrences 0 (unchanged).

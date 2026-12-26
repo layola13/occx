@@ -4159,6 +4159,26 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcription round5 permissions depth: " ^ name) ok)
+    Codex_protocol.Codex_permissions_unit_depth_probes.checks;
+  check "unit transcription round5 transcribed case count"
+    (Codex_protocol.Codex_permissions_unit_depth_probes.transcribed_case_count
+     = 55);
+  check "unit transcription round5 blocked case count"
+    (Codex_protocol.Codex_permissions_unit_depth_probes.blocked_case_count = 0);
+  check "unit transcription round5 check count"
+    (Codex_protocol.Codex_permissions_unit_depth_probes.check_count = 19);
+  check "binary entry permissions depth gate intercepts duplicate kind"
+    (match
+       Entry.permissions_depth_gate_entry
+         (J.Object
+            [ ("kind", J.String "restricted");
+              ("kind", J.String "unrestricted") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

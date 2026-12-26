@@ -1366,6 +1366,12 @@ let glob_parse_class pattern i =
        | Error () -> Error ()
        | Ok (ranges, posix) -> Ok (Some (neg, ranges, posix, close + 1)))
 
+(* globset validity (build_read_deny_glob upstream): besides
+   unclosed alternates/classes and dangling escapes, a star
+   run of two or more is the recursive wildcard and must be
+   one whole path component -- "**a", "a**", "a**b" and "***"
+   are invalid patterns, so a deny glob using them fails
+   closed instead of silently matching as a component star. *)
 let glob_pattern_valid pattern =
   match glob_expand_alternates pattern with
   | Error () -> false
@@ -1383,6 +1389,17 @@ let glob_pattern_valid pattern =
                   | Error () -> false
                   | Ok None -> go (i + 1)
                   | Ok (Some (_, _, _, next)) -> go next)
+              | '*' ->
+                  let rec run_end k =
+                    if k < lp && pat.[k] = '*' then run_end (k + 1) else k
+                  in
+                  let after = run_end i in
+                  let run = after - i in
+                  (run = 1
+                   || (run = 2
+                       && (i = 0 || pat.[i - 1] = '/')
+                       && (after >= lp || pat.[after] = '/')))
+                  && go after
               | _ -> go (i + 1)
           in
           go 0)
