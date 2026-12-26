@@ -12142,3 +12142,69 @@ the exe under the same TMPDIR; full protocol selfcheck:
 second run 3,872 ok / 1 FAIL as above, runs CPU-starved
 by concurrent tracks).  Remaining primary body
 occurrences 0 (unchanged).
+
+Unit-test surface round 7 (protocol line, denominator 399
+unchanged): assertion-depth re-verification of the next
+named clusters, sanitized_git_url_tests.rs (22),
+config_types.rs tests (8), agent_path.rs tests (5),
+response_item_id_tests.rs (5), account.rs tests (5),
+shell_environment tests (3 + 3 platform arms),
+request_country_tests.rs (2) and approvals.rs tests (2):
+55 cases transcribed in
+codex_credential_config_unit_depth_probes.ml (24 checks,
+lion four-way: pure semantics 22, mock IO 1 -- command
+scrubber against a real child environment, blocked 0 in
+these clusters (Windows shell-environment arms run
+through the platform parameter), implementation detail 1
+-- ResponseItemId equality by wire string).  Fail-open
+probes: credential authority confusion (empty/multiple
+userinfo, host smuggling, scheme-relative input, port
+and IPv6 forgery, helper command payloads incl. Unicode
+whitespace, local-path remotes), strict serde wires
+(duplicate known fields, wrong-typed options, double-
+option mask collapse), profile-name traversal, agent-path
+reserved segments, allocation provenance forgery, plan
+alias/case degradation, environment scrubbing order,
+request-country normalization, guardian/exec-approval
+decision forgery.  First run: 3,893 ok / 8 FAIL, frozen
+as eight clusters; one pin was mis-stated against
+upstream semantics and corrected (a generation suffix
+attaches only to a bare reservation), the rest were real
+production gaps fixed in production bodies only:
+sanitize_git_url now rejects overflowing ports, forged
+IPv6 brackets, Unicode-whitespace helper payloads and
+scheme-relative credential smuggling, keeps ssh git with
+an empty password, strips file credentials to an empty
+host, and preserves local-path remotes; duplicate known
+fields error in collaboration-mode and web-search tool
+config wires (location via a new strict result codec);
+the CollaborationModeMask wire codec, typed
+exec_approval_starts_command and create_env_from_vars
+platform arm were missing and are transcribed;
+ResponseItemId allocation rejects negative u64 numbers,
+wrong-typed prefix/suffix and duplicate fields, and the
+msg_input_ boundary strips exactly.  Wiring registry 17
+points, every registered point has a caller, plus the
+credential_config_depth_gate sub-path re-exported from
+the binary protocol entry.  ococ overlap registered only;
+nothing reused.  Remaining depth tail: 69 named cases
+(124 - 55: executed_tool_calls 16, target_tests 10,
+items 5, target_approved_materialization 4,
+item_metadata 4, local_aliases 3, guardian 3, mcp 3,
+session_id 2, reasoning_effort 2, catalog_selection 2,
+access_programs 2, configuration_update 2, exec_output
+depth 2, and nine single-case files), plus the 1
+macOS-blocked case from round 2 awaiting a native host;
+no denominator change, no cross-track sum.
+
+Selftest (unit-test round 7): TMPDIR=
+~/workspace/.tmp-cache/ut7-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut7-protocol/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+3,901 ok, 0 FAIL, "all self-checks passed" (+28 over the
+3,873 pre-round total: 24 depth probes + 3 count pins +
+1 binary-entry gate; first run 3,893 ok / 8 FAIL and
+second run 3,900 ok / 1 FAIL as above, runs CPU-starved
+by concurrent tracks).  Remaining primary body
+occurrences 0 (unchanged).

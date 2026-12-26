@@ -582,6 +582,23 @@ let populate_env_for_platform ~is_windows vars policy thread_id =
 let populate_env vars policy thread_id =
   populate_env_for_platform ~is_windows:false vars policy thread_id
 
+(* create_env_from_vars (shell_environment.rs): populate_env,
+   plus the Windows PATHEXT workaround -- inserted only when
+   no case-variant of the name is already present. *)
+let create_env_from_vars_for_platform ~is_windows vars policy thread_id =
+  let env_map = populate_env_for_platform ~is_windows vars policy thread_id in
+  if
+    is_windows
+    && not
+         (List.exists
+            (fun (k, _) -> String.lowercase_ascii k = "pathext")
+            env_map)
+  then env_map @ [ ("PATHEXT", ".COM;.EXE;.BAT;.CMD") ]
+  else env_map
+
+let create_env_from_vars vars policy thread_id =
+  create_env_from_vars_for_platform ~is_windows:false vars policy thread_id
+
 (* mcp.rs / mcp_approval_meta.rs constants verbatim *)
 let openai_elicitation_extension_id = "openai/elicitation"
 let openai_form_extension_id = "openai/form"

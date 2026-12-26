@@ -216,15 +216,35 @@ let collaboration_mode_to_json cm =
              ]) );
     ]
 
+(* Duplicate known fields are serde derive errors, never
+   first-wins; unknown duplicates stay ignored. *)
+let duplicate_known_field j names =
+  match j with
+  | J.Object fields ->
+      List.find_opt
+        (fun name ->
+          List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+        names
+  | _ -> None
+
 (* Strict serde form (round 49 negative probes): Settings
    model is a required string; the two Option fields may be
    absent or null but a present wrong-typed value (or an
    unknown reasoning effort) is an error, never silently
-   cleared. *)
+   cleared.  Duplicate known fields error (round 7). *)
 let collaboration_mode_of_json j =
-  match (J.opt_string j "mode", J.find "settings" j) with
+  match duplicate_known_field j [ "mode"; "settings" ] with
+  | Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | None -> (
+      match (J.opt_string j "mode", J.find "settings" j) with
   | Some m, Some (J.Object _ as settings) -> (
-      match mode_kind_of_string m with
+      match
+        duplicate_known_field settings
+          [ "model"; "reasoning_effort"; "developer_instructions" ]
+      with
+      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+      | None -> (
+          match mode_kind_of_string m with
       | Error e -> Error e
       | Ok mode -> (
           let effort =
@@ -253,10 +273,10 @@ let collaboration_mode_of_json j =
           | _, Error e, _ | _, _, Error e -> Error e
           | None, _, _ -> Error "missing field `model`"
           | Some _, _, _ ->
-              Error "invalid type for `model`, expected a string"))
+              Error "invalid type for `model`, expected a string")))
   | Some _, Some _ ->
       Error "invalid type for `settings`, expected a struct"
-  | _ -> Error "collaboration_mode: missing mode/settings"
+  | _ -> Error "collaboration_mode: missing mode/settings")
 
 (* --- GranularApprovalConfig + AskForApproval (protocol.rs) ---
    AskForApproval serde: kebab-case; UnlessTrusted renamed "untrusted",
@@ -307,15 +327,6 @@ let granular_of_json j =
    around this codec, so a relative or home-relative root
    is an error here, never a silently widened writable
    root. *)
-let duplicate_known_field j names =
-  match j with
-  | J.Object fields ->
-      List.find_opt
-        (fun name ->
-          List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
-        names
-  | _ -> None
-
 let normalize_absolute_path path =
   let components =
     List.fold_left
@@ -721,6 +732,36 @@ let web_search_location_of_json j =
     wsl_timezone = J.opt_string j "timezone";
   }
 
+(* Strict serde form (unit-test round 7): WebSearchLocation
+   fields are Option<String>; absent/null is None, a present
+   wrong-typed value or a duplicate known field is an error,
+   never silently cleared.  Unknown fields are ignored (the
+   schemars deny_unknown_fields does not bind serde). *)
+let web_search_location_of_json_result j =
+  let ( let* ) = Result.bind in
+  match j with
+  | J.Object _ -> (
+      match
+        duplicate_known_field j
+          [ "country"; "region"; "city"; "timezone" ]
+      with
+      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+      | None ->
+          let field name =
+            match J.find name j with
+            | None | Some J.Null -> Ok None
+            | Some (J.String v) -> Ok (Some v)
+            | Some _ ->
+                Error
+                  ("invalid type for `" ^ name ^ "`, expected a string")
+          in
+          let* wsl_country = field "country" in
+          let* wsl_region = field "region" in
+          let* wsl_city = field "city" in
+          let* wsl_timezone = field "timezone" in
+          Ok { wsl_country; wsl_region; wsl_city; wsl_timezone })
+  | _ -> Error "invalid type for `location`, expected a struct"
+
 let web_search_tool_config_to_json config =
   J.obj
     [
@@ -743,6 +784,12 @@ let web_search_tool_config_to_json config =
     ]
 
 let web_search_tool_config_of_json j =
+  match
+    duplicate_known_field j
+      [ "context_size"; "allowed_domains"; "location" ]
+  with
+  | Some name -> Error ("duplicate field `" ^ name ^ "`")
+  | None ->
   let context_size =
     match J.find "context_size" j with
     | None | Some J.Null -> Ok None
@@ -768,25 +815,10 @@ let web_search_tool_config_of_json j =
   let location =
     match J.find "location" j with
     | None | Some J.Null -> Ok None
-    | Some (J.Object _ as loc) ->
-        let field name =
-          match J.find name loc with
-          | None | Some J.Null -> Ok ()
-          | Some (J.String _) -> Ok ()
-          | Some _ ->
-              Error
-                ("invalid type for `" ^ name ^ "`, expected a string")
-        in
-        (match
-           ( field "country", field "region", field "city",
-             field "timezone" )
-         with
-         | Ok (), Ok (), Ok (), Ok () ->
-             Ok (Some (web_search_location_of_json loc))
-         | Error e, _, _, _ | _, Error e, _, _ | _, _, Error e, _
-         | _, _, _, Error e ->
-             Error e)
-    | Some _ -> Error "invalid type for `location`, expected a struct"
+    | Some loc ->
+        Result.map
+          (fun location -> Some location)
+          (web_search_location_of_json_result loc)
   in
   match (context_size, allowed_domains, location) with
   | Ok wstc_context_size, Ok wstc_allowed_domains, Ok wstc_location ->
@@ -845,3 +877,93 @@ let collaboration_mode_apply_mask mode mask =
           (match mask.cmm_developer_instructions with
            | Some instructions -> instructions
            | None -> mode.settings.developer_instructions) } }
+
+(* CollaborationModeMask wire form (config_types.rs, derive
+   serde): name is a required string; mode/model are Options
+   (absent or null is None); reasoning_effort and
+   developer_instructions are double Options, which serde_json
+   cannot distinguish absent from null -- both decode as the
+   outer None (keep), a present value as Some (Some v), and
+   Some None (clear) serializes back to null.  Duplicate
+   known fields are errors; unknown fields are ignored (no
+   deny_unknown_fields upstream). *)
+let collaboration_mode_mask_to_json mask =
+  J.obj
+    [
+      ("name", J.some (J.String mask.cmm_name));
+      ( "mode",
+        J.some
+          (match mask.cmm_mode with
+           | None -> J.Null
+           | Some mode -> J.String (mode_kind_to_string mode)) );
+      ( "model",
+        J.some
+          (match mask.cmm_model with
+           | None -> J.Null
+           | Some model -> J.String model) );
+      ( "reasoning_effort",
+        J.some
+          (match mask.cmm_reasoning_effort with
+           | Some (Some effort) -> reasoning_effort_to_json effort
+           | None | Some None -> J.Null) );
+      ( "developer_instructions",
+        J.some
+          (match mask.cmm_developer_instructions with
+           | Some (Some instructions) -> J.String instructions
+           | None | Some None -> J.Null) );
+    ]
+
+let collaboration_mode_mask_of_json j =
+  let ( let* ) = Result.bind in
+  match j with
+  | J.Object _ -> (
+      match
+        duplicate_known_field j
+          [ "name"; "mode"; "model"; "reasoning_effort";
+            "developer_instructions" ]
+      with
+      | Some name -> Error ("duplicate field `" ^ name ^ "`")
+      | None ->
+          let* cmm_name =
+            match J.find "name" j with
+            | Some (J.String name) -> Ok name
+            | None -> Error "missing field `name`"
+            | Some _ ->
+                Error "invalid type for `name`, expected a string"
+          in
+          let* cmm_mode =
+            match J.find "mode" j with
+            | None | Some J.Null -> Ok None
+            | Some (J.String s) ->
+                Result.map (fun mode -> Some mode) (mode_kind_of_string s)
+            | Some _ ->
+                Error "invalid type for `mode`, expected a string"
+          in
+          let* cmm_model =
+            match J.find "model" j with
+            | None | Some J.Null -> Ok None
+            | Some (J.String model) -> Ok (Some model)
+            | Some _ ->
+                Error "invalid type for `model`, expected a string"
+          in
+          let* cmm_reasoning_effort =
+            match J.find "reasoning_effort" j with
+            | None | Some J.Null -> Ok None
+            | Some v ->
+                Result.map
+                  (fun effort -> Some (Some effort))
+                  (reasoning_effort_of_json v)
+          in
+          let* cmm_developer_instructions =
+            match J.find "developer_instructions" j with
+            | None | Some J.Null -> Ok None
+            | Some (J.String instructions) -> Ok (Some (Some instructions))
+            | Some _ ->
+                Error
+                  "invalid type for `developer_instructions`, expected \
+                   a string"
+          in
+          Ok
+            { cmm_name; cmm_mode; cmm_model; cmm_reasoning_effort;
+              cmm_developer_instructions })
+  | _ -> Error "invalid type for `collaboration_mode_mask`, expected a struct"

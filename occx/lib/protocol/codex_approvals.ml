@@ -608,6 +608,14 @@ let exec_approval_request_of_json j =
         available_decisions;
         parsed_cmd }
 
+(* upstream ExecApprovalRequestEvent::starts_command: only a
+   top-level command prompt opens a new execution item; a
+   human_command/write_stdin kind, a callback approval_id, or
+   a network approval context never does. *)
+let exec_approval_starts_command e =
+  e.kind = Approval_command && e.approval_id = None
+  && e.network_approval_context = None
+
 (* upstream effective_approval_id / default_available_decisions *)
 let exec_approval_effective_id e =
   match e.approval_id with Some id -> id | None -> e.call_id

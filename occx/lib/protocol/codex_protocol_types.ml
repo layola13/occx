@@ -977,6 +977,33 @@ let sanitize_git_url value =
   let is_whitespace c =
     c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\x0b' || c = '\x0c'
   in
+  (* Rust char::is_whitespace also covers the Unicode
+     White_Space code points; a helper payload or URL
+     carrying one (e.g. a non-breaking space) is rejected
+     upstream, never treated as path text. *)
+  let has_whitespace s =
+    String.exists is_whitespace s
+    ||
+    let n = String.length s in
+    let byte i = if i < n then Char.code s.[i] else -1 in
+    let rec go i =
+      if i >= n then false
+      else
+        match byte i with
+        | 0xC2 when byte (i + 1) = 0x85 || byte (i + 1) = 0xA0 -> true
+        | 0xE1 when byte (i + 1) = 0x9A && byte (i + 2) = 0x80 -> true
+        | 0xE2
+          when byte (i + 1) = 0x80
+               && ((byte (i + 2) >= 0x80 && byte (i + 2) <= 0x8A)
+                   || byte (i + 2) = 0xA8 || byte (i + 2) = 0xA9
+                   || byte (i + 2) = 0xAF) ->
+            true
+        | 0xE2 when byte (i + 1) = 0x81 && byte (i + 2) = 0x9F -> true
+        | 0xE3 when byte (i + 1) = 0x80 && byte (i + 2) = 0x80 -> true
+        | _ -> go (i + 1)
+    in
+    go 0
+  in
   let is_helper_transport t =
     t <> ""
     && String.for_all
@@ -1005,26 +1032,118 @@ let sanitize_git_url value =
           String.sub address (i + 2) (String.length address - i - 2)
         in
         if is_helper_transport transport then
-          if first && String.exists is_whitespace nested then invalid
+          if first && has_whitespace nested then invalid
           else peel nested false
         else Ok address
     | None -> Ok address
   in
   (* Host validation approximating the gix parse: a bracketed
-     IPv6 host must close and carry only an optional numeric
-     port; an unbracketed host carries no brackets and only an
-     optional numeric port. *)
+     host must carry a real IPv6 literal (hex groups, at most
+     one :: compression, an optional dotted-quad tail) and
+     only an optional u16 port; an unbracketed host carries
+     no brackets and only an optional u16 port.  A forged
+     bracket or an overflowing port is malformed, never a
+     host to strip credentials toward. *)
   let host_is_valid host =
     let port_is_valid port =
       port <> ""
       && String.for_all (fun c -> c >= '0' && c <= '9') port
+      &&
+      let value =
+        String.fold_left
+          (fun acc c -> min 65536 ((acc * 10) + Char.code c - Char.code '0'))
+          0 port
+      in
+      value <= 65535
+    in
+    let ipv6_is_valid text =
+      let is_hex_group group =
+        let len = String.length group in
+        len >= 1 && len <= 4
+        && String.for_all
+             (fun c ->
+               (c >= '0' && c <= '9')
+               || (c >= 'a' && c <= 'f')
+               || (c >= 'A' && c <= 'F'))
+             group
+      in
+      let is_ipv4_tail group =
+        match String.split_on_char '.' group with
+        | [ a; b; c; d ] ->
+            List.for_all
+              (fun octet ->
+                octet <> ""
+                && String.for_all (fun ch -> ch >= '0' && ch <= '9') octet
+                && (String.length octet = 1 || octet.[0] <> '0')
+                &&
+                let value =
+                  String.fold_left
+                    (fun acc ch ->
+                      min 256 ((acc * 10) + Char.code ch - Char.code '0'))
+                    0 octet
+                in
+                value <= 255)
+              [ a; b; c; d ]
+        | _ -> false
+      in
+      (* Count 16-bit groups; a dotted-quad tail counts as
+         two and must be last.  None on any malformed group. *)
+      let count_groups groups =
+        let rec go acc = function
+          | [] -> Some acc
+          | [ last ] when String.contains last '.' ->
+              if is_ipv4_tail last then Some (acc + 2) else None
+          | group :: rest ->
+              if is_hex_group group then go (acc + 1) rest else None
+        in
+        go 0 groups
+      in
+      let split_once_double_colon text =
+        let len = String.length text in
+        let rec go i =
+          if i + 1 >= len then None
+          else if text.[i] = ':' && text.[i + 1] = ':' then
+            Some
+              ( String.sub text 0 i,
+                String.sub text (i + 2) (len - i - 2) )
+          else go (i + 1)
+        in
+        go 0
+      in
+      if text = "" || String.contains text '%' then false
+      else
+        match split_once_double_colon text with
+        | Some (left, right) ->
+            if String.contains left '.' then false
+            else if
+              String.contains right ':'
+              && (let len = String.length right in
+                  let rec has_double i =
+                    i + 1 < len
+                    && ((right.[i] = ':' && right.[i + 1] = ':')
+                        || has_double (i + 1))
+                  in
+                  has_double 0)
+            then false
+            else
+              let side_groups side =
+                if side = "" then Some 0
+                else count_groups (String.split_on_char ':' side)
+              in
+              (match (side_groups left, side_groups right) with
+               | Some a, Some b -> a + b <= 7
+               | _ -> false)
+        | None -> (
+            match count_groups (String.split_on_char ':' text) with
+            | Some total -> total = 8
+            | None -> false)
     in
     if host = "" then false
     else if host.[0] = '[' then
       match String.index_opt host ']' with
       | None -> false
       | Some close ->
-          close > 1
+          ipv6_is_valid (String.sub host 1 (close - 1))
           &&
           let rest =
             String.sub host (close + 1) (String.length host - close - 1)
@@ -1059,8 +1178,7 @@ let sanitize_git_url value =
                String.sub address (si + 3) (String.length address - si - 3)
              in
              if
-               (not (is_helper_transport scheme))
-               || String.exists is_whitespace address
+               (not (is_helper_transport scheme)) || has_whitespace address
              then invalid
              else
                let authority_end =
@@ -1098,7 +1216,11 @@ let sanitize_git_url value =
                         String.sub authority (at + 1)
                           (String.length authority - at - 1)
                       in
-                      if not (host_is_valid host) then invalid
+                      if
+                        not
+                          (host_is_valid host
+                          || (host = "" && scheme_lower = "file"))
+                      then invalid
                       else
                         let preserve_git =
                           scheme_lower = "ssh" && userinfo = "git"
@@ -1109,7 +1231,7 @@ let sanitize_git_url value =
                             if
                               scheme_lower = "ssh"
                               && (userinfo = "git"
-                                  || (String.length userinfo > 4
+                                  || (String.length userinfo >= 4
                                       && String.sub userinfo 0 4 = "git:"))
                             then "git@"
                             else ""
@@ -1153,16 +1275,26 @@ let sanitize_git_url value =
                    let user =
                      String.sub user_part 0 (String.length user_part - 1)
                    in
-                   if user = "" || String.exists is_whitespace user then
-                     invalid
+                   if
+                     user = "" || has_whitespace user
+                     || String.contains user '/'
+                   then invalid
                    else if user = "git" then Ok value
                    else Ok (helper_prefix ^ host ^ ":" ^ path)
                  else invalid
              | None -> (
-                 if String.exists is_whitespace address then invalid
+                 if has_whitespace address then invalid
                  else
                    match String.index_opt address ':' with
-                   | None -> invalid
+                   | None ->
+                       (* A local-path remote (absolute, ./, ../
+                          or bare) carries no authority and no
+                          credentials; gix parses it as a file
+                          path and upstream preserves it.  An
+                          @ with no colon is not a path form
+                          this accepts, so it fails closed. *)
+                       if String.contains address '@' then invalid
+                       else Ok value
                    | Some colon ->
                        let authority = String.sub address 0 colon in
                        let path =
@@ -1170,6 +1302,15 @@ let sanitize_git_url value =
                            (String.length address - colon - 1)
                        in
                        if path = "" || authority = "" then invalid
+                       else if String.contains authority '/' then
+                         (* A slash before the colon makes this a
+                            local path, not SCP authority text:
+                            preserve it only when no @ anywhere
+                            could be smuggling credentials past
+                            the authority check (scheme-relative
+                            //user:secret@host fails closed). *)
+                         if String.contains address '@' then invalid
+                         else Ok value
                        else
                          (match String.rindex_opt authority '@' with
                           | None ->

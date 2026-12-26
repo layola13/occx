@@ -4692,11 +4692,29 @@ let model_facing_id_to_json id =
       ("value", J.some (J.int64 id.mfi_value));
     ]
 
+(* ModelFacingId ordinal/value are u64 upstream: a negative
+   or fractional number, a wrong-typed salt, or a duplicate
+   known field is a deserialize error, never a wrapped or
+   first-wins allocation. *)
 let model_facing_id_of_json j =
-  match (J.opt_string j "salt", J.opt_int64 j "ordinal", J.opt_int64 j "value") with
-  | Some salt, Some ordinal, Some value ->
-      Some { mfi_salt = salt; mfi_ordinal = ordinal; mfi_value = value }
-  | _ -> None
+  let duplicate =
+    match j with
+    | J.Object fields ->
+        List.exists
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          [ "salt"; "ordinal"; "value" ]
+    | _ -> false
+  in
+  if duplicate then None
+  else
+    match
+      (J.opt_string j "salt", J.opt_int64 j "ordinal", J.opt_int64 j "value")
+    with
+    | Some salt, Some ordinal, Some value
+      when ordinal >= 0L && value >= 0L ->
+        Some { mfi_salt = salt; mfi_ordinal = ordinal; mfi_value = value }
+    | _ -> None
 
 let model_facing_id_digits id =
   let s = Int64.to_string id.mfi_value in
@@ -4766,14 +4784,36 @@ let allocation_to_json a =
       ("value", J.some (J.int64 a.alloc_model_id.mfi_value));
       ("suffix", J.opt (fun s -> J.String s) a.alloc_suffix) ]
 
+(* Allocation prefix/suffix are Option<String>: absent or
+   null is None, a present wrong-typed value or a duplicate
+   known field is an error, never silently dropped
+   provenance. *)
 let allocation_of_json j =
-  match model_facing_id_of_json j with
-  | None -> None
-  | Some model_id ->
-      Some
-        { alloc_prefix = J.opt_string j "prefix";
-          alloc_model_id = model_id;
-          alloc_suffix = J.opt_string j "suffix" }
+  let duplicate =
+    match j with
+    | J.Object fields ->
+        List.exists
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          [ "prefix"; "suffix" ]
+    | _ -> false
+  in
+  let opt_field name =
+    match J.find name j with
+    | None | Some J.Null -> Some None
+    | Some (J.String s) -> Some (Some s)
+    | Some _ -> None
+  in
+  if duplicate then None
+  else
+    match
+      ( model_facing_id_of_json j,
+        opt_field "prefix",
+        opt_field "suffix" )
+    with
+    | Some model_id, Some alloc_prefix, Some alloc_suffix ->
+        Some { alloc_prefix; alloc_model_id = model_id; alloc_suffix }
+    | _ -> None
 
 let response_item_id_to_json = function
   | Item_id_text s -> J.String s
@@ -4784,13 +4824,22 @@ let response_item_id_to_json = function
 
 let response_item_id_of_json = function
   | J.String s -> Some (Item_id_text s)
-  | J.Object _ as j -> (
-      match (J.opt_string j "id", J.find "id_allocation" j) with
-      | Some id, Some alloc -> (
-          match allocation_of_json alloc with
-          | Some a -> Some (Item_id_generated { gen_id = id; gen_allocation = a })
-          | None -> None)
-      | _ -> None)
+  | J.Object fields as j -> (
+      let duplicate =
+        List.exists
+          (fun name ->
+            List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+          [ "id"; "id_allocation" ]
+      in
+      if duplicate then None
+      else
+        match (J.opt_string j "id", J.find "id_allocation" j) with
+        | Some id, Some alloc -> (
+            match allocation_of_json alloc with
+            | Some a ->
+                Some (Item_id_generated { gen_id = id; gen_allocation = a })
+            | None -> None)
+        | _ -> None)
   | _ -> None
 
 let response_item_id_as_str = function
@@ -4861,7 +4910,7 @@ let response_item_id_for_admitted_user_input uuid =
 
 let response_item_id_user_message_item_id id =
   let s = response_item_id_as_str id in
-  if String.length s > 10 && String.sub s 0 10 = "msg_input_" then
+  if String.length s >= 10 && String.sub s 0 10 = "msg_input_" then
     String.sub s 10 (String.length s - 10)
   else s
 

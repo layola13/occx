@@ -4199,6 +4199,28 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcription round7 credential config depth: " ^ name) ok)
+    Codex_protocol.Codex_credential_config_unit_depth_probes.checks;
+  check "unit transcription round7 transcribed case count"
+    (Codex_protocol.Codex_credential_config_unit_depth_probes
+     .transcribed_case_count
+     = 55);
+  check "unit transcription round7 blocked case count"
+    (Codex_protocol.Codex_credential_config_unit_depth_probes
+     .blocked_case_count
+     = 0);
+  check "unit transcription round7 check count"
+    (Codex_protocol.Codex_credential_config_unit_depth_probes.check_count
+     = 24);
+  check "binary entry credential config depth gate intercepts helper payload"
+    (match
+       Entry.credential_config_depth_gate_entry
+         "ext::sshpass -p secret-token ssh alice@example.com"
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry
