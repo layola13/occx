@@ -189,51 +189,16 @@ type credential_destination = {
   dest_path_prefix : string;
 }
 
-(* Authority split mirroring the Url::parse surface upstream
-   relies on: userinfo/query/fragment refusal, host extraction,
-   explicit port, path defaulting to "/". *)
-let parse_authority authority =
-  if contains_char authority '@' then
-    Error
-      "credential destination cannot include user information, a \
-       query, or a fragment"
-  else if contains_char authority '?' || contains_char authority '#'
-  then
-    Error
-      "credential destination cannot include user information, a \
-       query, or a fragment"
-  else
-    let hostport, path =
-      match String.index_opt authority '/' with
-      | None -> (authority, "/")
-      | Some i ->
-          ( String.sub authority 0 i,
-            String.sub authority i (String.length authority - i) )
-    in
-    let host, port =
-      if starts_with ~prefix:"[" hostport then
-        match String.index_opt hostport ']' with
-        | None -> (hostport, None)
-        | Some j ->
-            let rest =
-              String.sub hostport (j + 1)
-                (String.length hostport - j - 1)
-            in
-            if rest = "" then (String.sub hostport 0 (j + 1), None)
-            else if starts_with ~prefix:":" rest then
-              ( String.sub hostport 0 (j + 1),
-                int_of_string_opt
-                  (String.sub rest 1 (String.length rest - 1)) )
-            else (hostport, None)
-      else
-        match split_once hostport ":" with
-        | Some (h, p) -> (h, int_of_string_opt p)
-        | None -> (hostport, None)
-    in
-    Ok (host, port, path)
-
+(* Authority parsing is the WHATWG url-crate shape in
+   Codex_credential_destination_url_semantics (round 76: the
+   hand split here accepted invalid ports as the default,
+   kept forbidden host characters, and never percent-decoded,
+   punycoded, IPv4-canonicalized or dot-segment-normalized). *)
 let parse_credential_destination value =
-  let value = trim value in
+  let value =
+    Codex_credential_destination_url_semantics
+    .trim_unicode_whitespace value
+  in
   let explicit_scheme, authority =
     match split_once value "://" with
     | Some (scheme, rest) -> (Some scheme, rest)
@@ -244,52 +209,81 @@ let parse_credential_destination value =
       (true, String.sub authority 2 (String.length authority - 2))
     else (false, authority)
   in
-  match parse_authority authority with
+  let authority =
+    if wildcard then "wildcard." ^ authority else authority
+  in
+  match
+    Codex_credential_destination_url_semantics.parse_https_authority
+      authority
+  with
   | Error _ as e -> e
-  | Ok (raw_host, explicit_port, path) ->
-      if raw_host = "" then
-        Error "credential destination has no hostname"
+  | Ok url ->
+      if
+        (not url.username_empty) || url.has_password || url.has_query
+        || url.has_fragment
+      then
+        Error
+          "credential destination cannot include user information, a \
+           query, or a fragment"
       else
-        let host = Codex_domain_matcher.normalize_host raw_host in
-        if host = "" || contains_char host '*' || contains_char host '/'
-        then
-          Error
-            "credential destination must have an exact hostname or \
-             scoped wildcard"
-        else
-          let loopback =
-            (not wildcard)
-            && Codex_seccomp_domain_policy.is_loopback_host host
-          in
-          let scheme_result =
-            match explicit_scheme with
-            | None ->
-                Ok
-                  (if loopback then Destination_http
-                   else Destination_https)
-            | Some scheme when lower scheme = "https" ->
-                Ok Destination_https
-            | Some scheme when lower scheme = "http" && loopback ->
-                Ok Destination_http
-            | Some _ ->
-                Error
-                  "credential destination must use HTTPS unless it \
-                   targets loopback over HTTP"
-          in
-          (match scheme_result with
-           | Error _ as e -> e
-           | Ok scheme ->
-               Ok
-                 {
-                   dest_scheme = scheme;
-                   dest_host = host;
-                   dest_wildcard = wildcard;
-                   dest_port =
-                     (match explicit_port with
-                      | Some p -> p
-                      | None -> destination_scheme_default_port scheme);
-                   dest_path_prefix = path;
-                 })
+        let host_result =
+          if wildcard then
+            if starts_with ~prefix:"wildcard." url.host then
+              Ok
+                (String.sub url.host 9 (String.length url.host - 9))
+            else Error "credential destination has an invalid wildcard"
+          else Ok url.host
+        in
+        (match host_result with
+         | Error _ as e -> e
+         | Ok raw_host ->
+             let host = Codex_domain_matcher.normalize_host raw_host in
+             if
+               host = "" || contains_char host '*'
+               || contains_char host '/'
+             then
+               Error
+                 "credential destination must have an exact hostname \
+                  or scoped wildcard"
+             else
+               let loopback =
+                 (not wildcard)
+                 && Codex_seccomp_domain_policy.is_loopback_host host
+               in
+               let scheme_result =
+                 match explicit_scheme with
+                 | None ->
+                     Ok
+                       (if loopback then Destination_http
+                        else Destination_https)
+                 | Some scheme when lower scheme = "https" ->
+                     Ok Destination_https
+                 | Some scheme when lower scheme = "http" && loopback ->
+                     Ok Destination_http
+                 | Some _ ->
+                     Error
+                       "credential destination must use HTTPS unless \
+                        it targets loopback over HTTP"
+               in
+               (match scheme_result with
+                | Error _ as e -> e
+                | Ok scheme ->
+                    (* HTTPS parsing drops an explicit :443 and the
+                       HTTP reparse drops :80; either way the
+                       surviving explicit port or the scheme
+                       default is the destination port. *)
+                    Ok
+                      {
+                        dest_scheme = scheme;
+                        dest_host = host;
+                        dest_wildcard = wildcard;
+                        dest_port =
+                          (match url.port with
+                           | Some p -> p
+                           | None ->
+                               destination_scheme_default_port scheme);
+                        dest_path_prefix = url.path;
+                      }))
 
 (* parse_file_route: exact HTTPS origins + optional path prefix,
    2048-byte bound, no wildcard/percent/userinfo/query/fragment/
@@ -319,12 +313,12 @@ let parse_credential_file_route value =
       in
       go 0
     in
-    let any_control_or_space s =
-      let rec go i =
-        i < String.length s
-        && ((s.[i] <= ' ' || s.[i] = '\127') || go (i + 1))
-      in
-      go 0
+    (* Rust char::is_control / is_whitespace are Unicode-wide:
+       a NBSP or NEL in the route is invalid upstream (round
+       76; the byte scan here only saw ASCII). *)
+    let any_control_or_space =
+      Codex_credential_destination_url_semantics
+      .contains_unicode_whitespace_or_control
     in
     if
       authority = "" || any_bad authority
@@ -355,8 +349,7 @@ let destination_is_wildcard dest = dest.dest_wildcard
 
 let destination_bypasses_proxy_with_local_binding dest =
   ((not dest.dest_wildcard)
-   || Codex_seccomp_domain_policy.numeric_host_address dest.dest_host
-      = None)
+   || Codex_domain_matcher.parse_ip_addr dest.dest_host = None)
   && Codex_seccomp_domain_policy.is_default_proxy_bypass_host
        dest.dest_host
 
@@ -856,27 +849,37 @@ let generated_alias_of_output output range_start range_end =
    some recorded alias context hashes to its digest. *)
 let generated_dummy_ranges ~dummy_value ~aliases text =
   let n = String.length text and m = String.length dummy_value in
+  (* upstream scans char_indices and slices with text.get, so
+     an occurrence or an alias context that starts or ends
+     inside a UTF-8 sequence never counts (round 76). *)
+  let is_char_boundary i =
+    i = 0 || i = n || Char.code text.[i] land 0xC0 <> 0x80
+  in
   let rec occurrences i acc =
     if i + m > n then List.rev acc
-    else if String.sub text i m = dummy_value then
-      occurrences (i + 1) (i :: acc)
+    else if is_char_boundary i && String.sub text i m = dummy_value
+    then occurrences (i + 1) (i :: acc)
     else occurrences (i + 1) acc
   in
-  List.filter_map
-    (fun start ->
-      let confirmed =
-        List.exists
-          (fun alias ->
-            let offset = start - alias.alias_range_start in
-            offset >= 0
-            && offset + alias.alias_len <= n
-            && Codex_linux_helper_mounts.sha256_hex
-                 (String.sub text offset alias.alias_len)
-               = alias.alias_digest_hex)
-          aliases
-      in
-      if confirmed then Some (start, start + m) else None)
-    (occurrences 0 [])
+  if m = 0 then []
+  else
+    List.filter_map
+      (fun start ->
+        let confirmed =
+          List.exists
+            (fun alias ->
+              let offset = start - alias.alias_range_start in
+              offset >= 0
+              && offset + alias.alias_len <= n
+              && is_char_boundary offset
+              && is_char_boundary (offset + alias.alias_len)
+              && Codex_linux_helper_mounts.sha256_hex
+                   (String.sub text offset alias.alias_len)
+                 = alias.alias_digest_hex)
+            aliases
+        in
+        if confirmed then Some (start, start + m) else None)
+      (occurrences 0 [])
 
 (* replace_child_env_dummies decision: each credential's dummy
    maps to its replacement; the replacement's own record (if

@@ -134,7 +134,9 @@
   codex_daemon_mount_alias_boundary_semantics
   codex_proxy_authorization_substitution_boundary_semantics
   codex_aws_sigv4_signing_boundary_semantics
-  codex_jwt_grant_presentation_boundary_semantics)
+  codex_jwt_grant_presentation_boundary_semantics
+  codex_credential_destination_url_semantics
+  codex_credential_destination_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

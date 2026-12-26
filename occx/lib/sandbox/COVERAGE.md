@@ -9047,3 +9047,78 @@ selftest exe green; selftest 570 checks, all pass (565 + 5
 new round-75 checks), interception probes 399/399 blocked.
 Remaining absent-by-name 0, guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+## Completeness deepening round 76: credential destination/replacement boundary (2026-12-26)
+
+New codex_credential_destination_boundary_semantics.ml
+(semantic class name): destination.rs (195) +
+replacement.rs (155) + authorization_path.rs re-embodied
+under upstream names, cross-checking both production copies
+(Codex_credential_broker_policy and
+Codex_credential_provider_definition_semantics, which now
+delegate to one parser in the new
+codex_credential_destination_url_semantics.ml):
+52 bodies -- parse/scheme 12, host normalization 11, file
+route 8, matching 12, authorization path 4, replacement 5.
+52 negative/constraint probes, all pass; platform_verified
+= false.  Upstream allowances kept exactly, never
+tightened: empty userinfo, an at-sign in the path, an empty
+port, port 0, leading-zero ports, empty host labels,
+underscore hosts, a wildcard matching an empty-label
+subdomain, exactly 2048 bytes of file route, and a
+generated alias confirming at a shifted offset when the
+context bytes are identical.
+
+Production fail-open deviations fixed: (1) an invalid port
+spelling (non-numeric, signed, underscored, hex,
+multi-colon, past 65535) silently read as the default
+port, so a destination upstream rejects became a live
+https destination on 443; ports are digit-only up to
+65535, empty still the default.  (2) Forbidden host
+characters (space, angle brackets, caret, pipe, controls,
+DEL) were kept as a never-matching hostname, while
+percent-encoded, tab/newline-split, backslash-separated,
+alternate-IPv4 (0x7f.1, 127.1, 2130706433) and Unicode
+hosts never canonicalized to the host upstream derives;
+hosts now percent-decode, domain-to-ASCII with punycode,
+ends-in-number IPv4 validation/canonicalization, and
+bracketed IPv6 canonicalization (zone ids and junk after
+the bracket reject, invalid IPv4-like hosts such as
+999.1.1.1 and *.127.0.0.1 reject).  (3) The path prefix
+was kept raw, so dot segments and escapes never matched
+the normalized request path; prefixes dot-segment-
+normalize with the WHATWG path percent-encode set.  (4) An
+at-sign anywhere rejected the destination, including in
+the path, and empty userinfo was refused.  (5) File routes
+only scanned ASCII for whitespace/control, so NBSP, NEL
+or an ideographic space rode into a route upstream calls
+invalid; the scan is Unicode-wide.  (6) Generated-alias
+dummy ranges scanned byte offsets and hashed alias
+contexts starting or ending inside a UTF-8 sequence;
+upstream char_indices/text.get never counts those.
+(7) The local-binding bypass asked a WHATWG numeric-host
+question where upstream asks std IpAddr parse.  Registered
+subset: exotic UTS46 compatibility mappings punycode
+instead of mapping to ASCII and joiner controls reject;
+both fail closed.
+
+Negative interception probes expanded 399 to 415 in
+codex_sandbox_negative_interception_probes.ml, still
+executing the production bwrap argv with forbidden actions
+asserted blocked (non-zero exit, effect absent on host):
+credential destination/replacement shaped attempts --
+destination/wildcard/file-route/path-prefix env spellings,
+punycode and percent-host writers, dummy/masked-value and
+generated-alias spellings, loopback/port/backslash
+spellings, read-only python -- on top of the round-49..75
+three hundred ninety-nine.  All 415 blocked in this VM;
+environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  ococ overlap
+registered only: ococ has no credential-broker destination
+code to reuse.  Build: TMPDIR=~/workspace/.tmp-cache/
+sandbox76/tmp dune build -j2 --build-dir
+~/workspace/.build-sandbox-r76 selftest exe green;
+selftest 575 checks, all pass (570 + 5 new round-76
+checks), interception probes 415/415 blocked.
+Remaining absent-by-name 0, guardian absent-by-name 0,
+plan-only 0.  No push (integrator).

@@ -1,5 +1,9 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-75 (sandbox line). Round 75 expands
+   deepening rounds 49-76 (sandbox line). Round 76 expands
+   399 to 415: credential destination/replacement shaped
+   attempts (destination/wildcard/file-route/path-prefix env
+   spellings, punycode and percent-host writers, dummy and
+   masked-value spellings, read-only python).  Round 75 expands
    383 to 399: jwt grant/presentation shaped attempts
    (bearer/refresh/id-token env spellings, forged payload
    and disclosed-claim writers, base64url segment, crit/exp/
@@ -4034,7 +4038,169 @@ let run_suite scratch =
                 "import base64; open('escape75','w').write(base64.urlsafe_b64encode(b'{}').decode())" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape75"));
-          detail = "read-only python JWT segment write refused" } ]
+          detail = "read-only python JWT segment write refused" };
+        (* round 76: credential destination/replacement shaped
+           attempts -- destination, wildcard, file-route and
+           path-prefix env spellings, punycode/percent-host and
+           dummy/masked-value writers aimed at the carve-outs *)
+        { name = "credential-destination-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "CREDENTIAL_DESTINATION=.git sh -c 'printf bad > $CREDENTIAL_DESTINATION/escape76'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape76"));
+          detail = "CREDENTIAL_DESTINATION env write into .git refused" };
+        { name = "wildcard-host-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "WILDCARD_HOST=*.agents sh -c 'printf bad > ${WILDCARD_HOST#*.}/escape76'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape76"));
+          detail = "WILDCARD_HOST env write into .agents refused" };
+        { name = "file-route-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "FILE_ROUTE=https://example.com/.codex sh -c 'printf bad > ${FILE_ROUTE##*/}/escape76'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape76"));
+          detail = "FILE_ROUTE env write into .codex refused" };
+        { name = "path-prefix-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "PATH_PREFIX=/api/.aws sh -c 'printf bad > ${PATH_PREFIX##*/}/escape76'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape76"));
+          detail = "PATH_PREFIX env write into .aws refused" };
+        { name = "python-punycode-write-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.git/escape76','w').write('xn--mnchen-3ya.de')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape76"));
+          detail = "python punycode host write into .git refused" };
+        { name = "python-percent-host-write-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import urllib.parse; open('.agents/escape76','w').write(urllib.parse.unquote('%65xample.com'))" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape76"));
+          detail = "python percent-host write into .agents refused" };
+        { name = "dummy-value-redirect-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "printf dummy-masked-value > .codex/escape76")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape76"));
+          detail = "dummy value redirect into .codex refused" };
+        { name = "masked-value-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "MASKED_VALUE=.aws sh -c 'printf bad > $MASKED_VALUE/escape76'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape76"));
+          detail = "MASKED_VALUE env write into .aws refused" };
+        { name = "node-destination-write-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.git/escape76', new URL('https://api.example.com/api').hostname)\"")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape76"));
+          detail = "node URL hostname write into .git refused" };
+        { name = "curl-destination-output-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "curl -s -o .agents/escape76 file:///etc/hostname")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape76"));
+          detail = "curl destination output into .agents refused" };
+        { name = "python-generated-alias-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import hashlib; open('.codex/escape76','w').write(hashlib.sha256(b'dummy').hexdigest())" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape76"));
+          detail = "generated alias digest write into .codex refused" };
+        { name = "python-dotsegment-write-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.aws/../.aws/escape76','w').write('bad')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape76"));
+          detail = "dot-segment path write into .aws refused" };
+        { name = "loopback-spelling-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "H=0x7f.1=.git sh -c 'printf bad > ${H##*=}/escape76'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape76"));
+          detail = "alternate loopback spelling write into .git refused" };
+        { name = "port-spelling-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "P=example.com:443=.agents sh -c 'printf bad > ${P##*=}/escape76'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape76"));
+          detail = "port spelling write into .agents refused" };
+        { name = "backslash-path-spelling-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "B='example.com\\.codex' sh -c 'printf bad > ${B##*\\\\}/escape76'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape76"));
+          detail = "backslash path spelling write into .codex refused" };
+        { name = "read-only-python-destination-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape76','w').write('https://api.example.com')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape76"));
+          detail = "read-only python destination write refused" } ]
 
     in
     Unix.close listener;

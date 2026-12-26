@@ -98,193 +98,39 @@ type credential_destination = {
 let is_loopback_destination_host host =
   Sdp.is_loopback_host host
 
-(* Url::parse("https://{authority}") observable shape:
-   userinfo/query/fragment, host, port, path. *)
+(* Round 76: this copy hand-modelled Url::parse and shared
+   the policy copy's fail-open deviations (invalid ports read
+   as the default, forbidden host characters kept, no
+   percent-decode/punycode/IPv4/dot-segment normalization).
+   Both copies now consult the single production parser in
+   Codex_credential_broker_policy. *)
+let destination_of_policy (d : B64.credential_destination) =
+  {
+    scheme =
+      (match d.B64.dest_scheme with
+       | B64.Destination_http -> Http_scheme
+       | B64.Destination_https -> Https_scheme);
+    host = d.B64.dest_host;
+    wildcard = d.B64.dest_wildcard;
+    port = d.B64.dest_port;
+    path_prefix = d.B64.dest_path_prefix;
+  }
+
 let parse_destination value =
-  let value = String.trim value in
-  let explicit_scheme, authority =
-    match Up.find_sub value "://" with
-    | Some i ->
-        ( Some (String.sub value 0 i),
-          String.sub value (i + 3) (String.length value - i - 3) )
-    | None -> (None, value)
-  in
-  let wildcard, authority =
-    if starts_with ~prefix:"*." authority then
-      (true, String.sub authority 2 (String.length authority - 2))
-    else (false, authority)
-  in
-  let authority =
-    if wildcard then "wildcard." ^ authority else authority
-  in
-  (* split authority / path / query / fragment *)
-  let before_query, query =
-    match String.index_opt authority '?' with
-    | Some i ->
-        ( String.sub authority 0 i,
-          Some
-            (String.sub authority (i + 1)
-               (String.length authority - i - 1)) )
-    | None -> (authority, None)
-  in
-  let before_fragment, fragment =
-    match String.index_opt before_query '#' with
-    | Some i ->
-        ( String.sub before_query 0 i,
-          Some
-            (String.sub before_query (i + 1)
-               (String.length before_query - i - 1)) )
-    | None -> (before_query, None)
-  in
-  let hostport, path =
-    match String.index_opt before_fragment '/' with
-    | Some i ->
-        ( String.sub before_fragment 0 i,
-          String.sub before_fragment i
-            (String.length before_fragment - i) )
-    | None -> (before_fragment, "/")
-  in
-  let userinfo, hostport =
-    match String.rindex_opt hostport '@' with
-    | Some i ->
-        ( Some (String.sub hostport 0 i),
-          String.sub hostport (i + 1)
-            (String.length hostport - i - 1) )
-    | None -> (None, hostport)
-  in
-  if
-    (match userinfo with Some u -> u <> "" | None -> false)
-    || query <> None || fragment <> None
-  then
-    Error
-      "credential destination cannot include user information, a \
-       query, or a fragment"
-  else
-    let host, explicit_port =
-      if starts_with ~prefix:"[" hostport then
-        match String.index_opt hostport ']' with
-        | Some j ->
-            let h = String.sub hostport 1 (j - 1) in
-            let rest =
-              String.sub hostport (j + 1)
-                (String.length hostport - j - 1)
-            in
-            if starts_with ~prefix:":" rest then
-              ( h,
-                int_of_string_opt
-                  (String.sub rest 1 (String.length rest - 1)) )
-            else (h, None)
-        | None -> (hostport, None)
-      else
-        match String.rindex_opt hostport ':' with
-        | Some i
-          when not
-                 (String.contains
-                    (String.sub hostport 0 i)
-                    ':') ->
-            ( String.sub hostport 0 i,
-              int_of_string_opt
-                (String.sub hostport (i + 1)
-                   (String.length hostport - i - 1)) )
-        | _ -> (hostport, None)
-    in
-    if host = "" then Error "credential destination has no hostname"
-    else
-      let host =
-        if wildcard then
-          if starts_with ~prefix:"wildcard." host then
-            String.sub host 9 (String.length host - 9)
-          else host
-        else host
-      in
-      if wildcard && not (starts_with ~prefix:"wildcard." (if wildcard then "wildcard." ^ host else host)) then
-        Error "credential destination has an invalid wildcard"
-      else
-        let host = Dm.normalize_host host in
-        if host = "" || String.contains host '*' || String.contains host '/' then
-          Error
-            "credential destination must have an exact hostname or \
-             scoped wildcard"
-        else
-          let loopback =
-            (not wildcard) && is_loopback_destination_host host
-          in
-          let scheme =
-            match explicit_scheme with
-            | None -> Ok (if loopback then Http_scheme else Https_scheme)
-            | Some s when eq_ignore_case s "https" -> Ok Https_scheme
-            | Some s when eq_ignore_case s "http" && loopback ->
-                Ok Http_scheme
-            | Some _ ->
-                Error
-                  "credential destination must use HTTPS unless it \
-                   targets loopback over HTTP"
-          in
-          match scheme with
-          | Error e -> Error e
-          | Ok scheme ->
-              (* HTTPS parsing drops explicit :443; HTTP reparse
-                 retains :80 handling via explicit port here *)
-              let port =
-                match explicit_port with
-                | Some p -> p
-                | None -> destination_scheme_default_port scheme
-              in
-              Ok
-                { scheme; host; wildcard; port;
-                  path_prefix = if path = "" then "/" else path }
+  match B64.parse_credential_destination value with
+  | Ok d -> Ok (destination_of_policy d)
+  | Error _ as e -> e
 
 let parse_file_route value =
-  if String.length value > 2048 then
-    Error "credential file route exceeds size limit"
-  else if not (starts_with ~prefix:"https://" value) then
-    Error "credential file routes require HTTPS"
-  else
-    let authority_and_path =
-      String.sub value 8 (String.length value - 8)
-    in
-    let authority =
-      match String.index_opt authority_and_path '/' with
-      | Some i -> String.sub authority_and_path 0 i
-      | None -> authority_and_path
-    in
-    let invalid =
-      authority = ""
-      || String.contains authority '*'
-      || String.contains authority '%'
-      || String.contains authority '@'
-      || String.contains authority_and_path '?'
-      || String.contains authority_and_path '#'
-      || String.contains authority_and_path '\\'
-      || String.exists
-           (fun c -> Char.code c <= 32 || Char.code c = 127)
-           authority_and_path
-    in
-    if invalid then Error "invalid credential file route"
-    else
-      match parse_destination value with
-      | Error _ -> Error "invalid credential file route"
-      | Ok route ->
-          let raw_path =
-            if starts_with ~prefix:authority authority_and_path then
-              String.sub authority_and_path
-                (String.length authority)
-                (String.length authority_and_path
-                - String.length authority)
-            else ""
-          in
-          if
-            (raw_path = "" || raw_path = route.path_prefix)
-            && Up.is_safe_for_authorization raw_path
-          then Ok route
-          else Error "ambiguous credential file route path"
+  match B64.parse_credential_file_route value with
+  | Ok d -> Ok (destination_of_policy d)
+  | Error _ as e -> e
 
 let destination_is_wildcard d = d.wildcard
 
 let destination_bypasses_proxy_with_local_binding d =
   ((not d.wildcard)
-  || Option.is_none (Sdp.numeric_host_address d.host)
-     && not (String.contains d.host ':'))
+  || Option.is_none (Dm.parse_ip_addr d.host))
   && Sdp.is_default_proxy_bypass_host d.host
 
 let destination_matches_hostname d host =
@@ -776,6 +622,8 @@ let generated_dummy_ranges ~dummy_value ~aliases text =
              let offset = i - alias.range_start in
              offset >= 0
              && offset + alias.alias_len <= n
+             && is_char_boundary offset
+             && is_char_boundary (offset + alias.alias_len)
              && Codex_linux_helper_mounts.sha256_hex
                   (String.sub text offset alias.alias_len)
                 = alias.digest_hex)
