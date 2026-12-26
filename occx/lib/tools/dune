@@ -608,3 +608,8 @@
   codex_shell_snapshot_unit_test_cases_capture
   codex_shell_snapshot_unit_test_cases_brokered)
  (libraries codex_tools unix))
+
+(test
+ (name codex_stdin_approval_upstream_unit_test_selftest)
+ (modules codex_stdin_approval_upstream_unit_test_selftest)
+ (libraries codex_tools unix))

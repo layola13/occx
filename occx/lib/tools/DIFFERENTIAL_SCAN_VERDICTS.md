@@ -3072,3 +3072,108 @@ dune -j 2 (own build dir under .tmp-cache/ut10-tools).
 ococ overlap: none (opencode has no network-approval
 service, pending host approvals or blocked-request outcome
 surface to reuse); registered only.
+
+## Unit-test surface eleventh round (tools, 2026-12-26)
+
+Denominator expands into core/src/unified_exec/
+stdin_approval_tests.rs (all 7 named cases, 9 instances with
+the windows test_cases) and the pure-semantic core of
+async_watcher_tests.rs (3 named): 10 named cases truly run in
+the new codex_stdin_approval_upstream_unit_test_selftest
+(57/57: upstream assertions incl. the 4 insta snapshot texts
+verbatim, plus resident probes).  The tools unit-test
+registry rises 645 -> 655 named cases, pinned 655/655 in this
+denominator.  Still unregistered: core/src/tools remainder
+(spec_plan, multi_agents, runtimes, registry/router, context
+and other handler files), core/src/unified_exec remainder
+(process, process_manager, mod, handlers/unified_exec),
+codex-mcp and other crates.  Occurrence caliber unchanged
+(frozen, equivalent-deduction residual about 14,714; long
+tail registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| reduced/proxy-bypass/denied-reads review requirement + approval_reason snapshots | 3 | pure semantic, fail-open priority (denied reads reject, never retrofit) | 一致 after fix 3 |
+| captured network mode/environment-policy drift | 1 | mock IO (environment/turn seam records; capture reads exactly upstream fields), fail-open priority | 一致 after fix 3 |
+| internal grants vs agent grants (fs + network), bypass override | 1 | mock IO seam, fail-open priority (internal grants neither require review nor hide agent grants) | 一致 after fix 3 |
+| readable snapshot needs no stdin approval | 1 | pure semantic (snapshot_read_permissions over read-only root) | 一致 after fix 3 |
+| windows sandbox enablement by launch backend (native/executor/MXC) | 1 named, 3 instances | pure semantic (executor vs configured selection, legacy-check level) | 一致 after fix 3 |
+| utf8_boundary complete/malformed | 2 | pure semantic | 一致 after fix 1 |
+| streaming output bounds invalid bytes (Buffer<8>, quota 2) | 1 | mock IO (event sink seam for Session::send_event) | 一致 after fix 2 |
+
+Blocked, frozen by cluster (not fake-pinned):
+- async_watcher_tests remainder (6 named:
+  steer_does_not_resume_one_shot_timeout,
+  completed_output_preserves_bytes_before_subscription,
+  streaming_output_preserves_multibyte_characters_across_
+  chunks, streaming_output_finishes_on_close_without_
+  waiting_for_grace, streaming_output_keeps_grace_as_
+  fallback_without_close, exit_watcher_waits_for_late_
+  network_denial_before_classifying_end): live Session,
+  process driver, broadcast channels and paused-time grace
+  timing; root/session supply.
+- oneshot_tests dropping_a_published_one_shot_uses_normal_
+  termination (1 named): live remote process cleanup
+  channel; process supply.
+
+Fixes (tools partition only, codex_unified_exec_process_
+state.ml):
+1. utf8_boundary held back malformed suffixes as if
+   incomplete (e.g. [0xe0,0x80] returned 0, upstream batches
+   it through as 2; surrogate/overlong sequences likewise).
+   It now transcribes Rust std from_utf8 error semantics
+   (valid_up_to/error_len, second-byte ranges rejecting
+   overlongs, surrogates and >U+10FFFF) over the last three
+   bytes exactly as async_watcher.rs.
+2. The output-delta helper built frames first and applied
+   emitter quota afterwards, so exhausted quota still
+   advanced pending.  The upstream Buffer/Emitter shape now
+   checks quota before building a frame (pending untouched
+   when exhausted), empty frames consume no quota, and
+   finish flushes only the incomplete suffix through the
+   same gate.  The old helper remains for compatibility.
+3. stdin approval was a fact-injected boolean model
+   (callers supplied policy_matches_current etc.), so the
+   upstream comparisons themselves were never exercised.
+   TerminalPolicy capture/compare, TerminalPermissions
+   for_launch/review_requirement/approval_reason (incl.
+   retained-grants JSON, internal paths never in text),
+   effective/merge permission profiles, windows selection
+   (executor/configured/legacy-check) and snapshot_read_
+   permissions are now transcribed as value bodies;
+   environment/turn enter through seam records carrying
+   exactly the fields upstream capture reads.
+
+Wiring rechecked: review_requirement is the write_stdin
+approval decision (empty/pipe-interrupt/feature-off gate and
+NUL rejection wording pinned as probes); root/session
+binding of ProcessEntry::stdin_approval remains registered,
+not fake-wired.  The streaming buffer is the
+start_streaming_output chunker; its session spawn/grace loop
+stays with the blocked cluster above.
+
+Resident negative probes added: denied reads reject even a
+bypassed terminal whose filesystem context still matches;
+internal grant paths absent from the reason while retained
+agent grants appear as stable JSON; filesystem escalation
+alone forces review with its authority text; controller-
+proxy drift forces review; stdin gate empty/pipe-interrupt/
+feature-off skip but tty interrupt is reviewed; exhausted
+emitter quota builds no frame and incomplete scalars emit
+nothing until completed; surrogate/overlong bytes batch
+through while incomplete scalars are held.  Prior probes
+unchanged.
+
+Selftest: codex_stdin_approval_upstream_unit_test_selftest
+57/57, codex_network_approval_upstream_unit_test_selftest
+33/33, codex_exec_sandbox_upstream_unit_test_selftest
+25/25, codex_shell_snapshot_upstream_unit_test_selftest
+38/38, codex_shell_command_parse_upstream_unit_test_
+selftest 93/93, codex_shell_command_upstream_unit_test_
+selftest 102/102, codex_tools_upstream_unit_test_selftest
+113/113, codex_apply_patch_upstream_unit_test_selftest
+72/72, codex_tools_selftest 2204/2204, all dune -j 2 (own
+build dir under .tmp-cache/ut11-tools).  ococ overlap: none
+(opencode has no stdin-approval review, terminal permission
+snapshots or output-delta quota surface to reuse);
+registered only.
