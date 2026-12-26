@@ -23557,6 +23557,326 @@ let () =
          | Ok _ -> false))
 
 
+module Body80 =
+  Codex_tools.Codex_body_let_conditional_some_remaining_semantics
+module Body80_core =
+  Codex_tools
+  .Codex_core_body_let_conditional_some_remaining_semantics
+module Body80_mcp =
+  Codex_tools
+  .Codex_mcp_body_let_conditional_some_remaining_semantics
+module Body80_rmcp =
+  Codex_tools
+  .Codex_rmcp_client_body_let_conditional_some_remaining_semantics
+module Body80_tools =
+  Codex_tools
+  .Codex_tools_body_let_conditional_some_remaining_semantics
+
+let body80_all =
+  Body80_core.all_occurrences @ Body80_mcp.all_occurrences
+  @ Body80_rmcp.all_occurrences @ Body80_tools.all_occurrences
+
+let () =
+  check "body80 conditional some remaining let bodied total 441"
+    (Body80_core.bodied_occurrences + Body80_mcp.bodied_occurrences
+     + Body80_rmcp.bodied_occurrences
+     + Body80_tools.bodied_occurrences = 441
+     && List.length body80_all = 441
+     && List.length Body80_core.all_occurrences = 104
+     && List.length Body80_mcp.all_occurrences = 72
+     && List.length Body80_rmcp.all_occurrences = 111
+     && List.length Body80_tools.all_occurrences = 154
+     && Body80.count_pattern_kind_agree body80_all = 441
+     && Body80.count_scrutinee_kind_agree body80_all = 441
+     && Body80.count_conditional_some_remaining body80_all = 441
+     && Body80.count_mutable body80_all = 5);
+  check "body80 scrutinee context terminator totals"
+    (Body80.count_scrutinee_kind "place-ref" body80_all = 316
+     && Body80.count_scrutinee_kind "plain-call" body80_all = 58
+     && Body80.count_scrutinee_kind "await-tail" body80_all = 27
+     && Body80.count_scrutinee_kind "path-call" body80_all = 21
+     && Body80.count_scrutinee_kind "question-tail" body80_all = 17
+     && Body80.count_scrutinee_kind "macro-call" body80_all = 1
+     && Body80.count_scrutinee_kind "method-call" body80_all = 1
+     && Body80.count_pattern_kind "some-ident" body80_all = 436
+     && Body80.count_pattern_kind "some-mut-ident" body80_all = 5
+     && Body80.count_context "if-let" body80_all = 366
+     && Body80.count_context "let-chain" body80_all = 50
+     && Body80.count_context "while-let" body80_all = 25
+     && Body80.count_terminator "then-block" body80_all = 372
+     && Body80.count_terminator "chain-and" body80_all = 68
+     && Body80.count_terminator "guard-arrow" body80_all = 1);
+  check "body80 place argument leaf totals"
+    (Body80.count_place_kind "ident" body80_all = 200
+     && Body80.count_place_kind "reference" body80_all = 76
+     && Body80.count_place_kind "field" body80_all = 30
+     && Body80.count_place_kind "ref-mut" body80_all = 10
+     && Body80.count_place_kind "other" body80_all = 0
+     && Body80.count_argument_count 0 body80_all = 367
+     && Body80.count_argument_count 1 body80_all = 43
+     && Body80.count_argument_count 2 body80_all = 22
+     && Body80.count_argument_count 3 body80_all = 3
+     && Body80.count_argument_count 4 body80_all = 6
+     && Body80.count_leaf_name "var_os" body80_all = 9
+     && Body80.count_leaf_name "next" body80_all = 6
+     && Body80.count_leaf_name "join_next" body80_all = 4
+     && Body80.count_leaf_name "sandbox_outcome_from_tool_error"
+          body80_all
+        = 3);
+  check "body80 scan totals"
+    (Body80.count_test_source body80_all = 72
+     && Body80.count_single_line body80_all = 322
+     && Body80.count_binding_name "path" body80_all = 15
+     && Body80.count_binding_name "value" body80_all = 10
+     && Body80.count_binding_name "description" body80_all = 8
+     && Body80.count_closure_argument body80_all = 3
+     && List.fold_left
+          (fun acc o -> acc + Body80.question_count o)
+          0 body80_all
+        = 17
+     && List.fold_left
+          (fun acc o -> acc + Body80.await_count o)
+          0 body80_all
+        = 35);
+  check "body80 permission profile semantics"
+    (match
+       Body80.find ~source:"codex-mcp/src/connection_manager.rs"
+         ~line:1698 Body80_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body80.scrutinee_kind occ = "place-ref"
+         && Body80.place_kind occ = "ident"
+         && Body80.binding_name occ = "permission_profile"
+         && occ.Body80.context = "let-chain"
+         && not (Body80.is_test_source occ)
+         && Body80.run ~check:Body80.is_conditional_some_remaining
+              occ
+     | None -> false);
+  check "body80 policy rejection reason semantics"
+    (match
+       Body80.find ~source:"core/src/tools/approvals.rs" ~line:551
+         Body80_core.all_occurrences
+     with
+     | Some occ ->
+         Body80.scrutinee_kind occ = "plain-call"
+         && Body80.binding_name occ = "reason"
+         && Body80.leaf_name occ = "prompt_is_rejected_by_policy"
+         && Body80.argument_count occ = 2
+     | None -> false);
+  check "body80 guardian decision semantics"
+    (match
+       Body80.find ~source:"core/src/tools/approvals.rs" ~line:719
+         Body80_core.all_occurrences
+     with
+     | Some occ ->
+         Body80.scrutinee_kind occ = "await-tail"
+         && Body80.binding_name occ = "decision"
+         && Body80.leaf_name occ = "request_guardian_approval"
+         && Body80.await_count occ = 1
+     | None -> false);
+  check "body80 session host decision semantics"
+    (match
+       Body80.find ~source:"core/src/tools/network_approval.rs"
+         ~line:805 Body80_core.all_occurrences
+     with
+     | Some occ ->
+         Body80.scrutinee_kind occ = "await-tail"
+         && Body80.binding_name occ = "decision"
+         && Body80.leaf_name occ = "session_host_decision"
+     | None -> false);
+  check "body80 ema lease fallible semantics"
+    (match
+       Body80.find ~source:"codex-mcp/src/ema_token_source.rs"
+         ~line:121 Body80_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body80.scrutinee_kind occ = "question-tail"
+         && Body80.binding_name occ = "lease"
+         && Body80.leaf_name occ = "map_err"
+         && Body80.question_count occ = 1
+         && occ.Body80.context = "let-chain"
+     | None -> false);
+  check "body80 select macro and guard semantics"
+    (match
+       ( Body80.find
+           ~source:"core/src/unified_exec/process_manager.rs"
+           ~line:768 Body80_core.all_occurrences,
+         Body80.find ~source:"rmcp-client/src/http_client_adapter.rs"
+           ~line:1310 Body80_rmcp.all_occurrences )
+     with
+     | Some sel, Some guard ->
+         Body80.scrutinee_kind sel = "macro-call"
+         && Body80.leaf_name sel = "select"
+         && Body80.binding_name sel = "output"
+         && Body80.scrutinee_kind guard = "method-call"
+         && guard.Body80.terminator = "guard-arrow"
+         && Body80.leaf_name guard = "and_then"
+         && Body80.binding_name guard = "supported"
+     | _ -> false);
+  check "body80 span totals"
+    (List.fold_left (fun acc o -> acc + Body80.span_lines o) 0 body80_all
+     = 689
+     && List.fold_left
+          (fun acc o -> max acc (Body80.span_lines o))
+          0 body80_all
+        = 16);
+  (* Negative probes: the remaining [Some] shape must
+     actually constrain -- an [Ok]/[Err], nested,
+     tuple or discard pattern, a string-literal
+     scrutinee, a macro callee in call form, a
+     top-level operator in or around the scrutinee,
+     a method-call scrutinee closed by a then-block
+     or chain [&&] (round 79's family, already
+     bodied), a statement [let Some(..) = ..;], a
+     form merely mentioned in a string and a
+     let-else form are not this family; the place,
+     reference, [mut]-reference, plain-call,
+     path-call, [.await]-tail, [?]-tail,
+     macro-block and match-guard method shapes are.
+     A forbidden shape slipping through as a value
+     -- a defaulted permission profile, a fabricated
+     rejection reason or decision, an invented EMA
+     lease -- is the fail-open this probe guards:
+     [None] binds nothing and never enters the
+     guarded block, and an error on a [?] tail
+     propagates before any binding. *)
+  check "body80 negative probe shape rejected"
+    (let probe pattern_kind scrutinee_kind context terminator text =
+       { Body80.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind; scrutinee_kind; context; terminator; text }
+     in
+     let iflet scrutinee_kind text =
+       probe "some-ident" scrutinee_kind "if-let" "then-block" text
+     in
+     not
+       (Body80.is_conditional_some_remaining
+          (probe "other" "place-ref" "if-let" "then-block"
+             "let Ok(decision) = decision"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (probe "other" "place-ref" "if-let" "then-block"
+                "let Err(error) = error"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (probe "other" "place-ref" "if-let" "then-block"
+                "let Some(Some(x)) = cached"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (probe "other" "place-ref" "if-let" "then-block"
+                "let Some((a, b)) = pair"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (probe "other" "place-ref" "if-let" "then-block"
+                "let Some(_) = cached"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (iflet "other" "let Some(x) = \"cached\""))
+     && not
+          (Body80.is_conditional_some_remaining
+             (iflet "other" "let Some(x) = format!(\"{}\", cached)"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (iflet "other"
+                "let Some(x) = ready && fetch_decision()"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (iflet "other"
+                "let Some(x) = fetch_decision() == expected"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (iflet "other" "let Some(x) = cached == expected"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (iflet "method-call"
+                "let Some(decision) = self.decision.get()"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (probe "some-ident" "method-call" "let-chain"
+                "chain-and"
+                "let Some(grant) = self.local_grant.get()"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (probe "some-ident" "place-ref" "after-semicolon"
+                "semicolon" "let Some(x) = cached;"))
+     && not
+          (Body80.is_conditional_some_remaining
+             (iflet "other" "let Some(x) = \"cached\""))
+     && not
+          (Body80.is_conditional_some_remaining
+             (probe "some-ident" "place-ref" "if-let" "then-block"
+                "let Some(x) = cached else { return; }"))
+     && Body80.is_conditional_some_remaining
+          (iflet "place-ref"
+             "let Some(permission_profile) = permission_profile")
+     && Body80.is_conditional_some_remaining
+          (iflet "place-ref" "let Some(grants) = &self.grants")
+     && Body80.is_conditional_some_remaining
+          (iflet "place-ref" "let Some(active) = &mut state.active")
+     && Body80.is_conditional_some_remaining
+          (probe "some-mut-ident" "place-ref" "if-let" "then-block"
+             "let Some(mut detail) = detail")
+     && Body80.is_conditional_some_remaining
+          (iflet "plain-call"
+             "let Some(reason) = prompt_is_rejected_by_policy(policy, false)")
+     && Body80.is_conditional_some_remaining
+          (iflet "path-call"
+             "let Some(current) = std::env::var_os(\"PATH\")")
+     && Body80.is_conditional_some_remaining
+          (probe "some-ident" "await-tail" "while-let" "then-block"
+             "let Some(result) = tasks.join_next().await")
+     && Body80.is_conditional_some_remaining
+          (iflet "question-tail"
+             "let Some(status) = child.try_wait()?")
+     && Body80.is_conditional_some_remaining
+          (iflet "macro-call"
+             "let Some(output) = tokio::select! { biased; _ = token.cancelled() => None, output = collect() => Some(output), }")
+     && Body80.is_conditional_some_remaining
+          (probe "some-ident" "method-call" "let-chain"
+             "guard-arrow"
+             "let Some(supported) = data.and_then(|d| d.get(\"supported\"))")
+     && Body80.scrutinee_kind
+          (iflet "place-ref" "let Some(x) = cached")
+        = "place-ref"
+     && Body80.leaf_name
+          (iflet "path-call"
+             "let Some(current) = std::env::var_os(\"PATH\")")
+        = "var_os"
+     && Body80.place_kind
+          (iflet "place-ref" "let Some(grants) = &self.grants")
+        = "reference");
+  check "body80 negative probe policy forbidden"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body80 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body80-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

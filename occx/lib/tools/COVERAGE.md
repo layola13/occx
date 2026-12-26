@@ -5,7 +5,8 @@ decision): old occurrence series sealed unchanged
 (64,250 total; 40,974 remaining after round 74,
 40,521 after round 75, 40,065 after round 76,
 39,623 after round 77, 39,182 after round 78,
-38,707 after round 79); new
+38,707 after round 79,
+38,266 after round 80); new
 caliber in EQUIVALENT_DEDUCTION_CENSUS.md deducts
 inner occurrences inside bodied verbatim spans
 (15,390) and assert-family assertion steps (about
@@ -13,6 +14,214 @@ inner occurrences inside bodied verbatim spans
 (range 19,781-19,979 incl. closure approx
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
+
+Completeness deepening round 80 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250; rounds 30-79 bodied
+predicate/error/panic/runtime macros, loop
+transfer, async move blocks, the whole [return]
+lens and let families through the conditional
+[Some]-pattern method-call heads of round 79,
+38,707 remaining); this round bodies every
+remaining conditional [Some(<name>)] /
+[Some(mut <name>)] let head, 441 occurrences,
+closing that pattern surface.  Only the binding
+head is bodied -- the text runs from [let] to the
+then-block [{], the chain [&&] or the match-guard
+[=>] that follows the scrutinee, never the
+guarded block itself, whose inner occurrences
+stay in their own lens remainders, as do the
+[if] / [while] lens heads themselves.  The
+scrutinee evaluates first, in full; the name
+binds only on [Some], and only inside the
+guarded block (or the rest of the chain): a
+[None] -- no permission profile resolved, no
+policy rejection reason, no guardian or session
+host decision, no EMA lease -- takes the else
+path, ends the [while] loop or short-circuits
+the chain, and can never leave a half-bound
+name, a default grant or a fabricated decision
+behind; a fallible [?] tail propagates its error
+before any binding at all.  Masked census as in
+round 30 (string/comment/char-literal masked for
+detection, original text kept for verbatim
+excerpts; 636 files, reproducing round 30's
+[let] 21,822, [if let] 1,036, [while let] 56 and
+[let mut] 2,851 exactly as census checks).  The
+conditional [Some(<ident>)] / [Some(mut
+<ident>)] heads occur 953 times (if-let,
+while-let and let-chain contexts); round 79
+bodied 475 method-call heads and 15 further
+method-call heads already lay on the same line
+as an earlier conditional-initializer statement
+span, so they were not deducted twice.  Of the
+463 heads round 79's partition left, 22 more lay
+on the same line as such a statement span (place
+or reference 18, plain call 2, [.await] tail 2)
+and are likewise not re-bodied here; the
+remaining 441 are this round, checked by source
+and line against every earlier let registry so
+no occurrence is deducted twice.  Two heads
+round 79's terminators misread are corrected
+here, not silently absorbed: a match-guard
+method-call head closed by [=>] (rmcp-client
+http_client_adapter.rs:1310, counted as a place
+scrutinee there) and a [tokio::select!] macro
+scrutinee (core unified_exec
+process_manager.rs:768, counted as a place
+there); both are bodied now under their true
+scrutinee kinds, so the 953 partition still
+reconciles exactly.  A nested, tuple, struct,
+discard, type-ascribed or [Ok]/[Err] pattern, a
+string-literal scrutinee, a macro callee in call
+form, a top-level operator in or around the
+scrutinee, a method-call scrutinee closed by a
+then-block or chain [&&] (round 79's family) and
+a statement [let Some(..) = ..;] are not this
+family.  Scrutinee kinds: place-ref 316,
+plain-call 58, [.await] tail 27, path-call 21,
+[?] tail 17, macro-call 1, method-call guard 1.
+Contexts: if-let 366, let-chain 50, while-let
+25; terminators then-block 372, chain-and 68,
+guard-arrow 1.  Patterns: [Some(<ident>)] 436,
+[Some(mut <ident>)] 5.  Place forms: ident 200,
+reference 76, field 30, ref-mut 10.  Plain/path
+argument counts: zero 5, one 43, two 22, three
+3, four 6.  Callee leaves led by [var_os] 9,
+[next] 6, [join_next] /
+[run_git_command_with_timeout] / [map_err] 4;
+bound names led by [path] 15, [value] 10,
+[description] 8.  Test-file 72, production-file
+369; all 18 crates carry any: rmcp-client 111,
+core/tools 85, codex-mcp 72, shell-command 35,
+git-utils 30, code-mode-runtime 22,
+core/unified_exec 19, tools 15, ext/goal 12,
+code-mode-host 11, apply-patch 6, code-mode 5,
+execpolicy 4, file-watcher 4, code-mode-protocol
+3, exec-server-protocol 3, file-search 2,
+file-system 2.  322 single-line, spans total 689
+lines, longest 16.  This round bodies all 441
+semantic 1:1 (source, line, end_line,
+pattern_kind, scrutinee_kind, context,
+terminator, head text verbatim with whitespace
+outside string literals collapsed and comments
+dropped, since collapsing would let a line
+comment swallow the following code; shared core
+codex_body_let_conditional_some_remaining_
+semantics.ml derives [pattern] / [binding_name]
+/ [scrutinee_text], [pattern_kind] and
+[scrutinee_kind] (agreeing with every registry
+field), [place_kind] / [leaf_name] /
+[argument_count] / [is_conditional_some_
+remaining] / [question_count] / [await_count] /
+[has_closure_argument] on the bodied text, with
+string literals (raw strings included) masked
+before any bracket scan so a parenthesis, comma
+or [?] inside a string cannot move a boundary;
+host effects via run's check callback):
+
+- codex_core_body_let_conditional_some_remaining_
+  semantics.ml: core 104 (core/tools 85,
+  core/unified_exec 19).
+
+- codex_mcp_body_let_conditional_some_remaining_
+  semantics.ml: codex-mcp 72.
+
+- codex_rmcp_client_body_let_conditional_some_
+  remaining_semantics.ml: rmcp-client 111.
+
+- codex_tools_body_let_conditional_some_
+  remaining_semantics.ml: remaining crates 154
+  (shell-command 35, git-utils 30,
+  code-mode-runtime 22, tools 15, ext/goal 12,
+  code-mode-host 11, apply-patch 6, code-mode 5,
+  execpolicy 4, file-watcher 4,
+  code-mode-protocol 3, exec-server-protocol 3,
+  file-search 2, file-system 2).
+
+Recount after this round: conditional [Some]
+ident let heads absent 0 of 441 bodied here (the
+37 same-line statement-span heads of rounds
+79-80 remain registered inside those spans, not
+re-deducted); body primary-lens remaining
+38,266 of 64,250 registered by lens (let 1,113,
+macro 11,181, if 4,867, match 1,502, for-loop
+1,233, while 117, loop 101, return 0, break 0,
+continue 0, [?] 5,795, [.await] 6,995, async
+block 302, closure approx 5,012, unsafe block
+48), plus the secondary expression lenses and
+the unpartitioned expression-statement layer
+from round 30.  Equivalent-deduction caliber,
+synced not re-censused: of the 441 heads, 73
+already lay inside an earlier bodied registry
+span and were already deducted there, so the
+true residual falls by at least the other 368
+heads; the bodied head texts carry inner
+occurrences [?] 17, [.await] 35 and macro 5
+beyond the heads, of which not already inside
+an earlier bodied span are [?] 13, [.await] 29
+and macro 4 (46 in all, no assert macro among
+them); true residual therefore about 16,875
+(range about 16,845-17,217, the round 79 range
+less the 414 newly deducted), with the assert
+30-60, closure 168 and unclassified-bucket
+about-180 uncertainties still visible, never
+allocated away.  Note the macro remainder still
+contains the assert-family occurrences already
+bodied as test assertion steps in earlier rounds,
+not subtracted in the old caliber; likewise the
+inner occurrences inside these 441 head texts
+and the guarded blocks behind them stay in their
+own lens remainders there.  Sampled decisions
+(permission profile [permission_profile =
+permission_profile] in
+codex-mcp/src/connection_manager.rs, attaching
+sandbox metadata only when a profile actually
+resolved for the server; policy rejection reason
+[reason = prompt_is_rejected_by_policy(..)] in
+core/src/tools/approvals.rs, rejecting the
+prompt only when policy names a reason,
+otherwise approval proceeds to its next gate,
+never to a fabricated approval; guardian
+decision [decision =
+self.request_guardian_approval(..).await], same
+file, taken only when the guardian actually
+decides, otherwise the user prompt runs; session
+host decision [decision =
+self.session_host_decision(&key).await] in
+core/src/tools/network_approval.rs, returning
+only a recorded decision, otherwise policy
+denial and approval flow decide; EMA lease
+[lease = ..lease_account_oauth_grant().await
+.map_err(..)?] in
+codex-mcp/src/ema_token_source.rs, binding only
+a lease actually granted, a credential read
+failure propagating as an error before any
+binding) match the bodied texts and fail closed;
+no production deviation found this round.
+Negative probes added: an [Ok]/[Err], nested,
+tuple or discard pattern, a string-literal
+scrutinee, a macro callee in call form, a
+top-level operator in or around the scrutinee, a
+method-call scrutinee closed by a then-block or
+chain [&&], a statement [let Some(..) = ..;], a
+form merely mentioned in a string and a let-else
+form are rejected by
+[is_conditional_some_remaining], the place,
+reference, [mut]-reference, plain-call,
+path-call, [.await]-tail, [?]-tail, macro-block
+and match-guard method shapes are accepted, the
+production [policy_check] binds [Forbidden] for
+[rm -rf /some/important/folder] even under an
+allow-all heuristic callback, and
+[checked_directory] yields its value only on
+success with a missing directory an error before
+the name is bound (sandbox/approval standing
+probes, resident in selftest).  ococ overlap:
+OCaml [match] on an [option] has no Rust borrow,
+let-chain short-circuit or match-guard surface
+to reuse; registered only, no replacement.
+Selftest +14 checks added (2,058 total).
 
 Completeness deepening round 79 (2026-12-26, tools
 line): body-level surface opened in round 30
