@@ -606,3 +606,16 @@ let config_builder_plan ~strict_config ~mode
    false from the launch path. *)
 let launch_strict_config = false
 
+
+(* debug_sandbox/pid_tracker.rs pid_is_alive: kill(pid, 0);
+   EPERM still means alive, pid <= 0 never is.  The kqueue /
+   proc_listchildpids tracker itself is macOS-only upstream
+   (cfg target_os = "macos" on its tests). *)
+let pid_is_alive pid =
+  if pid <= 0 then false
+  else
+    try
+      Unix.kill pid 0;
+      true
+    with Unix.Unix_error (Unix.EPERM, _, _) -> true
+    | Unix.Unix_error _ -> false

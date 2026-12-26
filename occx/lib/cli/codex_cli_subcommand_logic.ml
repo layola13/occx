@@ -739,6 +739,25 @@ let build_mcp_transport ~command ~env ~url ~bearer_token_env_var
               Error "OAuth client IDs require a streamable HTTP MCP server"
           | _ -> Ok transport))
 
+(* Derived Debug of the parsed mcp add command (mcp_cmd.rs):
+   oauth_client_secret is a RedactedString, whose Debug is
+   always "<redacted>" -- the secret value never renders. *)
+let mcp_add_debug ~name ~url ~oauth_client_id ~oauth_client_secret =
+  let opt_string = function
+    | Some value -> Printf.sprintf "Some(%S)" value
+    | None -> "None"
+  in
+  Printf.sprintf
+    "McpCli { subcommand: Add(AddArgs { name: %S, transport_args: \
+     AddMcpTransportArgs { stdio: None, streamable_http: \
+     Some(AddMcpStreamableHttpArgs { url: %s, bearer_token_env_var: \
+     None, oauth_client_id: %s, oauth_client_secret: %s, \
+     oauth_client_registration: None, oauth_resource: None }) } }) }"
+    name (opt_string url) (opt_string oauth_client_id)
+    (match oauth_client_secret with
+    | Some _ -> "Some(<redacted>)"
+    | None -> "None")
+
 (* mcp get/list disabled rendering (mcp_cmd.rs). *)
 let mcp_disabled_line ~name ~reason =
   match reason with

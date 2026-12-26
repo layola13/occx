@@ -821,6 +821,183 @@ let handle_app_exit_plan ~reason ~is_daemon_update ~has_update_action =
     run_update = (not is_fatal) && has_update_action;
   }
 
+(* ---- AppExitInfo::format_exit_messages (tui/src/app/
+   exit_summary.rs + tui/src/token_usage.rs, consumed by cli
+   main.rs handle_app_exit; tui-track overlap registered in
+   COVERAGE round 8, no link) ---- *)
+
+type token_usage = {
+  input_tokens : int;
+  cached_input_tokens : int;
+  cache_write_input_tokens : int;
+  output_tokens : int;
+  reasoning_output_tokens : int;
+  total_tokens : int;
+}
+
+let zero_token_usage =
+  {
+    input_tokens = 0;
+    cached_input_tokens = 0;
+    cache_write_input_tokens = 0;
+    output_tokens = 0;
+    reasoning_output_tokens = 0;
+    total_tokens = 0;
+  }
+
+(* protocol num_format::format_with_separators *)
+let format_with_separators n =
+  let sign, digits =
+    if n < 0 then ("-", string_of_int (-n)) else ("", string_of_int n)
+  in
+  let len = String.length digits in
+  let buf = Buffer.create (len + (len / 3)) in
+  Buffer.add_string buf sign;
+  String.iteri
+    (fun i c ->
+      if i > 0 && (len - i) mod 3 = 0 then Buffer.add_char buf ',';
+      Buffer.add_char buf c)
+    digits;
+  Buffer.contents buf
+
+let token_usage_is_zero usage = usage.total_tokens = 0
+
+let token_usage_display usage =
+  let cached = max 0 usage.cached_input_tokens in
+  let non_cached = max 0 (usage.input_tokens - cached) in
+  let blended = max 0 (non_cached + max 0 usage.output_tokens) in
+  Printf.sprintf "Token usage: total=%s input=%s%s output=%s%s"
+    (format_with_separators blended)
+    (format_with_separators non_cached)
+    (if cached > 0 then
+       Printf.sprintf " (+ %s cached)" (format_with_separators cached)
+     else "")
+    (format_with_separators usage.output_tokens)
+    (if usage.reasoning_output_tokens > 0 then
+       Printf.sprintf " (reasoning %s)"
+         (format_with_separators usage.reasoning_output_tokens)
+     else "")
+
+(* tui exec_command::escape_command = shlex::try_join, falling
+   back to a plain space join (NUL byte). *)
+let shlex_quote word =
+  let safe c =
+    (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || String.contains "_@%+=:,./-" c
+  in
+  if word <> "" && String.for_all safe word then word
+  else
+    "'"
+    ^ String.concat "'\"'\"'" (String.split_on_char '\'' word)
+    ^ "'"
+
+let escape_command command =
+  if List.exists (fun w -> String.contains w '\x00') command then
+    String.concat " " command
+  else String.concat " " (List.map shlex_quote command)
+
+type resumable_thread = { thread_id : string; thread_name : string option }
+
+type disconnect_info = {
+  disconnect_command : string list;
+  stop_hint : string option;
+}
+
+type app_exit_info = {
+  exit_token_usage : token_usage;
+  exit_thread_id : string option;
+  resume_hint : resumable_thread option;
+  disconnect_info : disconnect_info option;
+  archive_warnings : string list;
+  exit_reason : exit_reason;
+}
+
+let default_app_exit_info =
+  {
+    exit_token_usage = zero_token_usage;
+    exit_thread_id = None;
+    resume_hint = None;
+    disconnect_info = None;
+    archive_warnings = [];
+    exit_reason = User_requested;
+  }
+
+let format_exit_messages ~color_enabled info =
+  let color_command command =
+    if color_enabled then "\x1b[36m" ^ command ^ "\x1b[39m" else command
+  in
+  match (info.disconnect_info, info.exit_thread_id) with
+  | Some disconnect, Some thread_id ->
+      let message =
+        match info.exit_reason with
+        | User_requested when disconnect.stop_hint = None ->
+            "Disconnected. No turn is running."
+        | User_requested ->
+            "Disconnected from this task. Any running work continues."
+        | Fatal_reason _ ->
+            "Disconnected from this task. Work may still be running."
+        | Turn_interrupted ->
+            "Disconnected from this task. The current turn was stopped."
+      in
+      let resume_command =
+        disconnect.disconnect_command @ [ "resume"; thread_id ]
+      in
+      info.archive_warnings
+      @ [
+          message;
+          "To reconnect, run:";
+          "  " ^ color_command (escape_command resume_command);
+        ]
+      @ (match disconnect.stop_hint with
+        | Some stop_hint ->
+            [
+              Printf.sprintf
+                "Stop the current turn: run %s, select this task, and %s."
+                (color_command
+                   (escape_command
+                      (disconnect.disconnect_command @ [ "agents" ])))
+                stop_hint;
+            ]
+        | None -> [])
+      @
+      if token_usage_is_zero info.exit_token_usage then []
+      else
+        let usage = token_usage_display info.exit_token_usage in
+        [
+          (if disconnect.stop_hint = None then usage
+           else
+             let prefix = "Token usage:" in
+             "Token usage so far:"
+             ^ String.sub usage (String.length prefix)
+                 (String.length usage - String.length prefix));
+        ]
+  | _ ->
+      info.archive_warnings
+      @ (if token_usage_is_zero info.exit_token_usage then []
+         else [ token_usage_display info.exit_token_usage ])
+      @ (match info.resume_hint with
+        | Some thread ->
+            [
+              "To continue this session, run:";
+              "  "
+              ^ color_command
+                  (Printf.sprintf "codex resume %s" thread.thread_id);
+            ]
+            @ (match thread.thread_name with
+              | Some name when name <> "" ->
+                  [
+                    Printf.sprintf "Or run %s and select %s."
+                      (color_command "codex resume --all")
+                      (color_command name);
+                  ]
+              | _ -> [])
+        | None -> (
+            match info.exit_thread_id with
+            | Some thread_id -> [ "Session ID: " ^ thread_id ]
+            | None -> []))
+
 (* run_update_action wording. *)
 let daemon_update_missing_executable_error =
   "Cannot locate the launching Codex CLI"

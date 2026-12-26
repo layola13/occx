@@ -1234,6 +1234,62 @@ let updater_spawn_plan ~is_windows ~cli_executable action =
               Printf.sprintf "`%s` failed with status %s" cmd_str status);
         }
 
+(* main.rs run_update_action, Daemon arm executed for real:
+   re-invoke the selected launching executable with the source
+   args and the telemetry handoff env; a nonzero/signal status
+   is the anyhow error "Daemon update failed with status
+   <ExitStatus Display>".  Lines go through [emit] (println!
+   upstream). *)
+let exit_status_display = function
+  | Unix.WEXITED code -> Printf.sprintf "exit status: %d" code
+  | Unix.WSIGNALED signal ->
+      Printf.sprintf "signal: %d (%s)" signal
+        (match signal with
+        | 9 -> "SIGKILL"
+        | 15 -> "SIGTERM"
+        | 2 -> "SIGINT"
+        | _ -> "unknown")
+  | Unix.WSTOPPED signal -> Printf.sprintf "stopped: %d" signal
+
+let run_daemon_update_action ~emit ~cli_executable source =
+  match
+    updater_spawn_plan ~is_windows:false ~cli_executable
+      (Update_daemon source)
+  with
+  | Error message -> Error message
+  | Ok plan -> (
+      List.iter emit plan.before_lines;
+      let env =
+        let overrides = plan.env in
+        let inherited =
+          Array.to_list (Unix.environment ())
+          |> List.filter (fun entry ->
+                 not
+                   (List.exists
+                      (fun (key, _) ->
+                        let prefix = key ^ "=" in
+                        String.length entry >= String.length prefix
+                        && String.sub entry 0 (String.length prefix) = prefix)
+                      overrides))
+        in
+        Array.of_list
+          (inherited @ List.map (fun (k, v) -> k ^ "=" ^ v) overrides)
+      in
+      try
+        let pid =
+          Unix.create_process_env plan.program
+            (Array.of_list (plan.program :: plan.args))
+            env Unix.stdin Unix.stdout Unix.stderr
+        in
+        let _, status = Unix.waitpid [] pid in
+        match status with
+        | Unix.WEXITED 0 ->
+            List.iter emit plan.success_lines;
+            Ok ()
+        | _ -> Error (plan.failure_message (exit_status_display status))
+      with Unix.Unix_error (err, _, _) ->
+        Error (Unix.error_message err))
+
 (* resolve_windows_update_command_from_path: only absolute PATH
    entries are consulted. *)
 let windows_update_path_entries path_env =
@@ -2620,6 +2676,43 @@ let plugin_list_write_outcome = function
   | Ok () -> Ok ()
   | Error `Broken_pipe -> Ok ()
   | Error (`Other message) -> Error message
+
+(* plugin_cmd.rs write_plugin_list / render_plugin_list over a
+   writer seam: render (pretty JSON + newline, or human lines
+   each writeln!) then flush; a BrokenPipe io error from either
+   stage is success, any other io error propagates with its
+   kind and message. *)
+type plugin_list_io_error = { io_kind : string; io_message : string }
+
+type plugin_list_writer = {
+  write : string -> (unit, plugin_list_io_error) result;
+  flush : unit -> (unit, plugin_list_io_error) result;
+}
+
+let write_plugin_list ~writer ~marketplaces ~marketplace_name ~json
+    ~available =
+  let write_line line = writer.write (line ^ "\n") in
+  let rec write_lines = function
+    | [] -> Ok ()
+    | line :: rest -> (
+        match write_line line with
+        | Ok () -> write_lines rest
+        | Error e -> Error e)
+  in
+  let rendered =
+    if json then
+      write_line
+        (json_to_string_pretty
+           (plugin_list_json ~include_available:available marketplaces))
+    else write_lines (render_plugin_list_human ~marketplace_name marketplaces)
+  in
+  let result =
+    match rendered with Ok () -> writer.flush () | Error e -> Error e
+  in
+  match result with
+  | Ok () -> Ok ()
+  | Error e when e.io_kind = "BrokenPipe" -> Ok ()
+  | Error e -> Error e
 
 (* Plugin add/remove JSON outputs (pretty-printed). *)
 let plugin_add_json ~plugin_id ~name ~marketplace_name ~version

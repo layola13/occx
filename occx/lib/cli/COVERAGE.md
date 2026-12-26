@@ -11988,3 +11988,59 @@ wording exact, HEAD-then-GET fallback order).
 selftest 3,256 checks, 0 failures (dune -j 2, isolated
 build dir + TMPDIR under ~/workspace/.tmp-cache/ut7-cli).
 ococ overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 8: exit messages + marketplace/plugin/mcp/daemon/pid residual (2026-12-26)
+
+Denominator 447 (cli/src 357, exec/src 76, arg0/src 14).
+Pinned before: 348; remaining was 99.  This round pins
++18 executably in codex_cli_unit_exit_marketplace_probes
+(resident in selftest, negative neighbours + parameter
+differentials pinned): cli/src/main.rs
+format_exit_messages 9/9 (zero usage skipped incl.
+total=0 with nonzero output, auth-env preserved through
+finish_tui disconnect reconnect/stop lines exact plus
+idle/fatal/interrupted disconnect arms, session-id
+without resume hint plain and fatal, resume hint fatal /
+no-colour incl. empty thread name / colour exact ANSI,
+picker name line plain and coloured, token-usage
+separators + cached + reasoning differential),
+marketplace_cmd 3/3 (sparse before/after/repeated,
+upgrade optional name, remove required name),
+plugin_cmd_tests 2/2 (broken pipe at write and flush in
+json and human is success, permission-denied/write-zero
+propagate kind+message; empty human/json payloads exact),
+mcp_cmd_tests 2/9 (oauth secret redacted in parsed-command
+Debug with value preserved, requires url+client-id with
+no secret disclosure in any missing-arm error),
+daemon_update_tests 1/2 (handoff spawns the selected
+executable for real: public-stable vs this-cli argv exact,
+exit-7 failure propagates, missing executable error,
+begin/done lines), pid_tracker 1/4 (pid_is_alive self /
+0 / negative / reaped child).  Cumulative pinned: 366 of
+447; remaining 81 stay assertion-transcribed only.  Lion
+classes: pure parse/format semantics, mock-IO at the
+plugin-list writer seam, real process spawn + filesystem
+fixture, real kill(0).  Blocked in cluster, not
+fake-pinned: daemon package_update (config-load + daemon
+state, config track), mcp application-network 6 +
+admin-helper 1 (ConfigBuilder + http-client policy,
+config/provider tracks), pid_tracker list/tracker 3
+(macOS kqueue/proc_listchildpids, platform),
+debug_sandbox config 9 + cloud_config 2 (ConfigBuilder,
+config track).  Missing production surface added:
+format_exit_messages + token-usage display + shlex
+escape_command in codex_cli_dispatch (tui
+exit_summary/token_usage overlap registered, no link),
+write_plugin_list writer seam and the real
+run_daemon_update_action spawn in
+codex_cli_effect_decisions, mcp_add_debug redaction in
+codex_cli_subcommand_logic, pid_is_alive in
+codex_cli_debug_sandbox_launch.  No production deviation
+found: secret non-disclosure, broken-pipe success and
+guard rejections already matched upstream (fail-open
+sweep clean); one first-run probe failure was probe-side
+arithmetic in the token-usage differential, fixed without
+loosening upstream assertions.  selftest 3,274 checks, 0
+failures (dune -j 2, isolated build dir + TMPDIR under
+~/workspace/.tmp-cache/ut8-cli).  ococ overlap: none
+found.  New-write share: 100%.
