@@ -3688,6 +3688,9 @@ let () =
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());
   List.iter
+    (fun (name, ok) -> check ("unit transcription probe: " ^ name) ok)
+    (Codex_cli_unit_transcription_probes.probes ());
+  List.iter
     (fun (name, ok) -> check ("unit doctor output probe: " ^ name) ok)
     (Codex_cli_unit_doctor_output_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;

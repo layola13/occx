@@ -11624,6 +11624,38 @@ live-test surface); helper semantics copied 1:1,
 no link to ocaml_opencode_lib.  New-write share:
 100%.
 
+## Unit-test transcription (cli, exec/config-override slice)
+
+Transcribed semantically into
+codex_cli_unit_transcription_probes.ml (resident in selftest,
+negative neighbours pinned): exec/src/cli_tests.rs 14/14,
+exec/src/main_tests.rs 2/2 (unknown-root-override: cli half
+only, override order reaching the loader),
+cli/src/exec_args_tests.rs 1/1,
+cli/src/exec_server_args_tests.rs 1/1 (help golden lines),
+cli/src/config_override_args_tests.rs 6/6 cli halves.
+Production deviation found and fixed: CloudOptions::validate
+(utils/cli cloud_options.rs) was not wired into exec startup
+(--env without --cloud, blank --env, cloud+oss/profile/
+sandbox/auto-review/bypass/bypass-hook-trust/worktree/
+add-dir, resume+env/model saved-settings, config-override
+allowlist incl. enable/disable feature expansion), and the
+cloud --effort guard rejected known ReasoningEffort levels
+(none/minimal/xhigh/max/ultra/persistent) upstream accepts;
+only custom levels other than disabled are rejected. Also
+retired command names (cloud/cloud-tasks/apply/a) silently
+became root prompts; the config_override_args.rs prefix-parse
+guard is now in codex_cli_parse.parse (explicit -- prompt
+still accepted).
+Blocked, not fake-transcribed: app_server_sets_the_allowed_
+login_method_at_startup ConfigBuilder/auth-policy half and
+rejects_unknown_root_override loader half (config track),
+legacy_daemon validate_server_overrides half (main-driver
+integrator callback), fork override-usage counting half
+(utils/cli OverrideUsage + tui finalize), exec-server help
+full insta snapshot (env-value hiding is clap-render detail;
+remote-option lines pinned).
+
 ## Unit-test surface expansion: doctor/output executable pinning (2026-12-26)
 
 Denominator independently recounted at upstream 52baeae:

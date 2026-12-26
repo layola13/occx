@@ -403,7 +403,11 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
     else if
       cloud
       && (match Clap.get_one m "effort" with
-         | Some ("low" | "medium" | "high" | "disabled") | None -> false
+         | Some
+             ( "none" | "minimal" | "low" | "medium" | "high" | "xhigh"
+             | "max" | "ultra" | "persistent" | "disabled" )
+           | None ->
+             false
          | Some _ -> true)
     then
       Some
@@ -424,6 +428,92 @@ let run_exec_startup (fx : exec_effects) (m : Clap.matches) =
     then
       Some
         "--read-memories and --no-read-memories require local exec or review"
+    else if
+      (* CloudOptions::validate (utils/cli cloud_options.rs), called
+         first by validate_cloud (exec remote.rs) *)
+      (not cloud) && Clap.get_one m "cloud_env" <> None
+    then Some "--env requires --cloud"
+    else if
+      cloud
+      && (Clap.get_flag m "oss" || Clap.get_one m "oss_provider" <> None
+         || Clap.get_one m "config_profile_v2" <> None
+         || Clap.get_one m "sandbox_mode" <> None
+         || Clap.get_flag m "auto_review"
+         || Clap.get_flag m "dangerously_bypass_approvals_and_sandbox"
+         || Clap.get_flag m "bypass_hook_trust"
+         || Clap.get_flag m "worktree"
+         || Clap.get_all m "add_dir" <> [])
+    then
+      Some
+        "--cloud cannot apply local provider, profile, permission, or \
+         worktree options"
+    else if
+      cloud
+      && (match Clap.get_one m "cloud_env" with
+         | Some id -> String.trim id = ""
+         | None -> false)
+    then Some "--env requires a saved environment ID"
+    else if
+      cloud && is_resume
+      && (Clap.get_one m "cloud_env" <> None
+         || Clap.get_one m "model" <> None
+         || List.exists
+              (fun o ->
+                match String.index_opt o '=' with
+                | Some i -> String.trim (String.sub o 0 i) = "model"
+                | None -> false)
+              (Clap.get_all m "raw_overrides"))
+    then
+      Some "Cloud manages the environment and model when you resume or fork"
+    else if
+      cloud
+      && List.exists
+           (fun key ->
+             not
+               (List.mem key
+                  [
+                    "model"; "forced_login_method";
+                    "forced_chatgpt_workspace_id";
+                    "cli_auth_credentials_store";
+                    "features.tui_multi_backend";
+                  ]
+               || String.length key >= 4
+                  && String.sub key 0 4 = "tui."))
+           (List.filter_map
+              (fun o ->
+                match String.index_opt o '=' with
+                | Some i -> Some (String.trim (String.sub o 0 i))
+                | None -> None)
+              (Clap.get_all m "raw_overrides")
+           @ List.map
+               (fun f -> "features." ^ f)
+               (Clap.get_all m "enable" @ Clap.get_all m "disable"))
+    then
+      Some
+        (let key =
+           List.find
+             (fun key ->
+               not
+                 (List.mem key
+                    [
+                      "model"; "forced_login_method";
+                      "forced_chatgpt_workspace_id";
+                      "cli_auth_credentials_store";
+                      "features.tui_multi_backend";
+                    ]
+                 || String.length key >= 4
+                    && String.sub key 0 4 = "tui."))
+             (List.filter_map
+                (fun o ->
+                  match String.index_opt o '=' with
+                  | Some i -> Some (String.trim (String.sub o 0 i))
+                  | None -> None)
+                (Clap.get_all m "raw_overrides")
+             @ List.map
+                 (fun f -> "features." ^ f)
+                 (Clap.get_all m "enable" @ Clap.get_all m "disable"))
+         in
+         "--cloud cannot enforce the local config override " ^ key)
     else if
       (* validate_cloud (remote.rs) *)
       cloud

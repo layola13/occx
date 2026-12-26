@@ -2402,13 +2402,17 @@ let probes () =
            "tip: to pass '-1' as a value, use '-- -1'"
       && is_error_with [ "exec"; "-1"; "hi" ]
            "error: unexpected argument '-1' found" );
-    ( "apply cloud oracle only drift prompt bind",
+    ( "apply cloud retired names require explicit prompt",
       (* oracle 0.164.0-alpha.9 has apply/cloud
-         subcommands; upstream 52baeae source has
-         neither (registered version-skew masks), so
-         both words bind as the root prompt here *)
-      pos [ "apply" ] "prompt" = Some "apply"
-      && pos [ "cloud" ] "prompt" = Some "cloud" );
+         subcommands (registered version drift);
+         upstream 52baeae retired both names: bare use
+         is InvalidSubcommand, explicit -- prompt binds *)
+      is_error_with [ "apply" ]
+        "error: unrecognized subcommand 'apply'"
+      && is_error_with [ "cloud" ]
+           "error: unrecognized subcommand 'cloud'"
+      && pos [ "--"; "apply" ] "prompt" = Some "apply"
+      && pos [ "--"; "cloud" ] "prompt" = Some "cloud" );
     ( "resume last duplicate wording",
       is_error_with [ "resume"; "--last"; "--last" ]
         "error: the argument '--last' cannot be used \
@@ -3641,7 +3645,8 @@ let probes () =
        wording",
       is_error_with [ "resume"; "--bogus" ]
         "error: unexpected argument '--bogus' found"
-      && pos [ "apply" ] "prompt" = Some "apply" );
+      && is_error_with [ "apply" ]
+           "error: unrecognized subcommand 'apply'" );
     ( "login bogus and logout extra wording",
       is_error_with [ "login"; "bogus" ]
         "error: unrecognized subcommand 'bogus'"
@@ -3657,10 +3662,10 @@ let probes () =
         "error: unexpected argument 'extra' found"
       && is_error_with [ "review"; "--bogus" ]
            "error: unexpected argument '--bogus' found" );
-    ( "cloud prompt fallback and bogus flag wording",
-      pos [ "cloud" ] "prompt" = Some "cloud"
-      && is_error_with [ "cloud"; "--bogus" ]
-           "error: unexpected argument '--bogus' found" );
+    ( "cloud retired name and bogus flag wording",
+      is_error_with [ "cloud" ]
+        "error: unrecognized subcommand 'cloud'"
+      && pos [ "--"; "cloud" ] "prompt" = Some "cloud" );
     ( "delete force extra and completion shells wording",
       is_error_with
         [ "delete"; "--force"; "extra1"; "extra2" ]

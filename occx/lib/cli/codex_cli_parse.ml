@@ -328,8 +328,41 @@ let normalize_exec_sandbox_trio (m : Codex_clap.matches) =
        | _ -> m)
   | _ -> m
 
+(* Retired command names (cli/src/config_override_args.rs
+   try_parse_from): cloud/cloud-tasks/apply/a must not silently
+   become a root prompt; only an explicit prompt after -- may
+   use them.  Prefix-parse each candidate so option values and
+   subcommand arguments are distinguished exactly as upstream. *)
+let retired_command_error argv =
+  let rec take n = function
+    | [] -> []
+    | _ :: _ when n = 0 -> []
+    | x :: rest -> x :: take (n - 1) rest
+  in
+  let rec go index = function
+    | [] -> None
+    | "--" :: _ -> None
+    | name :: rest ->
+        if List.mem name [ "cloud"; "cloud-tasks"; "apply"; "a" ] then
+          match
+            Codex_clap.parse Codex_cli_spec.root (take (index + 1) argv)
+          with
+          | Parsed m
+            when m.Codex_clap.command_path = [ "codex" ]
+                 && Codex_clap.get_positional m "prompt" = Some name ->
+              Some
+                (Codex_clap.err_unrecognized_subcommand Codex_cli_spec.root
+                   name)
+          | _ -> go (index + 1) rest
+        else go (index + 1) rest
+  in
+  go 0 argv
+
 let parse argv =
-  match Codex_clap.parse Codex_cli_spec.root argv with
+  match retired_command_error argv with
+  | Some outcome -> outcome
+  | None -> (
+      match Codex_clap.parse Codex_cli_spec.root argv with
   | Parsed m when m.Codex_clap.command_path <> [ "codex"; "review" ] ->
       Parsed (normalize_exec_sandbox_trio m)
   | Parsed m when m.Codex_clap.command_path = [ "codex"; "review" ] ->
@@ -341,7 +374,7 @@ let parse argv =
             m.Codex_clap.occurrences
             @ [ { Codex_clap.arg_id = top_level_review_marker; values = [] } ];
         }
-  | outcome -> outcome
+      | outcome -> outcome)
 
 (* Version line for the command whose --version fired: clap
    renders "<bin name> <version>" where subcommands append
