@@ -12411,3 +12411,58 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; first run 3,983 ok / 1 FAIL as above,
 runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 11 (protocol line, denominator 399
+unchanged): strict-serde / absent-wire surface of the
+remaining zero-upstream-test protocol files not already
+absent-wire probed (environment, hooks, mcp_approval_meta,
+permissions/windows_glob, plus budget_units depth): 0
+upstream cases transcribed (these files have none), 25
+checks in codex_environment_hooks_unit_depth_probes.ml
+(lion four-way: pure semantics 25, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+a forged hook handler must never fabricate or clear a
+blocking onFailure policy, timeout or command; MCP hook
+input unrepresentable in TOML (nulls anywhere, u64 above
+i64::MAX) must never enter trust hashing; a forged
+environment plugin entry must never enable an installation
+or flip the flattened _default; unresolved owner authority
+(Pending/Failed) must never read as Full Access; a budget
+charge must never lower posted spending or swallow small
+charges after a large one.  First run: compile froze on
+the missing strict codecs, then 4,011 ok / 2 FAIL; both
+pins were mis-stated against upstream windows_glob scan
+semantics and corrected (the literal prefix runs to the
+first glob character, so the root keeps every complete
+literal component: C:\Users\**\*.key scans from C:\Users
+with suffix **\*.key, not from C:\).  The production gap
+was missing codecs, added in codex_protocol_types.ml:
+hook handler / matcher group / hook-events strict result
+codecs and serializers (internally tagged, alias
+command_windows duplicate-checked, unknown fields ignored,
+Option nulls accepted, defaulted bool/Vec nulls rejected,
+TOML-representability gate on MCP input, skip rules on
+serialize), and environment plugins codecs (flattened
+BTreeMap beside _default, deny_unknown_fields entries,
+serde-skip invalid ids never serialized, sorted entries).
+Wiring registry 14 points, every registered point has a
+caller, plus the environment_hooks_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; remaining zero-test protocol files
+not yet strict-probed: legacy_events, items/display
+(strict since round 73), permissions deny_read_validator /
+enforcement / path_access / protected_targets; no
+denominator change, no cross-track sum.
+
+Selftest (unit-test round 11): TMPDIR=
+~/workspace/.tmp-cache/ut11-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut11-protocol/build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+4,013 ok, 0 FAIL, "all self-checks passed" (+29 over the
+3,984 pre-round total: 25 depth probes + 3 count pins +
+1 binary-entry gate; first run 4,011 ok / 2 FAIL as above,
+runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

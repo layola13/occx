@@ -2250,3 +2250,7 @@ let remaining_tail_depth_gate_entry =
 (* Zero-test-wire unit-depth gate (unit-test round 10 wiring). *)
 let zero_test_wire_depth_gate_entry =
   Codex_zero_test_wire_unit_depth_probes.zero_test_wire_depth_gate
+
+(* Environment/hooks unit-depth gate (unit-test round 11 wiring). *)
+let environment_hooks_depth_gate_entry =
+  Codex_environment_hooks_unit_depth_probes.environment_hooks_depth_gate

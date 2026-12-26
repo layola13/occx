@@ -7763,6 +7763,365 @@ let hook_events_toml_handler_count e =
   |> List.concat
   |> List.fold_left (fun acc g -> acc + List.length g.hooks) 0
 
+(* hooks.rs strict serde form (unit-test round 11): internally
+   tagged by "type"; no deny_unknown_fields anywhere in this
+   file, so unknown (even duplicated) fields are ignored, but
+   duplicated known fields -- including the commandWindows /
+   command_windows alias pair -- are duplicate-field errors.
+   Option fields accept explicit null; defaulted bool/Vec
+   fields reject null.  MCP tool input must be representable
+   in TOML: no null anywhere, no u64 above i64::MAX. *)
+let hook_failure_policy_of_string = function
+  | "continue" -> Some Hook_on_failure_continue
+  | "block" -> Some Hook_on_failure_block
+  | _ -> None
+
+let hook_failure_policy_of_string_result s =
+  match hook_failure_policy_of_string s with
+  | Some p -> Ok p
+  | None ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected `continue` or `block`" s)
+
+let default_bool_field_r ctx j key =
+  match J.find key j with
+  | None -> Ok false
+  | Some (J.Bool b) -> Ok b
+  | Some _ -> Error (Printf.sprintf "%s.%s: expected bool" ctx key)
+
+let toml_representable_json v =
+  let rec go = function
+    | J.Null -> false
+    | J.Bool _ | J.String _ -> true
+    | J.Number n ->
+        (* serde_json Number: is_u64 && !is_i64 rejects; i64,
+           negative and f64 spellings are representable *)
+        let integer_spelling =
+          not
+            (String.contains n '.' || String.contains n 'e'
+            || String.contains n 'E')
+        in
+        not
+          (integer_spelling
+          && J.json_number_is_u64 { J.number_text = n }
+          && not (J.json_number_is_i64 { J.number_text = n }))
+    | J.Array xs -> List.for_all go xs
+    | J.Object fields -> List.for_all (fun (_, x) -> go x) fields
+  in
+  go v
+
+let hook_handler_config_of_json_result j =
+  let ctx = "HookHandlerConfig" in
+  let* () = no_duplicate_fields_r ctx j [ "type" ] in
+  let* tag = req_string_field_r ctx j "type" in
+  match tag with
+  | "command" ->
+      let* () =
+        no_duplicate_fields_r ctx j
+          [
+            "command";
+            "commandWindows";
+            "command_windows";
+            "timeout";
+            "async";
+            "statusMessage";
+            "onFailure";
+            "includeWorkspaceRoots";
+            "additionalContextLimit";
+          ]
+      in
+      let* () =
+        if
+          J.find "commandWindows" j <> None
+          && J.find "command_windows" j <> None
+        then Error (ctx ^ ": duplicate field `commandWindows`")
+        else Ok ()
+      in
+      let* command = req_string_field_r ctx j "command" in
+      let* command_windows =
+        match J.find "commandWindows" j with
+        | Some _ -> default_opt_string_field_r ctx j "commandWindows"
+        | None -> default_opt_string_field_r ctx j "command_windows"
+      in
+      let* timeout_sec = default_opt_u64_field_r ctx j "timeout" in
+      let* async_ = default_bool_field_r ctx j "async" in
+      let* status_message =
+        default_opt_string_field_r ctx j "statusMessage"
+      in
+      let* on_failure =
+        default_opt_enum_field_r ctx j "onFailure"
+          hook_failure_policy_of_string
+      in
+      let* include_workspace_roots =
+        default_bool_field_r ctx j "includeWorkspaceRoots"
+      in
+      let* additional_context_limit =
+        default_opt_u64_field_r ctx j "additionalContextLimit"
+      in
+      Ok
+        (Hook_handler_command
+           {
+             command;
+             command_windows;
+             timeout_sec;
+             async_;
+             status_message;
+             on_failure;
+             include_workspace_roots;
+             additional_context_limit;
+           })
+  | "mcp_tool" ->
+      let* () =
+        no_duplicate_fields_r ctx j
+          [
+            "server";
+            "tool";
+            "input";
+            "timeout";
+            "statusMessage";
+            "onFailure";
+            "includeWorkspaceRoots";
+            "additionalContextLimit";
+          ]
+      in
+      let* server = req_string_field_r ctx j "server" in
+      let* tool = req_string_field_r ctx j "tool" in
+      let* input =
+        match J.find "input" j with
+        | None -> Ok []
+        | Some (J.Object fields) ->
+            if List.for_all (fun (_, v) -> toml_representable_json v) fields
+            then Ok fields
+            else Error "MCP hook input must be representable as TOML"
+        | Some _ -> Error (ctx ^ ".input: expected object")
+      in
+      let* timeout_sec = default_opt_u64_field_r ctx j "timeout" in
+      let* status_message =
+        default_opt_string_field_r ctx j "statusMessage"
+      in
+      let* on_failure =
+        default_opt_enum_field_r ctx j "onFailure"
+          hook_failure_policy_of_string
+      in
+      let* include_workspace_roots =
+        default_bool_field_r ctx j "includeWorkspaceRoots"
+      in
+      let* additional_context_limit =
+        default_opt_u64_field_r ctx j "additionalContextLimit"
+      in
+      Ok
+        (Hook_handler_mcp_tool
+           {
+             server;
+             tool;
+             input;
+             timeout_sec;
+             status_message;
+             on_failure;
+             include_workspace_roots;
+             additional_context_limit;
+           })
+  | "prompt" -> Ok Hook_handler_prompt
+  | "agent" -> Ok Hook_handler_agent
+  | other ->
+      Error
+        (Printf.sprintf
+           "unknown variant `%s`, expected one of `command`, \
+            `mcp_tool`, `prompt`, `agent`"
+           other)
+
+let hook_handler_config_to_json = function
+  | Hook_handler_command
+      {
+        command;
+        command_windows;
+        timeout_sec;
+        async_;
+        status_message;
+        on_failure;
+        include_workspace_roots;
+        additional_context_limit;
+      } ->
+      J.obj
+        [
+          ("type", J.some (J.String "command"));
+          ("command", J.some (J.String command));
+          ( "commandWindows",
+            J.some
+              (match command_windows with
+               | Some s -> J.String s
+               | None -> J.Null) );
+          ( "timeout",
+            J.some
+              (match timeout_sec with
+               | Some i -> J.int64 i
+               | None -> J.Null) );
+          ("async", J.some (J.Bool async_));
+          ( "statusMessage",
+            J.some
+              (match status_message with
+               | Some s -> J.String s
+               | None -> J.Null) );
+          ( "onFailure",
+            J.opt
+              (fun p -> J.String (hook_failure_policy_to_string p))
+              on_failure );
+          ( "includeWorkspaceRoots",
+            if include_workspace_roots then J.some (J.Bool true)
+            else None );
+          ( "additionalContextLimit",
+            J.opt J.int64 additional_context_limit );
+        ]
+  | Hook_handler_mcp_tool
+      {
+        server;
+        tool;
+        input;
+        timeout_sec;
+        status_message;
+        on_failure;
+        include_workspace_roots;
+        additional_context_limit;
+      } ->
+      J.obj
+        [
+          ("type", J.some (J.String "mcp_tool"));
+          ("server", J.some (J.String server));
+          ("tool", J.some (J.String tool));
+          ("input", J.some (J.Object input));
+          ( "timeout",
+            J.some
+              (match timeout_sec with
+               | Some i -> J.int64 i
+               | None -> J.Null) );
+          ( "statusMessage",
+            J.some
+              (match status_message with
+               | Some s -> J.String s
+               | None -> J.Null) );
+          ( "onFailure",
+            J.opt
+              (fun p -> J.String (hook_failure_policy_to_string p))
+              on_failure );
+          ( "includeWorkspaceRoots",
+            if include_workspace_roots then J.some (J.Bool true)
+            else None );
+          ( "additionalContextLimit",
+            J.opt J.int64 additional_context_limit );
+        ]
+  | Hook_handler_prompt ->
+      J.obj [ ("type", J.some (J.String "prompt")) ]
+  | Hook_handler_agent ->
+      J.obj [ ("type", J.some (J.String "agent")) ]
+
+let matcher_group_of_json_result j =
+  let ctx = "MatcherGroup" in
+  let* () = no_duplicate_fields_r ctx j [ "matcher"; "hooks" ] in
+  let* matcher = default_opt_string_field_r ctx j "matcher" in
+  let* hooks =
+    match J.find "hooks" j with
+    | None -> Ok []
+    | Some (J.Array xs) ->
+        let rec go acc = function
+          | [] -> Ok (List.rev acc)
+          | x :: rest -> (
+              match hook_handler_config_of_json_result x with
+              | Ok h -> go (h :: acc) rest
+              | Error e -> Error e)
+        in
+        go [] xs
+    | Some _ -> Error (ctx ^ ".hooks: expected array")
+  in
+  Ok { matcher; hooks }
+
+let matcher_group_to_json g =
+  J.obj
+    [
+      ( "matcher",
+        J.some
+          (match g.matcher with
+           | Some s -> J.String s
+           | None -> J.Null) );
+      ( "hooks",
+        J.some (J.Array (List.map hook_handler_config_to_json g.hooks)) );
+    ]
+
+let hook_events_toml_field_names =
+  [
+    "PreModelRequest";
+    "PostModelRequest";
+    "PreToolUse";
+    "PermissionRequest";
+    "PostToolUse";
+    "PreCompact";
+    "PostCompact";
+    "SessionStart";
+    "SessionEnd";
+    "UserPromptSubmit";
+    "SubagentStart";
+    "SubagentStop";
+    "Stop";
+    "Interrupt";
+  ]
+
+let hook_events_toml_of_json_result j =
+  let ctx = "HookEventsToml" in
+  let* () = no_duplicate_fields_r ctx j hook_events_toml_field_names in
+  let groups key =
+    match J.find key j with
+    | None -> Ok []
+    | Some (J.Array xs) ->
+        let rec go acc = function
+          | [] -> Ok (List.rev acc)
+          | x :: rest -> (
+              match matcher_group_of_json_result x with
+              | Ok g -> go (g :: acc) rest
+              | Error e -> Error e)
+        in
+        go [] xs
+    | Some _ -> Error (Printf.sprintf "%s.%s: expected array" ctx key)
+  in
+  let* pre_model_request = groups "PreModelRequest" in
+  let* post_model_request = groups "PostModelRequest" in
+  let* pre_tool_use = groups "PreToolUse" in
+  let* permission_request = groups "PermissionRequest" in
+  let* post_tool_use = groups "PostToolUse" in
+  let* pre_compact = groups "PreCompact" in
+  let* post_compact = groups "PostCompact" in
+  let* session_start = groups "SessionStart" in
+  let* session_end = groups "SessionEnd" in
+  let* user_prompt_submit = groups "UserPromptSubmit" in
+  let* subagent_start = groups "SubagentStart" in
+  let* subagent_stop = groups "SubagentStop" in
+  let* stop = groups "Stop" in
+  let* interrupt = groups "Interrupt" in
+  Ok
+    {
+      pre_model_request;
+      post_model_request;
+      pre_tool_use;
+      permission_request;
+      post_tool_use;
+      pre_compact;
+      post_compact;
+      session_start;
+      session_end;
+      user_prompt_submit;
+      subagent_start;
+      subagent_stop;
+      stop;
+      interrupt;
+    }
+
+let hook_events_toml_to_json e =
+  J.obj
+    (List.map2
+       (fun name groups ->
+         ( name,
+           J.some (J.Array (List.map matcher_group_to_json groups)) ))
+       hook_events_toml_field_names (hook_events_toml_groups e))
+
 (* permission_profile_snapshot.rs *)
 type profile_workspace_root = { pwr_uri : P.path_uri }
 
@@ -7819,6 +8178,102 @@ type environment_plugins_config = {
 
 let environment_plugins_config_default =
   { epg_default = None; epg_plugins = []; epg_invalid_plugin_ids = [] }
+
+(* environment.rs plugins strict serde form (unit-test
+   round 11): EnvironmentPluginsConfig flattens a BTreeMap
+   of plugin entries beside the renamed "_default";
+   invalid_plugin_ids is serde-skip (never on the wire, empty
+   after decode).  EnvironmentPluginConfig is
+   deny_unknown_fields; PluginsDefaultConfig ignores unknown
+   keys (its deny_unknown_fields is schemars-only) and
+   enabled defaults true.  Plugin entries decode sorted
+   (BTreeMap) and serialize in that order. *)
+let plugins_default_config_of_json_result j =
+  let ctx = "PluginsDefaultConfig" in
+  let* () = no_duplicate_fields_r ctx j [ "enabled" ] in
+  match J.find "enabled" j with
+  | None -> Ok plugins_default_config_default
+  | Some (J.Bool b) -> Ok { pdc_enabled = b }
+  | Some _ -> Error (ctx ^ ".enabled: expected bool")
+
+let plugins_default_config_to_json c =
+  J.obj [ ("enabled", J.some (J.Bool c.pdc_enabled)) ]
+
+let environment_plugin_config_of_json_result j =
+  let ctx = "EnvironmentPluginConfig" in
+  match j with
+  | J.Object fields ->
+      let* () =
+        match
+          List.find_opt (fun (k, _) -> k <> "enabled") fields
+        with
+        | Some (k, _) ->
+            Error (Printf.sprintf "%s: unknown field `%s`" ctx k)
+        | None -> Ok ()
+      in
+      let* () = no_duplicate_fields_r ctx j [ "enabled" ] in
+      let* enabled = default_opt_bool_field_r ctx j "enabled" in
+      Ok { epc_enabled = enabled }
+  | _ -> Error (ctx ^ ": expected object")
+
+let environment_plugin_config_to_json c =
+  J.obj [ ("enabled", J.opt J.bool c.epc_enabled) ]
+
+let environment_plugins_config_of_json_result j =
+  let ctx = "EnvironmentPluginsConfig" in
+  match j with
+  | J.Object fields ->
+      let* () = no_duplicate_fields_r ctx j [ "_default" ] in
+      let* default =
+        match J.find "_default" j with
+        | None | Some J.Null -> Ok None
+        | Some v -> (
+            match plugins_default_config_of_json_result v with
+            | Ok c -> Ok (Some c)
+            | Error e -> Error e)
+      in
+      let entries =
+        List.filter (fun (k, _) -> k <> "_default") fields
+      in
+      let rec go acc = function
+        | [] -> Ok (List.rev acc)
+        | (name, v) :: rest -> (
+            match environment_plugin_config_of_json_result v with
+            | Ok c -> go ((name, c) :: acc) rest
+            | Error e -> Error e)
+      in
+      let* plugins = go [] entries in
+      (* BTreeMap: sorted keys, duplicate keys last-wins *)
+      let plugins =
+        List.sort (fun (a, _) (b, _) -> String.compare a b) plugins
+        |> List.fold_left
+             (fun acc (name, c) ->
+               match acc with
+               | (n, _) :: rest when n = name -> (name, c) :: rest
+               | _ -> (name, c) :: acc)
+             []
+        |> List.rev
+      in
+      Ok
+        {
+          epg_default = default;
+          epg_plugins = plugins;
+          epg_invalid_plugin_ids = [];
+        }
+  | _ -> Error (ctx ^ ": expected object")
+
+let environment_plugins_config_to_json cfg =
+  let plugins =
+    List.sort
+      (fun (a, _) (b, _) -> String.compare a b)
+      cfg.epg_plugins
+  in
+  J.obj
+    (("_default", J.opt plugins_default_config_to_json cfg.epg_default)
+     :: List.map
+          (fun (name, c) ->
+            (name, J.some (environment_plugin_config_to_json c)))
+          plugins)
 
 (* Owner-managed policy payloads owned by config/network crates
    upstream (RequirementsExecPolicy, EnvironmentNetworkPolicy):

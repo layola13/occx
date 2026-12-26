@@ -4284,6 +4284,35 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("unit transcription round11 environment hooks depth: " ^ name)
+        ok)
+    Codex_protocol.Codex_environment_hooks_unit_depth_probes.checks;
+  check "unit transcription round11 transcribed case count"
+    (Codex_protocol.Codex_environment_hooks_unit_depth_probes
+     .transcribed_case_count
+     = 0);
+  check "unit transcription round11 blocked case count"
+    (Codex_protocol.Codex_environment_hooks_unit_depth_probes
+     .blocked_case_count
+     = 0);
+  check "unit transcription round11 check count"
+    (Codex_protocol.Codex_environment_hooks_unit_depth_probes.check_count
+     = 25);
+  check "binary entry environment hooks depth gate rejects forged handler"
+    (match
+       Entry.environment_hooks_depth_gate_entry
+         (J.Object
+            [
+              ("type", J.String "command");
+              ("command", J.String "a");
+              ("onFailure", J.String "ignore");
+            ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry
