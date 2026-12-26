@@ -557,7 +557,8 @@ let () =
     [ "queue"; "--thread"; "t"; "--message"; "" ]
     "a value is required for '--message <TEXT>' but none was supplied";
   expect_error "migrate thread uuid" [ "migrate-rollouts"; "--thread"; "nope" ]
-    "invalid length: expected length 32 for simple format, found 4";
+    "invalid character: expected an optional prefix of `urn:uuid:` \
+     followed by [0-9a-fA-F-], found `n` at 1";
   expect_error "migrate mib range"
     [ "migrate-rollouts"; "--max-mib-per-second"; "0" ] "0 is not in 1..";
   expect_error "migrate mib digit"
@@ -3588,6 +3589,11 @@ let () =
       check ("live test helper brace surface: " ^ name) ok)
     (Live_test_helper_brace_surface
      .live_helper_brace_goldens_check ());
+  List.iter
+    (fun (name, ok) ->
+      check ("live test helper keyword surface: " ^ name) ok)
+    (Live_test_helper_keyword_surface
+     .live_helper_keyword_goldens_check ());
   List.iter
     (fun (name, ok) -> check ("sandbox argument probe: " ^ name) ok)
     (Codex_cli_sandbox_argument_probes.probes ());

@@ -1630,5 +1630,266 @@ let probes () =
       is_error_with [ "execpolicy"; "check"; "ls" ]
         "error: the following required arguments were not \
          provided:\n  --rules <PATH>" );
+    (* round 73: agents/logout/update/migrate-rollouts/
+       app-server/remote-control/exec-server/help
+       neighbours differential -- changing each value
+       must change the binding; oracle-probed
+       0.164.0-alpha.9 with --help tail (required-
+       argument and conflict wording probed bare, parse
+       error before any execution), no inference.
+       Version drift registered, not a defect: oracle
+       has apply (alias a, required TASK_ID) and cloud
+       subcommands that upstream source 52baeae and
+       therefore occx do not have; no probe pins them.
+       agents --no-daemon is hidden in oracle help but
+       accepted, matching occx. *)
+    ( "agents remote cd no-alt-screen no-daemon bind",
+      one [ "agents"; "--remote"; "ws://a:1"; "-C"; "/tmp/a";
+            "--no-alt-screen"; "--no-daemon" ]
+        "remote"
+      = Some "ws://a:1"
+      && one [ "agents"; "--remote"; "ws://b:2" ] "remote"
+         <> one [ "agents"; "--remote"; "ws://a:1" ] "remote"
+      && one [ "agents"; "-C"; "/tmp/b" ] "cwd" = Some "/tmp/b"
+      && one [ "agents"; "-C"; "/tmp/b" ] "cwd"
+         <> one [ "agents"; "-C"; "/tmp/a" ] "cwd"
+      && flag [ "agents"; "--no-alt-screen" ] "no_alt_screen"
+      && flag [ "agents"; "--no-daemon" ] "no_daemon"
+      && not (flag [ "agents" ] "no_daemon") );
+    ( "agents extra and remote duplicate wording",
+      is_error_with [ "agents"; "extra" ]
+        "error: unexpected argument 'extra' found"
+      && is_error_with
+           [ "agents"; "--remote"; "ws://a:1"; "--remote";
+             "ws://b:2" ]
+           "error: the argument '--remote <ADDR>' cannot be \
+            used multiple times" );
+    ( "logout config enable bind, extra wording",
+      all [ "logout"; "-c"; "a=b"; "--enable"; "foo" ] "raw_overrides"
+      = [ "a=b" ]
+      && all [ "logout"; "-c"; "a=c" ] "raw_overrides"
+         <> all [ "logout"; "-c"; "a=b" ] "raw_overrides"
+      && all [ "logout"; "--enable"; "foo" ] "enable"
+         = [ "foo" ]
+      && is_error_with [ "logout"; "extra" ]
+           "error: unexpected argument 'extra' found" );
+    ( "update config disable bind, bogus wording",
+      all [ "update"; "-c"; "a=b"; "--disable"; "foo" ]
+        "disable"
+      = [ "foo" ]
+      && all [ "update"; "--disable"; "bar" ] "disable"
+         <> all [ "update"; "--disable"; "foo" ] "disable"
+      && is_error_with [ "update"; "--bogus" ]
+           "error: unexpected argument '--bogus' found" );
+    ( "migrate rollouts apply json verbose toggle",
+      flag [ "migrate-rollouts"; "--apply" ] "apply"
+      && flag [ "migrate-rollouts"; "--json" ] "json"
+      && flag [ "migrate-rollouts"; "--verbose" ] "verbose"
+      && not (flag [ "migrate-rollouts" ] "apply")
+      && not (flag [ "migrate-rollouts" ] "json") );
+    ( "migrate rollouts thread appends and changes",
+      all
+        [ "migrate-rollouts"; "--thread";
+          "123e4567-e89b-12d3-a456-426614174000"; "--thread";
+          "123e4567-e89b-12d3-a456-426614174001" ]
+        "thread"
+      = [ "123e4567-e89b-12d3-a456-426614174000";
+          "123e4567-e89b-12d3-a456-426614174001" ]
+      && all
+           [ "migrate-rollouts"; "--thread";
+             "123e4567-e89b-12d3-a456-426614174002" ]
+           "thread"
+         <> all
+              [ "migrate-rollouts"; "--thread";
+                "123e4567-e89b-12d3-a456-426614174000" ]
+              "thread" );
+    ( "migrate rollouts thread invalid wording",
+      is_error_with [ "migrate-rollouts"; "--thread"; "t1" ]
+        "error: invalid value 't1' for '--thread \
+         <THREAD_ID>': invalid character: expected an \
+         optional prefix of `urn:uuid:` followed by \
+         [0-9a-fA-F-], found `t` at 1" );
+    ( "migrate rollouts max mib binds, bogus zero wording",
+      one [ "migrate-rollouts"; "--max-mib-per-second"; "5" ]
+        "max_mib_per_second"
+      = Some "5"
+      && one [ "migrate-rollouts"; "--max-mib-per-second"; "9" ]
+           "max_mib_per_second"
+         <> one
+              [ "migrate-rollouts"; "--max-mib-per-second"; "5" ]
+              "max_mib_per_second"
+      && is_error_with
+           [ "migrate-rollouts"; "--max-mib-per-second";
+             "bogus" ]
+           "error: invalid value 'bogus' for \
+            '--max-mib-per-second <MIB>': invalid digit \
+            found in string"
+      && is_error_with
+           [ "migrate-rollouts"; "--max-mib-per-second"; "0" ]
+           "error: invalid value '0' for \
+            '--max-mib-per-second <MIB>': 0 is not in \
+            1..18446744073709551615" );
+    ( "app server listen binds changes, absent at clap",
+      one [ "app-server"; "--listen"; "ws://127.0.0.1:9" ]
+        "listen"
+      = Some "ws://127.0.0.1:9"
+      && one [ "app-server"; "--listen"; "off" ] "listen"
+         <> one
+              [ "app-server"; "--listen"; "ws://127.0.0.1:9" ]
+              "listen"
+      && one [ "app-server" ] "listen" = None );
+    ( "app server listen bogus wording",
+      is_error_with [ "app-server"; "--listen"; "bogus" ]
+        "error: invalid value 'bogus' for '--listen <URL>': \
+         unsupported --listen URL `bogus`; expected \
+         `stdio://`, `unix://`, `unix://PATH`, \
+         `ws://IP:PORT`, or `off`" );
+    ( "app server stdio conflicts listen wording",
+      flag [ "app-server"; "--stdio" ] "stdio"
+      && is_error_with
+           [ "app-server"; "--stdio"; "--listen"; "off" ]
+           "error: the argument '--stdio' cannot be used \
+            with '--listen <URL>'" );
+    ( "app server ws auth binds, bogus wording",
+      one [ "app-server"; "--ws-auth"; "capability-token" ]
+        "ws_auth"
+      = Some "capability-token"
+      && one [ "app-server"; "--ws-auth"; "signed-bearer-token" ]
+           "ws_auth"
+         <> one
+              [ "app-server"; "--ws-auth"; "capability-token" ]
+              "ws_auth"
+      && is_error_with [ "app-server"; "--ws-auth"; "bogus" ]
+           "error: invalid value 'bogus' for '--ws-auth \
+            <MODE>'\n  [possible values: capability-token, \
+            signed-bearer-token]" );
+    ( "app server bogus and daemon bogus wording",
+      is_error_with [ "app-server"; "bogus" ]
+        "error: unrecognized subcommand 'bogus'"
+      && is_error_with [ "app-server"; "daemon"; "bogus" ]
+           "error: unrecognized subcommand 'bogus'" );
+    ( "app server daemon bootstrap remote control toggle",
+      flag
+        [ "app-server"; "daemon"; "bootstrap";
+          "--remote-control" ]
+        "remote_control"
+      && not
+           (flag [ "app-server"; "daemon"; "bootstrap" ]
+              "remote_control") );
+    ( "app server generate ts out binds, missing wording",
+      one [ "app-server"; "generate-ts"; "--out"; "/tmp/a" ]
+        "out_dir"
+      = Some "/tmp/a"
+      && one [ "app-server"; "generate-ts"; "-o"; "/tmp/b" ]
+           "out_dir"
+         <> one [ "app-server"; "generate-ts"; "--out"; "/tmp/a" ]
+              "out_dir"
+      && is_error_with [ "app-server"; "generate-ts" ]
+           "error: the following required arguments were not \
+            provided:\n  --out <DIR>"
+      && is_error_with [ "app-server"; "generate-json-schema" ]
+           "--out <DIR>" );
+    ( "remote control json no-daemon toggle",
+      flag [ "remote-control"; "--json" ] "json"
+      && flag [ "remote-control"; "--no-daemon" ] "no_daemon"
+      && not (flag [ "remote-control" ] "json")
+      && not (flag [ "remote-control" ] "no_daemon") );
+    ( "remote control start pair json global, no-daemon \
+       rejects",
+      flag [ "remote-control"; "start"; "--json" ] "json"
+      && flag [ "remote-control"; "pair"; "--json" ] "json"
+      && not (flag [ "remote-control"; "stop" ] "json")
+      && is_error_with
+           [ "remote-control"; "start"; "--no-daemon" ]
+           "error: unexpected argument '--no-daemon' found" );
+    ( "remote control bogus subcommand wording",
+      is_error_with [ "remote-control"; "bogus" ]
+        "error: unrecognized subcommand 'bogus'" );
+    ( "exec server listen transport env name bind",
+      one [ "exec-server"; "--listen"; "ws://127.0.0.1:9" ]
+        "listen"
+      = Some "ws://127.0.0.1:9"
+      && one [ "exec-server"; "--listen"; "stdio" ] "listen"
+         <> one
+              [ "exec-server"; "--listen"; "ws://127.0.0.1:9" ]
+              "listen"
+      && one
+           [ "exec-server"; "--remote"; "https://x";
+             "--environment-id"; "e1"; "--aws-sigv4";
+             "--remote-transport"; "direct" ]
+           "remote_transport"
+         = Some "direct"
+      && one
+           [ "exec-server"; "--remote"; "https://x";
+             "--environment-id"; "e1"; "--remote-transport";
+             "noise" ]
+           "remote_transport"
+         = Some "noise"
+      && one [ "exec-server"; "--environment-id"; "env-a" ]
+           "environment_id"
+         = Some "env-a"
+      && one [ "exec-server"; "--name"; "box-a" ] "name"
+         = Some "box-a"
+      && one [ "exec-server"; "--name"; "box-b" ] "name"
+         <> one [ "exec-server"; "--name"; "box-a" ] "name" );
+    ( "exec server pid namespace binds, bogus wording",
+      one
+        [ "exec-server"; "--linux-sandbox-pid-namespace";
+          "inherit" ]
+        "linux_sandbox_pid_namespace"
+      = Some "inherit"
+      && one
+           [ "exec-server"; "--linux-sandbox-pid-namespace";
+             "isolate" ]
+           "linux_sandbox_pid_namespace"
+         <> one
+              [ "exec-server"; "--linux-sandbox-pid-namespace";
+                "inherit" ]
+              "linux_sandbox_pid_namespace"
+      && is_error_with
+           [ "exec-server"; "--linux-sandbox-pid-namespace";
+             "bogus" ]
+           "error: invalid value 'bogus' for \
+            '--linux-sandbox-pid-namespace <MODE>': expected \
+            'isolate' or 'inherit'"
+      && is_error_with
+           [ "exec-server"; "--remote-transport"; "bogus" ]
+           "error: invalid value 'bogus' for \
+            '--remote-transport <REMOTE_TRANSPORT>'\n  \
+            [possible values: noise, direct]" );
+    ( "exec server concurrent requests binds, bogus zero \
+       wording",
+      one [ "exec-server"; "--concurrent-requests"; "4" ]
+        "request_dispatch_mode"
+      = Some "4"
+      && one [ "exec-server"; "--concurrent-requests"; "8" ]
+           "request_dispatch_mode"
+         <> one [ "exec-server"; "--concurrent-requests"; "4" ]
+              "request_dispatch_mode"
+      && is_error_with
+           [ "exec-server"; "--concurrent-requests"; "bogus" ]
+           "error: invalid value 'bogus' for \
+            '--concurrent-requests <COUNT>': invalid digit \
+            found in string"
+      && is_error_with
+           [ "exec-server"; "--concurrent-requests"; "0" ]
+           "error: invalid value '0' for \
+            '--concurrent-requests <COUNT>': number would be \
+            zero for non-zero type" );
+    ( "exec server forward required wording",
+      is_error_with [ "exec-server"; "forward" ]
+        "error: the following required arguments were not \
+         provided:\n  --remote <URL>\n  --environment-id \
+         <ID>\n  --connect <URL>"
+      && one
+           [ "exec-server"; "forward"; "--remote";
+             "https://a"; "--environment-id"; "env-a";
+             "--connect"; "ws://127.0.0.1:9" ]
+           "connect"
+         = Some "ws://127.0.0.1:9" );
+    ( "help exec usage and help bogus wording",
+      help_contains [ "help"; "exec" ] "Usage: codex exec"
+      && is_error_with [ "help"; "bogus" ]
+           "error: unrecognized subcommand 'bogus'" );
 
   ]

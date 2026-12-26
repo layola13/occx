@@ -21791,6 +21791,249 @@ let () =
          | Ok _ -> false))
 
 
+module Body73 =
+  Codex_tools.Codex_body_let_patterned_plain_call_semantics
+module Body73_core =
+  Codex_tools.Codex_core_body_let_patterned_plain_call_semantics
+module Body73_mcp =
+  Codex_tools.Codex_mcp_body_let_patterned_plain_call_semantics
+module Body73_rmcp =
+  Codex_tools.Codex_rmcp_client_body_let_patterned_plain_call_semantics
+module Body73_tools =
+  Codex_tools.Codex_tools_body_let_patterned_plain_call_semantics
+
+let body73_all =
+  Body73_core.all_occurrences @ Body73_mcp.all_occurrences
+  @ Body73_rmcp.all_occurrences @ Body73_tools.all_occurrences
+
+let () =
+  check "body73 patterned plain call let bodied total 466"
+    (Body73_core.bodied_occurrences + Body73_mcp.bodied_occurrences
+     + Body73_rmcp.bodied_occurrences
+     + Body73_tools.bodied_occurrences = 466
+     && List.length body73_all = 466
+     && List.length Body73_core.all_occurrences = 163
+     && List.length Body73_mcp.all_occurrences = 122
+     && List.length Body73_rmcp.all_occurrences = 53
+     && List.length Body73_tools.all_occurrences = 128
+     && Body73.count_pattern_kind_agree body73_all = 466
+     && Body73.count_patterned_plain_call body73_all = 466);
+  check "body73 pattern kind totals"
+    (Body73.count_pattern_kind "mut-ident" body73_all = 283
+     && Body73.count_pattern_kind "tuple" body73_all = 182
+     && Body73.count_pattern_kind "slice" body73_all = 1
+     && Body73.count_pattern_kind "ident" body73_all = 0
+     && Body73.count_mutable body73_all = 283);
+  check "body73 context terminator totals"
+    (Body73.count_context "after-semicolon" body73_all = 336
+     && Body73.count_context "block-head" body73_all = 115
+     && Body73.count_context "after-close-brace" body73_all = 15
+     && Body73.count_context "after-attribute" body73_all = 0
+     && Body73.count_terminator "semicolon" body73_all = 466);
+  check "body73 scan totals"
+    (Body73.count_test_source body73_all = 379
+     && Body73.count_single_line body73_all = 328
+     && Body73.count_binding_name "config" body73_all = 25
+     && Body73.count_binding_name "request" body73_all = 17
+     && Body73.count_binding_name "status" body73_all = 17
+     && Body73.count_callee_name "expect_text_output" body73_all = 44
+     && Body73.count_callee_name "request" body73_all = 34
+     && Body73.count_callee_name "shell_with_snapshot" body73_all = 29
+     && Body73.count_argument_count 0 body73_all = 0
+     && Body73.count_argument_count 1 body73_all = 300
+     && Body73.count_argument_count 2 body73_all = 68
+     && Body73.count_argument_count 3 body73_all = 64
+     && Body73.count_argument_count 11 body73_all = 13
+     && Body73.count_closure_argument body73_all = 4
+     && List.fold_left
+          (fun acc o -> acc + Body73.question_count o)
+          0 body73_all
+        = 1
+     && List.fold_left
+          (fun acc o -> acc + Body73.await_count o)
+          0 body73_all
+        = 16);
+  check "body73 unique callable parts semantics"
+    (match
+       Body73.find ~source:"codex-mcp/src/tools.rs" ~line:281
+         Body73_mcp.all_occurrences
+     with
+     | Some occ ->
+         Body73.pattern_kind occ = "tuple"
+         && Body73.callee_name occ = "unique_callable_parts"
+         && Body73.argument_count occ = 5
+         && not (Body73.is_test_source occ)
+         && Body73.run ~check:Body73.is_patterned_plain_call occ
+     | None -> false);
+  check "body73 granted permissions semantics"
+    (match
+       Body73.find
+         ~source:
+           "core/src/tools/handlers/unified_exec/preparation.rs"
+         ~line:291 Body73_core.all_occurrences
+     with
+     | Some occ ->
+         Body73.pattern_kind occ = "mut-ident"
+         && Body73.binding_name occ = "permissions"
+         && Body73.callee_name occ
+            = "apply_granted_turn_permissions"
+         && Body73.argument_count occ = 5
+     | None -> false);
+  check "body73 git apply triple semantics"
+    (match
+       Body73.find ~source:"git-utils/src/apply.rs" ~line:85
+         Body73_tools.all_occurrences
+     with
+     | Some occ ->
+         Body73.pattern_kind occ = "tuple"
+         && Body73.callee_name occ = "parse_git_apply_output"
+         && Body73.argument_count occ = 2
+     | None -> false);
+  check "body73 span totals"
+    (List.fold_left (fun acc o -> acc + Body73.span_lines o) 0 body73_all
+     = 1118
+     && List.fold_left
+          (fun acc o -> max acc (Body73.span_lines o))
+          0 body73_all
+        = 34);
+  (* Negative probes: the patterned plain-call shape
+     must actually constrain -- a plain identifier
+     pattern, a type ascription, a path callee, a
+     method callee, a macro callee, a turbofish
+     callee, a fallible [?] tail, an [.await] tail,
+     a top-level operator around the call, a
+     let-else form and a string merely mentioning a
+     plain call are not this family; the [mut],
+     tuple and slice shapes, a string argument
+     carrying commas and a trailing comma are.  A
+     forbidden shape slipping through as a value is
+     the fail-open this probe guards. *)
+  check "body73 negative probe shape rejected"
+    (let probe pattern_kind text =
+       { Body73.source = "probe.rs"; line = 1; end_line = 1;
+         pattern_kind; context = "block-head";
+         terminator = "semicolon"; text }
+     in
+     not
+       (Body73.is_patterned_plain_call
+          (probe "ident" "let name = unique_parts(ns, tool);"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "mut-ident"
+                "let mut name: String = unique_parts(ns);"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "tuple"
+                "let (ns, name) = ToolName::unique(ns, tool);"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "mut-ident"
+                "let mut name = tool.unique(ns);"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "tuple"
+                "let (ns, name) = unique_parts!(ns, tool);"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "mut-ident"
+                "let mut name = unique_parts::<String>(ns);"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "tuple"
+                "let (ns, name) = unique_parts(ns, tool)?;"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "mut-ident"
+                "let mut name = unique_parts(ns).await;"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "mut-ident"
+                "let mut allowed = ready && unique_parts(ns);"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "tuple"
+                "let Some((ns, name)) = unique_parts(ns) else { return };"))
+     && not
+          (Body73.is_patterned_plain_call
+             (probe "mut-ident"
+                "let mut msg = \"unique_parts(ns)\";"))
+     && Body73.is_patterned_plain_call
+          (probe "mut-ident" "let mut name = unique_parts(ns);")
+     && Body73.is_patterned_plain_call
+          (probe "tuple" "let (ns, name) = unique_parts(ns, tool);")
+     && Body73.is_patterned_plain_call
+          (probe "slice" "let [first, ..] = unique_parts(ns, tool);")
+     && Body73.is_patterned_plain_call
+          (probe "mut-ident" "let mut label = join_label(\"a, b\");")
+     && Body73.is_patterned_plain_call
+          (probe "tuple" "let (ns, name) = unique_parts(ns, tool,);")
+     && Body73.argument_count
+          (probe "tuple" "let (ns, name) = unique_parts(ns, tool);")
+        = 2
+     && Body73.callee_name
+          (probe "mut-ident" "let mut name = unique_parts(ns);")
+        = "unique_parts");
+  (* Production fail-closed probe tied to this
+     family's callable-name pair: a name already in
+     [used_names] must never bind again -- the callee
+     retries with a hash suffix and inserts the new
+     name, so a duplicate callable name cannot reach
+     the catalog. *)
+  check "body73 negative probe callable name collision denied"
+    (let module MT = Codex_tools.Codex_mcp_tools in
+     let used_names = Hashtbl.create 4 in
+     Hashtbl.add used_names "mcp__tool" ();
+     let namespace, tool_name =
+       MT.unique_callable_parts "mcp__" "tool" "raw-identity"
+         used_names 0
+     in
+     namespace ^ tool_name <> "mcp__tool"
+     && Hashtbl.mem used_names (namespace ^ tool_name));
+  (* Sandbox/approval constraint probe (standing,
+     tied to this family's granted-permissions
+     record): a forbidden prefix rule must deny the
+     destructive command even when the heuristic
+     callback allows everything -- the evaluation
+     binds [Forbidden], never an allow the heuristic
+     tried to grant; likewise the production
+     directory check yields its value only on
+     success, and a missing directory is an error
+     before any name is bound.  A forbidden command
+     or path slipping through as a value is the
+     fail-open this probe guards. *)
+  check "body73 negative probe forbidden policy check denies"
+    (let module EP = Codex_tools.Codex_execpolicy_body in
+     let module EV = Codex_tools.Codex_starlark_policy_evaluator in
+     match
+       EV.parse_policy ~windows:false ~identifier:"test.rules"
+         ~contents:
+           "prefix_rule(pattern = [\"rm\"], decision = \
+            \"forbidden\", justification = \"destructive \
+            command\")"
+     with
+     | Error _ -> false
+     | Ok policy ->
+         let evaluation =
+           EP.policy_check ~windows:false policy
+             [ "rm"; "-rf"; "/some/important/folder" ]
+             (fun _ -> EP.Allow)
+         in
+         evaluation.EP.evaluation_decision = EP.Forbidden);
+  check "body73 negative probe checked directory fallible"
+    (let module Patch = Codex_tools.Codex_apply_patch in
+     (match Patch.checked_directory "" with
+      | Ok (given, resolved) ->
+          given = "." && String.length resolved > 0
+          && resolved.[0] = '/'
+      | Error _ -> false)
+     && (match
+           Patch.checked_directory
+             "/nonexistent-occx-body73-dir-xyz"
+         with
+         | Error _ -> true
+         | Ok _ -> false))
+
+
 let () =
   Printf.printf "codex_tools_selftest: %d/%d passed\n%!"
     (!total - !failures) !total;

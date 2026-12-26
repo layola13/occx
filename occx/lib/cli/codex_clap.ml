@@ -1256,66 +1256,62 @@ let parse_rust_int ~bits ~signed ~nonzero v : (string, string) result =
 (* uuid::parse_str (ThreadId::from_string): hyphenated, simple, braced
    and urn:uuid: forms; uuid crate error wording. *)
 let validate_uuid v : (string, string) result =
-  let lower = String.lowercase_ascii v in
-  let body, braced =
-    if
-      String.length lower >= 9 && String.sub lower 0 9 = "urn:uuid:"
-    then (String.sub v 9 (String.length v - 9), false)
+  (* uuid::Uuid::parse_str: exact lowercase urn:uuid: prefix or
+     braced hyphenated form; character scan (position counted in
+     the original string) precedes length/group checks. *)
+  let body, offset, braced =
+    if String.length v >= 9 && String.sub v 0 9 = "urn:uuid:" then
+      (String.sub v 9 (String.length v - 9), 9, false)
     else if
-      String.length v >= 2 && v.[0] = '{' && v.[String.length v - 1] = '}'
-    then (String.sub v 1 (String.length v - 2), true)
-    else (v, false)
+      String.length v >= 2 && v.[0] = '{'
+      && v.[String.length v - 1] = '}'
+    then (String.sub v 1 (String.length v - 2), 1, true)
+    else (v, 0, false)
   in
   let n = String.length body in
-  let hex_at i = i < n && is_hex body.[i] in
-  if n = 36 || braced then
-    if n <> 36 then
-      Error
-        (Printf.sprintf
-           "invalid length: expected length 36 for hyphenated format, found \
-            %d"
-           n)
+  let rec scan i =
+    if i = n then None
+    else if is_hex body.[i] || body.[i] = '-' then scan (i + 1)
     else
-      let rec go i =
-        if i = n then Stdlib.Ok v
-        else if List.mem i [ 8; 13; 18; 23 ] then
-          if body.[i] = '-' then go (i + 1)
-          else
-            Error
-              (Printf.sprintf
-                 "invalid character: expected an optional prefix of \
-                  `urn:uuid:` followed by [0-9a-fA-F-], found `%c` at %d"
-                 body.[i] (i + 1))
-        else if hex_at i then go (i + 1)
-        else
+      Some
+        (Printf.sprintf
+           "invalid character: expected an optional prefix of \
+            `urn:uuid:` followed by [0-9a-fA-F-], found `%c` at %d"
+           body.[i] (offset + i + 1))
+  in
+  match scan 0 with
+  | Some e -> Error e
+  | None ->
+      if braced || String.contains body '-' then
+        let groups = String.split_on_char '-' body in
+        if List.length groups <> 5 then
           Error
             (Printf.sprintf
-               "invalid character: expected an optional prefix of \
-                `urn:uuid:` followed by [0-9a-fA-F-], found `%c` at %d"
-               body.[i] (i + 1))
-      in
-      go 0
-  else if n = 32 then
-    let rec go i =
-      if i = n then Stdlib.Ok v
-      else if hex_at i then go (i + 1)
+               "invalid group count: expected 5, found %d"
+               (List.length groups))
+        else
+          let expected = [ 8; 4; 4; 4; 12 ] in
+          let rec check i gs es =
+            match (gs, es) with
+            | [], [] -> Stdlib.Ok v
+            | g :: gs', e :: es' ->
+                if String.length g = e then check (i + 1) gs' es'
+                else
+                  Error
+                    (Printf.sprintf
+                       "invalid group length in group %d: expected \
+                        %d, found %d"
+                       i e (String.length g))
+            | _ -> Stdlib.Ok v
+          in
+          check 0 groups expected
+      else if n = 32 then Stdlib.Ok v
       else
         Error
           (Printf.sprintf
-             "invalid character: expected an optional prefix of `urn:uuid:` \
-              followed by [0-9a-fA-F-], found `%c` at %d"
-             body.[i] (i + 1))
-    in
-    go 0
-  else if String.contains body '-' then
-    Error
-      (Printf.sprintf
-         "invalid length: expected length 36 for hyphenated format, found %d"
-         n)
-  else
-    Error
-      (Printf.sprintf
-         "invalid length: expected length 32 for simple format, found %d" n)
+             "invalid length: expected length 32 for simple \
+              format, found %d"
+             n)
 
 (* Lexical absolutize (absolutize crate / std::path::absolute):
    join cwd when relative, fold "." and ".." without touching disk. *)
@@ -1750,7 +1746,7 @@ let validate_value parser v : (string, string) result =
               (Printf.sprintf "%s is not in %Ld..%s" v lo
                  (match hi with
                  | Some h -> Printf.sprintf "=%Ld" h
-                 | None -> ""))
+                 | None -> "18446744073709551615"))
           else Stdlib.Ok v)
   | Typed_int { bits; signed; nonzero } ->
       parse_rust_int ~bits ~signed ~nonzero v

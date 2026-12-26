@@ -1,5 +1,206 @@
 # T5 tools coverage (vertical-depth + long-tail + precision rounds, 2026-12-23)
 
+Completeness deepening round 73 (2026-12-26, tools
+line): body-level surface opened in round 30
+(primary-lens total 64,250, predicate macros 769
+bodied round 30, anyhow error macros 391 round 31,
+panic macros 509 round 32, runtime macros 553 round
+33, loop-transfer keywords 439 round 34, [async move]
+blocks 417 round 35, success-constructor returns 463
+round 36, empty returns 541 round 37, error-
+constructor returns 619 round 38, plain-value returns
+575 round 39 closing the [return] lens, Option/Result
+constructor let-else bindings 482 round 40, let-match
+bindings 532 round 41, let conditional/block bindings
+514 round 42, type-ascribed let bindings 457 round
+43, discard-pattern let bindings 453 round 44,
+struct-literal let bindings 534 round 45, Arc::new
+let bindings 547 round 46, conversion-constructor let
+bindings 490 round 47, remaining let-else destructure
+bindings 336 round 48 closing the let-else lens,
+literal-construction macro let bindings 586 round 49,
+self-receiver let bindings 465 round 50, clone-tail
+let bindings 631 round 51, literal-value let bindings
+476 round 52, plain place-expression let bindings 495
+round 53, panic-variant extraction let bindings 517
+round 54, error-supplying combinator let bindings 501
+round 55, value-combinator let bindings 486 round 56,
+zero-argument associated-constructor let bindings 603
+round 57, argument-carrying associated-constructor
+let bindings 562 round 58, single-binding zero-
+argument associated-factory let bindings 517 round
+59, remaining zero-argument call let bindings 525
+round 60, non-plain-pattern await let bindings 504
+round 61, plain-call await let bindings 633 round
+62, receiver-expression await let bindings 757 round
+63 closing the plain-identifier await lens, await-
+chain let bindings 517 round 64, plain/path-call
+message-extraction let bindings 482 round 65, chained-
+receiver message-extraction let bindings 410 round 66
+closing the message-extraction family, fallible non-
+method-call let bindings 469 round 67, plain-
+identifier-receiver argument-carrying method-call let
+bindings 496 round 68, plain-identifier-pattern zero-
+argument plain-identifier-receiver method-call let
+bindings 522 round 69, argument-carrying chained-
+receiver method-call let bindings 527 round 70,
+multi-argument plain-identifier call let bindings 508
+round 71, single-argument plain-identifier call let
+bindings 456 round 72, 41,985 remaining); this round
+bodies the next coherent family at the registered
+round size, the remaining patterned plain-identifier
+call let bindings [let mut x = callee(..);] /
+[let (a, b) = callee(..);] / [let [a, ..] =
+callee(..);] -- one call of a bare-identifier callee
+carrying any number of arguments, binding a [mut]
+identifier, a tuple pattern or a slice pattern, 466
+occurrences, closing the plain-identifier call
+bindings (plain identifier pattern: zero-argument
+round 60, multi-argument round 71, single-argument
+round 72).  The callee place is read first, the
+arguments evaluate left to right, then the call runs;
+the pattern matches only after the call completes, so
+a destructured namespace/name pair, a granted-
+permissions record or a parsed applied/skipped/
+conflicted triple cannot be observed half-bound, and
+an absent grant, name or path is decided inside the
+callee, never defaulted by the binding.  Masked
+census as in round 30 (string/comment/char-literal
+masked for detection, original text kept for verbatim
+excerpts; 636 files, reproducing round 30's [let]
+21,822, [if let] 1,036 and [while let] 56 exactly as
+census checks); if-let / while-let / let-chain heads
+excluded from this family as in earlier rounds, and a
+plain identifier pattern, a type ascription, a path
+callee, a method callee, a macro callee, a turbofish
+callee, a fallible [?] tail, an [.await] tail, a
+let-else form and a top-level operator expression
+around the call are not this family.  The shape
+occurs 534 times as a statement binding; 68 were
+already bodied in rounds 40-72 under their pattern or
+combinator partitions (zero-argument fixtures and
+channel pairs), so this round bodies the remaining
+466 and no occurrence is deducted twice (checked by
+source and line against every earlier registry; the
+plain-identifier-pattern plain call recounts 1,172
+with 0 fresh, confirming the lens closes).  Patterns:
+[mut] identifier 283, tuple 182, slice 1.  Argument
+counts: 1 x300, 2 x68, 3 x64, 4 x9, 5 x3, 6 x9, 11
+x13, and no zero-argument binding remains (a
+string-literal argument counts even though masking
+blanks it, and a trailing comma is not another
+argument).  [mut] bound names led by [config] 25,
+[request] 17, [status] 17, [pending] 13, [tool] 13;
+callees led by [expect_text_output] 44, [request] 34,
+[shell_with_snapshot] 29,
+[create_gated_async_managed_client] 26, [output] 23.
+Test-file 379, production-file 87; 13 of the 18
+crates carry any: core/tools 156, codex-mcp 122,
+rmcp-client 53, code-mode-host 49, code-mode-runtime
+26, code-mode-protocol 17, code-mode 13, git-utils
+9, tools 8, core/unified_exec 7, execpolicy 2,
+file-watcher 2, shell-command 2 (apply-patch,
+ext/goal, exec-server-protocol, file-search and
+file-system none).  Contexts: after [;] 336, block
+head after [{] 115, after [}] 15.  Terminator [;]
+throughout; 328 single-line, spans total 1,118 lines,
+longest 34.  This round bodies all 466 semantic 1:1
+(source, line, end_line, pattern_kind, context,
+terminator, binding text verbatim with whitespace
+outside string literals collapsed and comments
+dropped, since collapsing would let a line comment
+swallow the following code; shared core
+codex_body_let_patterned_plain_call_semantics.ml
+derives [pattern] / [binding_name] /
+[initializer_text], [pattern_kind] (agreeing with
+every registry field), [callee_name] /
+[argument_count] / [is_patterned_plain_call] /
+[question_count] / [await_count] /
+[has_closure_argument] on the bodied text, with
+string literals (raw strings included) masked before
+any bracket scan; host effects via run's check
+callback):
+
+- codex_core_body_let_patterned_plain_call_
+  semantics.ml: core 163 (core/tools 156,
+  core/unified_exec 7).
+
+- codex_mcp_body_let_patterned_plain_call_
+  semantics.ml: codex-mcp 122.
+
+- codex_rmcp_client_body_let_patterned_plain_call_
+  semantics.ml: rmcp-client 53.
+
+- codex_tools_body_let_patterned_plain_call_
+  semantics.ml: remaining crates 128 (code-mode-host
+  49, code-mode-runtime 26, code-mode-protocol 17,
+  code-mode 13, git-utils 9, tools 8, execpolicy 2,
+  file-watcher 2, shell-command 2).
+
+Recount after this round: remaining patterned
+plain-identifier call bindings absent 0 of 466, and
+the whole plain-identifier call lens is closed, with
+the path-call and remaining method-call bindings
+still in the [let] remainder as their own later
+families; body primary-lens remaining 41,519 of
+64,250 registered by lens (let 4,366, macro 11,181,
+if 4,867, match 1,502, for-loop 1,233, while 117,
+loop 101, return 0, break 0, continue 0, [?] 5,795,
+[.await] 6,995, async block 302, closure approx
+5,012, unsafe block 48), plus the secondary
+expression lenses and the unpartitioned
+expression-statement layer from round 30.  Note the
+macro remainder still contains the assert-family
+occurrences already bodied as test assertion steps
+in earlier rounds, not subtracted, since this census
+registers occurrences, not renamed-body equivalence;
+likewise the inner [let]/[match]/[.await]/[?] and
+other occurrences inside these 466 binding texts
+stay in their own lens remainders.  Sampled decisions
+(codex-mcp callable-name pair [(callable_namespace,
+callable_name) = unique_callable_parts(.., &mut
+used_names, ..)] in tools.rs, binding only a name
+the callee has already inserted into [used_names]
+and retrying with a hash suffix on collision, so a
+duplicate callable name never reaches the catalog;
+unified-exec permissions record [mut permissions =
+apply_granted_turn_permissions(..)] in
+preparation.rs, binding the merged granted profile
+with its preapproved flag decided inside the callee
+and a sandbox override without preapproval rejected
+by the approval policy before any command runs;
+git-apply triple [(mut applied_paths, mut
+skipped_paths, mut conflicted_paths) =
+parse_git_apply_output(..)] in apply.rs, binding the
+three path sets as parsed, each sorted and
+deduplicated before the result is returned, so a
+conflicted path is never reported applied) match the
+bodied texts; no production deviation found this
+round.  Negative probes added: a plain identifier
+pattern, a type ascription, a path callee, a method
+callee, a macro callee, a turbofish callee, a
+fallible [?] tail, an [.await] tail, a top-level
+operator around the call, a let-else form and a
+string merely mentioning a plain call are rejected
+by [is_patterned_plain_call], the [mut], tuple and
+slice shapes, a string argument carrying commas and
+a trailing comma are accepted, the production
+[unique_callable_parts] never rebinds a name already
+in [used_names] (hash-suffix retry, new name
+inserted), the production [policy_check] binds
+[Forbidden] for [rm -rf /some/important/folder] even
+under an allow-all heuristic callback, and
+[checked_directory] yields its value only on success
+with a missing directory an error before the name is
+bound (sandbox/approval standing probes, resident in
+selftest).  ococ overlap: OCaml plain function
+application is juxtaposition ([callee arg]) with
+labelled and optional arguments, and its
+[let (a, b) = ..] / [let mut] surface has no
+parenthesised argument list to reuse; registered
+only, no replacement.  Selftest +12 checks added
+(1,970 total).
+
 Completeness deepening round 72 (2026-12-26, tools
 line): body-level surface opened in round 30
 (primary-lens total 64,250, predicate macros 769

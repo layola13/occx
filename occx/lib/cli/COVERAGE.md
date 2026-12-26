@@ -10213,3 +10213,164 @@ live-test surface); helper brace data is upstream
 semantics copied 1:1, no link to
 ocaml_opencode_lib.  New-write share: 100%.
 Head names and counts only, no fixture values.
+
+## Completeness deepening round 73: live-test helper-body keyword-spine surface (2026-12-26)
+
+Remaining untranscribed cli surface was 0; this round
+deepens the helper-body surface.  Rounds
+20/22/24/26-72 transcribed the helper definitions,
+imports, attributes and helper-body async/time,
+filesystem, JSON, network, environment/configuration,
+process-launch, assertion/failure, text,
+collection/iterator, conversion/ownership,
+control-flow, macro-invocation, scalar-literal,
+binding, value-operator, projection, method-call,
+free/path-call, constructor/variant, borrow/
+reference, closure, aggregate, explicit-type,
+postfix-operator, named-entry, pattern, brace-block,
+bracket-group, string-escape, comment, trailing-comma,
+semicolon, colon, equals, pipe, ampersand,
+exclamation, angle-bracket, sigil, underscore,
+self/Self, mut, path-separator, dot, comma,
+paren-group and brace-group surfaces, but no round
+registered every Rust keyword the 141 helper fns
+themselves spell in-body as one spine: let/if/await/
+mut/else/_/self/Self had their own rounds or taxonomy
+seats, while in, continue, return, async, match, use,
+loop, while, as, move, break, const, unsafe, struct,
+impl, fn, dyn and true/false were only ever counted
+inside another round's taxonomy, and eleven strict
+keywords were never registered as absent in-body.
+This round transcribes that surface 1:1 per helper,
+in body order, over all 67 live-test .rs files
+(string/comment/raw-string aware, nested fn interior
+excluded from its parent and counted in its own row
+while the fn keyword itself is entered in the parent,
+closure bodies included, attribute spans and
+signatures excluded; fn census reconciles exactly
+565 = 424 cases + 141 helpers, row set and order
+equal the round-20 Helper_fn set and the round-72
+rows with async agreement; extractor validated
+against known totals let 588, if 196, else 88, await
+191, mut 123, self 57, Self 10 and 79 standalone
+underscores, all reproduced exactly): 1,589 entries
+in 124 helpers, the other 17 spelling no keyword
+in-body.  Async-led: all 55 async helpers carry
+1,186 entries against 69 of 86 sync carrying 403.
+Domains integration 1,248/84, exec 236/26, doctor
+34/5, support 71/9; 39 files define helpers, 38
+carry entries; max 313 in worktree_start_and_fork,
+then daemon_startup 303 -- the two hold 616 of the
+1,589.  Deepened in
+codex_cli_live_test_helper_keyword_surface (1,533
+lines, typed kind/domain variants, wired into
+codex_cli_parse and the cli selftest goldens).  The
+kind is the keyword itself, the subject the next
+significant token (head name or punctuation class),
+the detail prev:<previous significant token class>,
+the int the brace depth of the keyword inside the
+helper body.  The registered spine: let 588 in 113
+(subject mut 98, Some 27, _ 18; prev word:if 15
+if-let, word:while 3 while-let, and-and 4
+let-chains), if 196 in 34 (prev word:else 33
+else-if, subject bang 23), await 191 in 55 (prev dot
+always; subject try 80, semi 64), mut 123 in 59,
+else 88 in 17 (subject open-brace 55, if 33,
+matching the else-if prev count term for term), _ 79
+in 26, self 57 in 21, Self 10 in 9, false 39 in 15,
+true 30 in 19.  The never-registered layer: for 26
+in 14 against in 25 in 14 -- the one for without an
+in is the impl Drop for StopDaemon seat (prev
+word:Drop); continue 24 in 5, return 23 in 18
+(subject Ok 18), async 17 in 11 (open-brace 15,
+move 2), match 15 in 10, use 12 in 4, loop 10 in 7,
+while 9 in 7, as 8 in 4 (subject star 4 pointer
+casts the cast round never entered, usize 2, u32/u64
+1 each), move 6 in 5, break 4 in 2, const 3 in 2
+(prev star 2 *const libc pointer types, one
+MODEL_LABEL const item), unsafe 2 in 2, and exactly
+one each of struct (StopDaemon), impl (Drop), fn
+(drop, entered in its parent row) and dyn (tokio).
+Absent in-body, registered: crate, enum, extern,
+mod, pub, ref, static, super, trait, type and where
+spell zero times across all 141 helper bodies; 28 of
+the 39 strict keywords appear.  356 distinct
+subjects, 44 distinct details (prev:semi 505,
+prev:dot 191, prev:start 111).  Keyword depth
+0/1/2/3/4/5/6/7/8 as 810/373/172/79/51/58/17/18/11.
+Kinds per helper: 17 none, 26 one, 28 two, 17 three,
+11 four, 17 five, 6 six, 4 seven, 7 eight, 4 nine, 1
+ten, 1 eleven, scenario helpers 18 and 20.  Recheck
+of rounds 39/49/65/66/67 against this extractor
+(registered, earlier rounds not rewritten): let/if/
+else/await/mut/self/Self/_ totals reproduce exactly.
+The keyword layer is the unregistered surface: 1,589
+keyword seats no round registered as one spine, in
+particular the 257 seats of the nineteen keywords
+outside every prior taxonomy and the eleven absent
+keywords.  Parameter differential probes added to
+codex_cli_sandbox_argument_probes (23 probes),
+oracle-probed against 0.164.0-alpha.9 (help-tail
+parse checks, required-argument and conflict wording
+probed bare where parse fails before execution, no
+inference): agents --remote/-C/--no-alt-screen/
+--no-daemon bind and change (no-daemon hidden in
+oracle help but accepted, matching occx) with extra-
+argument and duplicate-remote wording; logout
+config/enable bind with extra wording; update
+config/disable bind with bogus wording;
+migrate-rollouts --apply/--json/--verbose toggles,
+--thread appends in order and changes with invalid-
+uuid wording, --max-mib-per-second binds/changes
+with bogus and zero wording; app-server --listen
+binds/changes (absent at clap, default applied
+downstream as with exec --color) with bogus-URL
+wording, --stdio conflicts --listen wording,
+--ws-auth binds/changes with bogus possible-values
+wording, bogus subcommand and daemon bogus wording,
+daemon bootstrap --remote-control toggle,
+generate-ts --out binds/changes with required-out
+wording for generate-ts/generate-json-schema;
+remote-control --json/--no-daemon toggles, start/
+pair --json global bind with start --no-daemon
+rejection wording, bogus subcommand wording;
+exec-server --listen/--remote-transport (direct with
+its modelled required companions, noise change)/
+--environment-id/--name bind and change,
+--linux-sandbox-pid-namespace binds/changes with
+bogus wording, --remote-transport bogus possible-
+values wording, --concurrent-requests binds/changes
+with bogus and zero wording, forward required
+remote/environment-id/connect wording; help exec
+usage and help bogus wording.  True deviations found
+and fixed this round, both in codex_clap value
+parsers: Thread_id_uuid checked length before
+characters, so --thread t1/nope reported a length
+error where oracle (uuid::Uuid::parse_str) reports
+the invalid character with its position in the
+original string (urn:uuid: prefix counted, exact
+lowercase prefix only, braced form forces hyphenated
+groups); validate_uuid now scans characters first,
+then group count and group lengths 8/4/4/4/12, then
+simple-format length, matching oracle on t1, nope,
+abcd1234, abcd-1234, short-group, braced, URN:UUID:
+and urn:uuid:{...} shapes, and the round-5 selftest
+expectation was corrected to the oracle wording.
+Ranged_u64 with no upper bound rendered the range as
+1.. where clap range(1..) renders
+1..18446744073709551615; fixed, sole user is
+migrate-rollouts --max-mib-per-second.  Version
+drift registered, not a defect: oracle has apply
+(alias a, required TASK_ID) and cloud subcommands
+that upstream source 52baeae and therefore occx do
+not have; no probe pins them.  No other production
+deviation found this round.  Remaining
+untranscribed cli surface: none known; live replay
+of the 424 stays with the differential loop.
+
+Reuse: no ococ code carried verbatim and no ococ
+overlap found to register (ococ has no codex
+live-test surface); helper keyword data is upstream
+semantics copied 1:1, no link to
+ocaml_opencode_lib.  New-write share: 100%.
+Head names and counts only, no fixture values.
