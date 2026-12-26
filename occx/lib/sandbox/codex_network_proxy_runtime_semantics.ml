@@ -205,12 +205,78 @@ type runtime_constraints = {
   constraint_enabled : bool option;
   constraint_allowed_domains : string list option;
   constraint_allowlist_expansion_enabled : bool option;
+  (* state.rs NetworkProxyConstraints denied arm; the earlier
+     projection dropped it, so a fixed managed denylist could
+     not be carried into update_domain_list at all (fail-open
+     for add_denied_domain expansion). *)
+  constraint_denied_domains : string list option;
+  constraint_denylist_expansion_enabled : bool option;
 }
 
 let default_constraints =
   { constraint_id = "default"; constraint_enabled = None;
     constraint_allowed_domains = None;
-    constraint_allowlist_expansion_enabled = None }
+    constraint_allowlist_expansion_enabled = None;
+    constraint_denied_domains = None;
+    constraint_denylist_expansion_enabled = None }
+
+(* state.rs validate_policy_against_constraints over the runtime
+   projection: the full field-order validator lives in
+   Codex_proxy_upstream_policy; this bridge supplies the runtime
+   config/constraints arms (enabled, allowed/denied domains and
+   both expansion switches).  Fields the runtime projection does
+   not carry (mode ceiling beyond the config mode, non-loopback,
+   unix-socket ceiling) enter as unconstrained, never tightened;
+   the MITM-hook arm stays with its owning surface.  This is the
+   production [validate] update_domain_list expects, so a fixed
+   managed baseline actually rejects add_*_domain expansion. *)
+let validate_against_constraints config constraints =
+  let module Ups = Codex_proxy_upstream_policy in
+  let policy_config =
+    { Ups.policy_enabled = config.cfg_enabled;
+      Ups.policy_mode =
+        (match config.cfg_mode with
+         | Cfg.Limited -> Ups.Network_limited
+         | Cfg.Full -> Ups.Network_full);
+      Ups.policy_allow_upstream_proxy = config.cfg_allow_upstream_proxy;
+      Ups.policy_dangerously_allow_non_loopback_proxy = false;
+      Ups.policy_dangerously_allow_all_unix_sockets =
+        config.cfg_dangerously_allow_all_unix_sockets;
+      Ups.policy_allowed_domains =
+        Option.value (allowed_domains config) ~default:[];
+      Ups.policy_denied_domains =
+        Option.value (denied_domains config) ~default:[];
+      Ups.policy_allow_unix_sockets = config.cfg_allow_unix_sockets;
+      Ups.policy_allow_local_binding =
+        Option.value config.cfg_allow_local_binding ~default:false;
+      Ups.policy_mitm = config.cfg_mitm;
+      Ups.policy_credential_broker = config.cfg_credential_broker;
+      Ups.policy_transparent_tcp = config.cfg_transparent_tcp;
+      Ups.policy_enable_socks5 = config.cfg_enable_socks5;
+      Ups.policy_mitm_ca_present = config.cfg_mitm_ca_present }
+  in
+  let policy_constraints =
+    { Ups.empty_policy_constraints with
+      Ups.constraint_enabled = constraints.constraint_enabled;
+      Ups.constraint_allowed_domains =
+        constraints.constraint_allowed_domains;
+      Ups.constraint_allowlist_expansion_enabled =
+        constraints.constraint_allowlist_expansion_enabled;
+      Ups.constraint_denied_domains =
+        constraints.constraint_denied_domains;
+      Ups.constraint_denylist_expansion_enabled =
+        constraints.constraint_denylist_expansion_enabled }
+  in
+  match
+    Ups.validate_policy_against_constraints policy_config
+      policy_constraints
+      ~pattern_allows:(fun managed candidate ->
+        Sdp.domain_pattern_allows
+          (Sdp.parse_domain_pattern_for_constraints managed)
+          (Sdp.parse_domain_pattern_for_constraints candidate))
+  with
+  | Ok () -> Ok ()
+  | Error error -> Error (Ups.constraint_error_message error)
 
 (* ---- BlockedRequest ---- *)
 
@@ -479,19 +545,18 @@ let build_policy_state ~compile_mitm_hooks ~validate_unix_socket_paths
         else
           let allowed = Option.value (allowed_domains config) ~default:[] in
           let denied = Option.value (denied_domains config) ~default:[] in
-          if
-            List.exists
-              (fun p ->
-                let p = Dm.trim p in
-                p = "*" || p = "**" || p = "*.*" || p = "**.*")
-              denied
-          then
-            Error
-              "invalid value for network.denied_domains: * (allowed exact \
-               hosts or scoped wildcards like *.example.com or \
-               **.example.com)"
-          else
-            match Dm.domain_pattern_set_new denied Dm.Reject_global with
+          match
+            List.find_opt Dm.is_global_wildcard_domain_pattern denied
+          with
+          | Some pattern ->
+              Error
+                (Printf.sprintf
+                   "invalid value for network.denied_domains: %s \
+                    (allowed exact hosts or scoped wildcards like \
+                    *.example.com or **.example.com)"
+                   (Dm.trim pattern))
+          | None -> (
+              match Dm.domain_pattern_set_new denied Dm.Reject_global with
             | Error _ as e -> e
             | Ok deny_set -> (
                 match Dm.domain_pattern_set_new allowed Dm.Allow_global with
@@ -513,7 +578,7 @@ let build_policy_state ~compile_mitm_hooks ~validate_unix_socket_paths
                                 state_mitm = None; mitm_hooks = hooks;
                                 aws_signer_hooks = signer_hooks;
                                 state_constraints = constraints;
-                                blocked = []; blocked_total = 0L })))
+                                blocked = []; blocked_total = 0L }))))
 
 (* ConfigState::with_platform_roots: build, then MITM state
    only when config.mitm; construction failure propagates. *)

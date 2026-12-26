@@ -154,7 +154,8 @@
   codex_sandbox_unit_test_wslg_lifecycle_semantics
   codex_sandbox_unit_test_bridge_mask_semantics
   codex_hook_trust_gate
-  codex_sandbox_unit_test_hook_host_semantics)
+  codex_sandbox_unit_test_hook_host_semantics
+  codex_sandbox_unit_test_globset_amend_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

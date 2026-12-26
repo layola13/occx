@@ -272,10 +272,12 @@ let invalid_value field candidate allowed =
       constraint_allowed = allowed;
     }
 
-let is_global_wildcard_domain_pattern pattern =
-  let pattern = trim pattern in
-  pattern = "*" || pattern = "**" || pattern = "*.*"
-  || pattern = "**.*"
+(* domain_matcher.rs: expand(normalize(pattern)) contains "*";
+   the earlier spelling list missed "[*]"/"**.[*]" (fail-open
+   for denied domains) and wrongly flagged "**" (upstream
+   rejects it later as a repeated wildcard, not as global). *)
+let is_global_wildcard_domain_pattern =
+  Codex_domain_matcher.is_global_wildcard_domain_pattern
 
 let validate_non_global_wildcard_domain_patterns field patterns =
   match List.find_opt is_global_wildcard_domain_pattern patterns with

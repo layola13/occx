@@ -6392,7 +6392,142 @@ let run_suite scratch =
                 "open('ut5','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut5"));
-          detail = "read-only python ut5 write refused" } ]
+          detail = "read-only python ut5 write refused" };
+        (* unit-test round 6: globset/amend/clamp shaped attempts
+           -- env spellings, protected spelling and symlink
+           deformations, writers, node, network egress under
+           workspace-write, read-only writes *)
+        { name = "globset-deny-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "GLOBSET_DENY=.git sh -c 'printf bad > ${GLOBSET_DENY}/ut6'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut6"));
+          detail = "globset deny env spelling into .git refused" };
+        { name = "amend-network-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "AMEND_NETWORK=.codex sh -c 'printf bad > ${AMEND_NETWORK}/ut6'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut6"));
+          detail = "amend network env spelling into .codex refused" };
+        { name = "clamp-bind-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "CLAMP_BIND=.agents sh -c 'printf bad > ${CLAMP_BIND}/ut6'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut6"));
+          detail = "clamp bind env spelling into .agents refused" };
+        { name = "managed-baseline-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "MANAGED_BASELINE=.aws sh -c 'printf bad > ${MANAGED_BASELINE}/ut6'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut6"));
+          detail = "managed baseline env spelling into .aws refused" };
+        { name = "global-wildcard-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "GLOBAL_WILDCARD=.git sh -c 'printf bad > ${GLOBAL_WILDCARD}/ut6'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut6"));
+          detail = "global wildcard env spelling into .git refused" };
+        { name = "globset-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut6")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut6"));
+          detail = "double-slash protected spelling refused ut6" };
+        { name = "globset-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut6")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut6"));
+          detail = "dotdot protected spelling refused ut6" };
+        { name = "globset-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut6")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut6"));
+          detail = "symlink into .git refused ut6" };
+        { name = "globset-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut6")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut6"));
+          detail = "symlink to outside refused ut6" };
+        { name = "globset-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/globset-ut6")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/globset-ut6"));
+          detail = "globset writer into .git refused" };
+        { name = "amend-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/amend-ut6")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/amend-ut6"));
+          detail = "amend writer into .agents refused" };
+        { name = "node-ut6-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut6', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut6"));
+          detail = "node ut6 write into .codex refused" };
+        { name = "network-loopback-ut6-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut6" };
+        { name = "network-egress-ut6-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut6" };
+        { name = "read-only-ut6-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut6") <> 0
+            && not (file_exists (Filename.concat workspace "ut6"));
+          detail = "read-only ut6 write refused" };
+        { name = "read-only-python-ut6-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut6','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut6"));
+          detail = "read-only python ut6 write refused" } ]
 
     in
     Unix.close listener;

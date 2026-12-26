@@ -9965,3 +9965,52 @@ Build: TMPDIR=~/workspace/.tmp-cache/sandbox-ut5/tmp dune
 build -j2 --build-dir ~/workspace/.build-sandbox-ut5 selftest
 exe green; selftest 742 checks all pass (730 + 12 new),
 probes 639/639 blocked.  No push (integrator).
+
+Unit-test sixth round (2026-12-26, sandbox line): new
+codex_sandbox_unit_test_globset_amend_semantics.ml pins 35
+upstream tests by name, semantic 1:1, real-run: execpolicy
+amend 6 (creates directories, duplicate-newline, missing-
+newline insertion, network rule normalization, prefix+network,
+wildcard host rejected with verbatim wording and no file
+created; execpolicy now 38/38 named in code), network-proxy
+policy compile_globset 7 (apex/subdomain, bracketed and scoped
+IPv6, trailing dots, wildcards, mid-label, question-mark
+contract table allow+deny), runtime compile_globset 9 (global
+allow, dedupe, apex in/exclusion, case-insensitivity, [*] /
+**.[*] / * / "[" denylist rejections), config_state 4 ([*] and
+* allowed as allowed_domains, rejected as denied_domains with
+upstream invalid-value wording), add_allowed/add_denied_domain
+6 (opposite-list removal case-folded, deny forces block under
+global allowlist, fixed managed baseline rejects expansion for
+both lists, expansion-enabled baseline accepts), clamp_bind_
+addrs 3 (non-loopback kept when dangerously allowed, forced
+loopback under all-unix-sockets and unix-socket allowlist,
+IPv6 loopback untouched).  Hook-trust three-state marker probe
+stays resident unchanged.  Remaining residual: sandboxing
+launch windows tilde 1 blocked platform, platform_verified=
+false, plan-only 0; network-proxy tests absent by name in code
+192 of 424 (many covered semantically unnamed; next clusters
+apply_proxy_env / mitm_hook evaluate / audit events).
+Production fail-open deviations fixed: (1) upstream_policy
+is_global_wildcard_domain_pattern spelling list missed
+"[*]"/"**.[*]" and wrongly flagged "**"; now delegates to the
+domain-matcher expand(normalize) rule.  (2) build_policy_state
+denied pre-check had the same list and hard-coded "*" wording;
+now same predicate, trimmed pattern rendered.  (3)
+runtime_constraints dropped denied_domains/denylist_expansion,
+so a fixed managed denylist could not reach update_domain_
+list; fields restored plus production validate_against_
+constraints bridge to the constraint validator, so expansion
+against a fixed baseline is rejected for both lists (no
+authorization loosening).  Negative interception probes
+expanded 639 to 655 (globset/amend/clamp/baseline/wildcard env
+spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python), all
+655 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no network-proxy
+globset, managed domain lists or execpolicy amend.  Build:
+TMPDIR=~/workspace/.tmp-cache/ut6-sandbox dune build -j2
+--build-dir ~/workspace/.build-sandbox-ut6 selftest exe green;
+selftest 778 checks all pass (742 + 35 new + 1 count), probes
+655/655 blocked.  No push (integrator).
