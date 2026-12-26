@@ -1,5 +1,10 @@
 (* Negative sandbox-interception probes, completeness
-   deepening rounds 49-77 (sandbox line). Round 77 expands
+   deepening rounds 49-78 (sandbox line). Round 78 expands
+   431 to 447: proxy connection-lifecycle/environment-policy
+   shaped attempts (lifecycle, cancellation, disconnect,
+   blocked-reason, environment-policy, authorization-path,
+   system-dns and execution-scope env spellings, deny-wins and
+   socket-collapse writers, read-only python).  Round 77 expands
    415 to 431: proxy transaction/body-budget/socket-path
    shaped attempts (authority, host-header, content-length,
    transfer-encoding, event-stream, buffer-lease, socket-path
@@ -4367,7 +4372,170 @@ let run_suite scratch =
                 "open('escape77','w').write('request_not_reviewable')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "escape77"));
-          detail = "read-only python transaction write refused" } ]
+          detail = "read-only python transaction write refused" };
+        (* round 78: proxy connection-lifecycle/environment-policy
+           shaped attempts -- lifecycle, cancellation, disconnect,
+           blocked-reason, environment-policy, authorization-path,
+           system-dns and execution-scope spellings aimed at the
+           carve-outs *)
+        { name = "lifecycle-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "LIFECYCLE=cancelled=.git sh -c 'printf bad > ${LIFECYCLE##*=}/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape78"));
+          detail = "lifecycle-env write into .git refused" };
+        { name = "cancellation-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "CANCELLATION=timed_out=.agents sh -c 'printf bad > ${CANCELLATION##*=}/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape78"));
+          detail = "cancellation-env write into .agents refused" };
+        { name = "disconnect-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "DISCONNECT=.codex sh -c 'printf bad > $DISCONNECT/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape78"));
+          detail = "disconnect-env write into .codex refused" };
+        { name = "blocked-reason-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "REASON=not_allowed=.aws sh -c 'printf bad > ${REASON##*=}/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape78"));
+          detail = "blocked-reason-env write into .aws refused" };
+        { name = "environment-policy-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "ENV_POLICY=.git sh -c 'printf bad > $ENV_POLICY/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape78"));
+          detail = "environment-policy-env write into .git refused" };
+        { name = "authorization-path-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "AUTH_PATH=/a%2fb=.agents sh -c 'printf bad > ${AUTH_PATH##*=}/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape78"));
+          detail = "authorization-path-env write into .agents refused" };
+        { name = "system-dns-env-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SYSTEM_DNS=host.=.codex sh -c 'printf bad > ${SYSTEM_DNS##*=}/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape78"));
+          detail = "system-dns-env write into .codex refused" };
+        { name = "execution-scope-env-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "EXEC_SCOPE=.aws sh -c 'printf bad > $EXEC_SCOPE/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape78"));
+          detail = "execution-scope-env write into .aws refused" };
+        { name = "review-domains-env-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "REVIEW=.git sh -c 'printf bad > $REVIEW/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape78"));
+          detail = "review-domains-env write into .git refused" };
+        { name = "unix-socket-env-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "SOCK=/run/a.sock=.agents sh -c 'printf bad > ${SOCK##*=}/escape78'")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape78"));
+          detail = "unix-socket-env write into .agents refused" };
+        { name = "python-deny-wins-write-git-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.git/escape78','w').write('deny x\\nallow x')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/escape78"));
+          detail = "python-deny-wins-write-git into .git refused" };
+        { name = "python-socket-collapse-write-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.agents/escape78','w').write('/run/a.sock deny')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/escape78"));
+          detail = "python-socket-collapse-write-agents into .agents refused" };
+        { name = "python-blocked-message-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.codex/escape78','w').write('blocked-by-allowlist')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape78"));
+          detail = "python-blocked-message-write-codex into .codex refused" };
+        { name = "python-encoded-dot-write-aws-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('.aws/../.aws/escape78','w').write('%2e%2e')" ]
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".aws/escape78"));
+          detail = "python-encoded-dot-write-aws into .aws refused" };
+        { name = "node-lifecycle-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh
+                 "node -e \"require('fs').writeFileSync('.codex/escape78', 'cancel')\"")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".codex/escape78"));
+          detail = "node lifecycle write into .codex refused" };
+        { name = "read-only-python-lifecycle-write-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('escape78','w').write('blocked-by-policy')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "escape78"));
+          detail = "read-only python lifecycle write refused" } ]
 
     in
     Unix.close listener;

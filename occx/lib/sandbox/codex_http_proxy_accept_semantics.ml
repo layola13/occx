@@ -231,7 +231,7 @@ let json_string s = "\"" ^ json_escape s ^ "\""
 (* responses.rs json_response: serialize failure logs and falls
    back to "{}"; builder failure logs and falls back to a bare
    "{}" response.  Status is 200 until the caller overwrites. *)
-let json_response ~log ~serialize value =
+let json_response ?(builder_ok = true) ~log ~serialize value =
   let body =
     match serialize value with
     | Ok body -> body
@@ -239,9 +239,14 @@ let json_response ~log ~serialize value =
         log "error" (Printf.sprintf "failed to serialize JSON response: %s" err);
         "{}"
   in
-  { status = status_ok;
-    resp_headers = [ ("content-type", "application/json") ];
-    body }
+  if builder_ok then
+    { status = status_ok;
+      resp_headers = [ ("content-type", "application/json") ];
+      body }
+  else begin
+    log "error" "failed to build JSON response: builder error";
+    { status = status_ok; resp_headers = []; body = "{}" }
+  end
 
 (* ---- responses.rs policy details + blocked rendering ---- *)
 
@@ -279,19 +284,23 @@ let blocked_message reason =
 (* blocked_message_with_policy ignores details.reason/host. *)
 let blocked_message_with_policy reason _details = blocked_message reason
 
-let blocked_text_response reason =
-  { status = status_forbidden;
-    resp_headers =
-      [ ("content-type", "text/plain");
-        ("x-proxy-error", blocked_header_value reason) ];
-    body = blocked_message reason }
+let blocked_text_response ?(builder_ok = true) reason =
+  if builder_ok then
+    { status = status_forbidden;
+      resp_headers =
+        [ ("content-type", "text/plain");
+          ("x-proxy-error", blocked_header_value reason) ];
+      body = blocked_message reason }
+  else { status = status_ok; resp_headers = []; body = "blocked" }
 
-let blocked_text_response_with_policy reason details =
-  { status = status_forbidden;
-    resp_headers =
-      [ ("content-type", "text/plain");
-        ("x-proxy-error", blocked_header_value reason) ];
-    body = blocked_message_with_policy reason details }
+let blocked_text_response_with_policy ?(builder_ok = true) reason details =
+  if builder_ok then
+    { status = status_forbidden;
+      resp_headers =
+        [ ("content-type", "text/plain");
+          ("x-proxy-error", blocked_header_value reason) ];
+      body = blocked_message_with_policy reason details }
+  else { status = status_ok; resp_headers = []; body = "blocked" }
 
 (* http_proxy.rs BlockedResponse serde shape: field order
    status/host/reason/decision/source/protocol/port/message,

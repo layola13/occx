@@ -313,23 +313,41 @@ let environment_policy_from_config config ~managed_allowed_domains_only =
     managed_allowed_domains_only;
   }
 
+(* effective_entries: exact-pattern duplicates collapse to the
+   max permission (deny wins in either order), first-seen order. *)
+let effective_domain_entries domains =
+  let order =
+    List.fold_left
+      (fun acc (pattern, _) ->
+        if List.mem pattern acc then acc else acc @ [ pattern ])
+      [] domains
+  in
+  List.map
+    (fun pattern ->
+      ( pattern,
+        if
+          List.exists
+            (fun (p, permission) -> p = pattern && permission = Domain_deny)
+            domains
+        then Domain_deny
+        else Domain_allow ))
+    order
+
 let denied_domains config =
   List.filter_map
     (fun (domain, permission) ->
       if permission = Domain_deny then Some domain else None)
-    config.domains
+    (effective_domain_entries config.domains)
 
 (* upsert_domain_permission with normalize_host keying. *)
 let upsert_domain_permission domains domain permission =
+  (* Upstream retain: no normalized match survives, raw host
+     appended (config.rs upsert_domain_permission). *)
   let key = Codex_domain_matcher.normalize_host domain in
-  let rec go = function
-    | [] -> [ (key, permission) ]
-    | (existing, _) :: rest
-      when Codex_domain_matcher.normalize_host existing = key ->
-        (key, permission) :: rest
-    | entry :: rest -> entry :: go rest
-  in
-  go domains
+  List.filter
+    (fun (existing, _) -> Codex_domain_matcher.normalize_host existing <> key)
+    domains
+  @ [ (domain, permission) ]
 
 (* apply_environment_policy: attachment-owned traffic settings
    compose with controller restrictions; neither side may
@@ -358,11 +376,19 @@ let apply_environment_policy policy config =
     Option.value config.dangerously_allow_all_unix_sockets
       ~default:(config.unix_sockets = None)
   in
+  (* Socket entries are a BTreeMap upstream: duplicate exact
+     paths collapse last-wins before composition. *)
+  let collapse_sockets entries =
+    List.fold_left
+      (fun acc (path, permission) ->
+        List.filter (fun (p, _) -> p <> path) acc @ [ (path, permission) ])
+      [] entries
+  in
   let inherited_sockets =
-    Option.value config.unix_sockets ~default:[]
+    collapse_sockets (Option.value config.unix_sockets ~default:[])
   in
   let effective_sockets =
-    Option.value policy.policy_unix_sockets ~default:[]
+    collapse_sockets (Option.value policy.policy_unix_sockets ~default:[])
   in
   let has_deny sockets =
     List.exists (fun (_, p) -> p = Socket_deny) sockets
@@ -477,7 +503,7 @@ let make_request_disconnect () = { elapsed_ms = None }
 
 let publish_disconnect cell elapsed_ms =
   match cell.elapsed_ms with
-  | None -> cell.elapsed_ms <- Some elapsed_ms
+  | None -> cell.elapsed_ms <- Some (max 0 elapsed_ms)
   | Some _ -> ()
 
 let track_http_request_outcome ~completed =

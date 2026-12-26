@@ -138,7 +138,8 @@
   codex_credential_destination_url_semantics
   codex_credential_destination_boundary_semantics
   codex_proxy_authority_parse_semantics
-  codex_proxy_transaction_boundary_semantics)
+  codex_proxy_transaction_boundary_semantics
+  codex_proxy_connection_lifecycle_boundary_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

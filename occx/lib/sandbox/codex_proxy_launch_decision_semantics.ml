@@ -257,8 +257,8 @@ let configure_credential_broker_environment ~is_windows settings
       credential_broker_context_captured = settings.credential_broker },
     warning )
 
-(* effective entries: later entry for a pattern wins, first-seen
-   pattern order preserved. *)
+(* effective entries: max permission wins (deny over allow in
+   either order), first-seen pattern order preserved. *)
 let effective_entries entries =
   let order =
     List.fold_left
@@ -268,10 +268,14 @@ let effective_entries entries =
   in
   List.map
     (fun pattern ->
-      List.fold_left
-        (fun acc e -> if e.pattern = pattern then e else acc)
-        { pattern; permission = Deny_domain }
-        entries)
+      { pattern;
+        permission =
+          (if
+             List.exists
+               (fun e -> e.pattern = pattern && e.permission = Deny_domain)
+               entries
+           then Deny_domain
+           else Allow_domain) })
     order
 
 let domain_entries settings permission =

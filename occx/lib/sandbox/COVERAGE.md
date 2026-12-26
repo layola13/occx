@@ -9195,3 +9195,70 @@ selftest 580 checks, all pass (575 + 5 new round-77
 checks), interception probes 431/431 blocked.
 Remaining absent-by-name 0, guardian absent-by-name 0,
 plan-only 0.  No push (integrator).
+
+## Completeness deepening round 78: proxy connection-lifecycle/environment-policy boundary (2026-12-26)
+
+New codex_proxy_connection_lifecycle_boundary_semantics.ml
+(semantic class name): connection_lifecycle/{scope,service,
+listeners}.rs + request_cancellation.rs + request_disconnect.rs
++ reasons.rs + responses.rs + environment_policy.rs +
+system_dns.rs + authorization_path.rs + proxy/execution_scope.rs
++ process_log_metadata.rs re-embodied under upstream names,
+cross-checking the request-policy, audit-transaction,
+http-accept, attribution, handle-lifecycle, spec-launch,
+runtime, launch-decision and launch-profile production copies:
+52 bodies -- lifecycle scope 4, cancel-on-shutdown service 2,
+listeners 5, request cancellation 3, request disconnect 3,
+reason constants 9, blocked responses 7, environment policy
+composition 5, system DNS 5, authorization path 3, execution
+scope 5, process log metadata 1.  52 negative/constraint
+probes, all pass; platform_verified = false.  Upstream
+allowances kept exactly, never tightened: no Executor guard
+runs inner uncancellable, unscoped decider wait stays pending,
+unknown blocked reasons get the generic policy message,
+review-domain dedupe is ASCII-case-insensitive only, a
+single-sided local-binding grant stands, encoded non-dot path
+bytes and three-dot segments are safe, macOS DNS names pass
+through unchanged.  Registered subset: rama guard readiness
+and JoinSet completion order enter as host inputs.
+
+Production fail-open deviations fixed: (1) launch-decision
+effective_entries resolved duplicate patterns later-wins, so
+deny-then-allow read as allowed; upstream takes the max
+permission.  Request-policy, handle-lifecycle and runtime
+domain_entries filtered raw entries, so an allow+deny pattern
+appeared in allowed_domains; all now collapse deny-wins.
+(2) Request-policy upsert replaced only the first normalized
+match and stored the normalized key, leaving later duplicate
+allows; it retains no normalized match and appends the raw
+host.  (3) All three apply_environment_policy copies kept
+duplicate socket paths as list entries where upstream has a
+BTreeMap, so allow+deny could read allow-first and
+deny-then-allow wrongly defeated permits-all; socket entries
+collapse last-wins per exact path before composition, and
+allow_unix_sockets collapses too.  (4) Http-accept
+json_response and blocked_text_response never modelled their
+builder-failure fallbacks (bare "{}" / bare "blocked", default
+200); both now do.  (5) Disconnect elapsed published any int;
+a Duration cannot be negative, now clamped at zero in both
+copies.
+
+Negative interception probes expanded 431 to 447 in
+codex_sandbox_negative_interception_probes.ml, still executing
+the production bwrap argv with forbidden actions asserted
+blocked (non-zero exit, effect absent on host): proxy
+connection-lifecycle/environment-policy shaped attempts --
+lifecycle/cancellation/disconnect/blocked-reason/environment-
+policy/authorization-path/system-dns/execution-scope/review/
+unix-socket env spellings, deny-wins and socket-collapse
+writers, node and read-only python -- on top of the
+round-49..77 four hundred thirty-one.  All 447 blocked in this
+VM; environment-unavailable stays an explicit skip, never a
+pass, and platform_verified stays false.  ococ overlap
+registered only: ococ has no network-proxy lifecycle code to
+reuse.  Build: TMPDIR=~/workspace/.tmp-cache/sandbox78/tmp
+dune build -j2 --build-dir ~/workspace/.build-sandbox-r78
+selftest exe green; selftest 585 checks, all pass (580 + 5 new
+round-78 checks), interception probes 447/447 blocked.
+Remaining absent-by-name 0, guardian absent-by-name 0,
+plan-only 0.  No push (integrator).

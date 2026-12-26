@@ -137,12 +137,29 @@ let domain_entries config permission =
   match config.cfg_domains with
   | None -> None
   | Some entries ->
+      (* effective_entries: deny wins exact-pattern duplicates. *)
+      let order =
+        List.fold_left
+          (fun acc (e : Cfg.domain_entry) ->
+            if List.mem e.entry_pattern acc then acc
+            else acc @ [ e.entry_pattern ])
+          [] entries
+      in
       let selected =
         List.filter_map
-          (fun (e : Cfg.domain_entry) ->
-            if e.entry_permission = permission then Some e.entry_pattern
-            else None)
-          entries
+          (fun pattern ->
+            let effective =
+              if
+                List.exists
+                  (fun (e : Cfg.domain_entry) ->
+                    e.entry_pattern = pattern
+                    && e.entry_permission = Cfg.Deny_domain)
+                  entries
+              then Cfg.Deny_domain
+              else Cfg.Allow_domain
+            in
+            if effective = permission then Some pattern else None)
+          order
       in
       if selected = [] then None else Some selected
 

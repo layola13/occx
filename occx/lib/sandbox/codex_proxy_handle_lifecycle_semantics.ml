@@ -142,6 +142,12 @@ let default_network_proxy_config =
 let config_allow_local_binding cfg =
   Option.value cfg.cfg_allow_local_binding ~default:false
 
+let collapse_socket_entries entries =
+  List.fold_left
+    (fun acc (path, permission) ->
+      List.filter (fun (p, _) -> p <> path) acc @ [ (path, permission) ])
+    [] entries
+
 let config_allow_unix_sockets cfg =
   match cfg.cfg_unix_sockets with
   | None -> []
@@ -149,19 +155,36 @@ let config_allow_unix_sockets cfg =
       List.filter_map
         (fun (path, permission) ->
           if permission = Allow_socket then Some path else None)
-        entries
+        (collapse_socket_entries entries)
 
 let config_domain_entries cfg permission =
   match cfg.cfg_domains with
   | None -> None
   | Some entries -> (
+      (* effective_entries: deny wins exact-pattern duplicates
+         in either order, first-seen pattern order. *)
+      let order =
+        List.fold_left
+          (fun acc entry ->
+            if List.mem entry.entry_pattern acc then acc
+            else acc @ [ entry.entry_pattern ])
+          [] entries
+      in
       let patterns =
         List.filter_map
-          (fun entry ->
-            if entry.entry_permission = permission then
-              Some entry.entry_pattern
-            else None)
-          entries
+          (fun pattern ->
+            let effective =
+              if
+                List.exists
+                  (fun entry ->
+                    entry.entry_pattern = pattern
+                    && entry.entry_permission = Deny_domain)
+                  entries
+              then Deny_domain
+              else Allow_domain
+            in
+            if effective = permission then Some pattern else None)
+          order
       in
       match patterns with [] -> None | _ -> Some patterns)
 
@@ -293,8 +316,12 @@ let apply_environment_policy policy cfg =
     Option.value cfg.cfg_dangerously_allow_all_unix_sockets
       ~default:(cfg.cfg_unix_sockets = None)
   in
-  let inherited_sockets = Option.value cfg.cfg_unix_sockets ~default:[] in
-  let owner_sockets = Option.value policy.env_unix_sockets ~default:[] in
+  let inherited_sockets =
+    collapse_socket_entries (Option.value cfg.cfg_unix_sockets ~default:[])
+  in
+  let owner_sockets =
+    collapse_socket_entries (Option.value policy.env_unix_sockets ~default:[])
+  in
   let has_deny entries =
     List.exists (fun (_, p) -> p = Deny_socket) entries
   in

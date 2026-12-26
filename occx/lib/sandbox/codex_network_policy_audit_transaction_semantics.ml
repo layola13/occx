@@ -1359,7 +1359,7 @@ let track_http_request disconnect ~outcome =
   | `Completed result -> result
   | `Abandoned elapsed_ms ->
       (match !(disconnect.disconnect_cell) with
-       | None -> disconnect.disconnect_cell := Some elapsed_ms
+       | None -> disconnect.disconnect_cell := Some (max 0 elapsed_ms)
        | Some _ -> ());
       elapsed_ms
 

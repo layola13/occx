@@ -291,10 +291,18 @@ let apply_environment_policy policy config =
     Option.value config.Cfg.cfg_dangerously_allow_all_unix_sockets
       ~default:(config.Cfg.cfg_unix_sockets = None)
   in
-  let inherited_sockets =
-    Option.value config.Cfg.cfg_unix_sockets ~default:[]
+  let collapse_sockets entries =
+    List.fold_left
+      (fun acc (path, permission) ->
+        List.filter (fun (p, _) -> p <> path) acc @ [ (path, permission) ])
+      [] entries
   in
-  let owner_sockets = Option.value policy.env_unix_sockets ~default:[] in
+  let inherited_sockets =
+    collapse_sockets (Option.value config.Cfg.cfg_unix_sockets ~default:[])
+  in
+  let owner_sockets =
+    collapse_sockets (Option.value policy.env_unix_sockets ~default:[])
+  in
   let has_deny entries =
     List.exists (fun (_, p) -> p = Cfg.Sock_deny) entries
   in
