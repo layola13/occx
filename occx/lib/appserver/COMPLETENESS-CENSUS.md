@@ -1862,3 +1862,17 @@ all 300 inventory modules stay Partial, census verdicts
 unchanged 3,405 consistent / 14 blocked (0 conversions,
 0 real differences).  The unique-directory claim machinery
 and native windows/macOS arms stay behind these decisions.
+
+Unit-test transcription (mcpServer/tool/call decode):
+McpServerToolCallParams + mcp_processor load_thread
+semantics in
+codex_appserver_unit_mcp_tool_call_decode_semantics.ml --
+required threadId/server/tool strings, Option<String>
+environmentId exact scope (no drop into legacy name-only
+selection), Option<JsonValue> arguments/_meta absent/null
+= None, non-object params reject, ThreadId parse before
+lookup.  Wired fail-closed in codex_processors.ml with
+resident negative probes.  Census verdicts unchanged
+3,405 consistent / 14 blocked (0 conversions, 0 real
+differences).  Live MCP execution/elicitation and native
+windows/macOS arms stay behind these decisions.

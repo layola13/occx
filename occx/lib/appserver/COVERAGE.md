@@ -8733,3 +8733,38 @@ one unrelated sigterm check flaked once and passed on rerun);
   full appserver selftest 1636 checks, 0 failures (dune
   -j 2, TMPDIR/build-dir under
   ~/workspace/.tmp-cache/r86-appserver).
+
+## Unit-test transcription (mcpServer/tool/call decode)
+
+- Transcribed semantic-1:1 from upstream
+  McpServerToolCallParams (app-server-protocol
+  v2/mcp.rs) and mcp_processor.rs call_mcp_server_tool /
+  load_thread into
+  `codex_appserver_unit_mcp_tool_call_decode_semantics.ml`:
+  threadId/server/tool are required Strings (wrong-typed
+  rejects, not "missing field"), environmentId is
+  Option<String> exact registration scope (wrong-typed
+  rejects instead of dropping into legacy name-only
+  selection), arguments/_meta Option<JsonValue> with
+  absent/null = None, non-object params rejects, and the
+  ThreadId parse ("invalid thread id: ...") precedes the
+  store lookup (unknown well-formed id stays
+  "thread not found: {id}").  Wired fail-closed in
+  codex_processors.ml mcpServer/tool/call before any
+  thread load, server lookup or tool call.  Live MCP tool
+  execution and approval elicitation stay behind these
+  decisions (blocked-live, not fake-converted); ococ
+  overlap registered only.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions).
+- Selftest: 4 new checks incl. production negative probes
+  (blocked registry, tool/call decode drops nothing,
+  wrong-typed environmentId rejects with no scope
+  widening, malformed threadId parses before lookup);
+  first run failed the 2 production probes, fixed by the
+  wiring above.  Full appserver selftest 1645 checks, 0 failures
+  (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/utest-appserver; the
+  timing-sensitive update-loop worker socket/sigterm
+  check failed under peak concurrent compile load and
+  passed on re-run).

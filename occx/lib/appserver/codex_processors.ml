@@ -62,6 +62,8 @@ module Project_section_wiring =
   Codex_appserver_project_section_decode_production_wiring_semantics
 module Fs_decode_wiring =
   Codex_appserver_fs_decode_production_wiring_semantics
+module Unit_mcp_wiring =
+  Codex_appserver_unit_mcp_tool_call_decode_semantics
 
 
 type command_session = {
@@ -8215,39 +8217,47 @@ let dispatch ctx id wire raw_params =
                                         read.Queue_goal_wiring
                                         .resource_server)) ]))))))
   | "mcpServer/tool/call" -> (
-      match Mcp.mcp_server_tool_call_params_of_json raw_params with
+      (* strict decode (unit-test transcription):
+         McpServerToolCallParams required strings and the
+         Option<String> environmentId scope reject malformed
+         values instead of dropping them into legacy name-only
+         selection; load_thread parses the ThreadId before
+         the lookup, unknown well-formed id is thread-not-found
+         before any server lookup. *)
+      match Unit_mcp_wiring.tool_call_of_raw raw_params with
       | Error message -> invalid id message
       | Ok p -> (
-          (* mcp_processor.rs load_thread: unknown threadId fails
-             thread-not-found before any server lookup. *)
-          match Store.find ctx.store p.Mcp.thread_id with
+          match thread_id_parse_error p.Unit_mcp_wiring.thread_id with
+          | Some message -> invalid id message
+          | None -> (
+          match Store.find ctx.store p.Unit_mcp_wiring.thread_id with
           | None ->
               invalid id
-                (Printf.sprintf "thread not found: %s" p.Mcp.thread_id)
+                (Printf.sprintf "thread not found: %s" p.Unit_mcp_wiring.thread_id)
           | Some _ -> (
           match
-            Hashtbl.find_opt ctx.mcp_registry.Mcp_client.clients p.Mcp.server
+            Hashtbl.find_opt ctx.mcp_registry.Mcp_client.clients p.Unit_mcp_wiring.server
           with
           | Some client -> (
               (* tool approval gate (binding.rs): prompt modes surface
                  mcpServer/elicitation/request unless auto-approved *)
               let config =
-                List.assoc_opt p.Mcp.server
+                List.assoc_opt p.Unit_mcp_wiring.server
                   ctx.mcp_registry.Mcp_client.configs
               in
               let mode =
                 match config with
-                | Some config -> Mcp.tool_approval_mode config p.Mcp.tool
+                | Some config -> Mcp.tool_approval_mode config p.Unit_mcp_wiring.tool
                 | None -> Mcp.Auto
               in
               let tool =
                 match
                   Hashtbl.find_opt ctx.mcp_registry.Mcp_client.tools_cache
-                    p.Mcp.server
+                    p.Unit_mcp_wiring.server
                 with
                 | Some tools ->
                     List.find_opt
-                      (fun (t : Mcp.mcp_tool) -> t.Mcp.name = p.Mcp.tool)
+                      (fun (t : Mcp.mcp_tool) -> t.Mcp.name = p.Unit_mcp_wiring.tool)
                       tools
                 | None -> None
               in
@@ -8261,8 +8271,8 @@ let dispatch ctx id wire raw_params =
                   "mcp tool call requires approval (elicitation pending)"
               else
                 match
-                  Mcp_client.call_tool client ~name:p.Mcp.tool
-                    ~arguments:p.Mcp.arguments ~meta:p.Mcp.meta
+                  Mcp_client.call_tool client ~name:p.Unit_mcp_wiring.tool
+                    ~arguments:p.Unit_mcp_wiring.arguments ~meta:p.Unit_mcp_wiring.meta
                 with
                 | Ok result ->
                     ok id
@@ -8279,7 +8289,7 @@ let dispatch ctx id wire raw_params =
                 | Error e -> invalid id (Mcp_client.error_string e))
           | None ->
               invalid id
-                (Printf.sprintf "mcp server `%s` is not connected" p.Mcp.server))))
+                (Printf.sprintf "mcp server `%s` is not connected" p.Unit_mcp_wiring.server)))))
   | "mcpServer/event/stream/start" -> (
       (* mcp_event_stream.rs start (deepening78): strict
          decode (name/arguments required), hosted-apps gate,

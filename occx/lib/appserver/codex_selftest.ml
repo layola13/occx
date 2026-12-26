@@ -36043,6 +36043,137 @@ for line in sys.stdin:
       && any87 "expected a string" bad_unwatch
       && any87 "already" dup_watch));
 
+
+  (* unit-test transcription (appserver line):
+     mcpServer/tool/call params (McpServerToolCallParams +
+     mcp_processor load_thread) wired fail-closed at decode
+     with resident negative probes; blocked registry
+     unchanged. *)
+  (let module M =
+     Codex_appserver
+     .Codex_appserver_unit_mcp_tool_call_decode_semantics
+   in
+   let contains_tc needle line =
+     let lh = String.length line and ln = String.length needle in
+     let rec go i =
+       i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+     in
+     ln = 0 || go 0
+   in
+   let any_tc needle lines =
+     List.exists (contains_tc needle) lines
+   in
+   let err_tc = function Error message -> message | Ok _ -> "" in
+   check "unit mcp tool/call blocked registry unchanged 14 = 13 + 1"
+     (M.blocked_count = 14 && M.blocked_windows_count = 13
+      && M.blocked_macos_count = 1
+      && M.blocked_converted_this_round = 0
+      && List.length M.transcribed_modules = 2);
+   check "negative probe mcp tool/call decode drops nothing"
+     (contains_tc "expected a string"
+        (err_tc
+           (M.tool_call_of_raw
+              (Some
+                 (J.Object
+                    [
+                      ("threadId", J.Number "42");
+                      ("server", J.String "s");
+                      ("tool", J.String "t");
+                    ]))))
+      && contains_tc "expected a string"
+           (err_tc
+              (M.tool_call_of_raw
+                 (Some
+                    (J.Object
+                       [
+                         ("threadId", J.String "x");
+                         ("server", J.String "s");
+                         ("environmentId", J.Number "42");
+                         ("tool", J.String "t");
+                       ]))))
+      && contains_tc "missing field `tool`"
+           (err_tc
+              (M.tool_call_of_raw
+                 (Some
+                    (J.Object
+                       [
+                         ("threadId", J.String "x");
+                         ("server", J.String "s");
+                       ]))))
+      && contains_tc "expected an object"
+           (err_tc (M.tool_call_of_raw (Some (J.String "x"))))
+      && (match
+            M.tool_call_of_raw
+              (Some
+                 (J.Object
+                    [
+                      ("threadId", J.String "x");
+                      ("server", J.String "s");
+                      ("tool", J.String "t");
+                      ("arguments", J.Null);
+                    ]))
+          with
+        | Ok call ->
+            call.M.environment_id = None
+            && call.M.arguments = None && call.M.meta = None
+        | Error _ -> false));
+   let home_tc =
+     Filename.concat (Filename.get_temp_dir_name ())
+       ("occx-selftest-tc-" ^ string_of_int (Unix.getpid ()))
+   in
+   (try Unix.mkdir home_tc 0o755 with Unix.Unix_error _ -> ());
+   let store_tc = Store.create () in
+   let ctx_tc =
+     Proc.create_context ~store:store_tc ~codex_home:home_tc
+       ~cwd:"/tmp" ~cli_version:"0.0"
+       ~default_model_provider:"openai" ~notify:(fun _ _ -> [])
+       ~mcp_registry:(Mcp_client.create_registry []) ()
+   in
+   let dispatch_tc params =
+     Proc.dispatch ctx_tc (R.Integer_id 89L) "mcpServer/tool/call"
+       (Some params)
+     |> List.map (fun m -> J.to_string (R.message_to_json m))
+   in
+   let bad_env =
+     dispatch_tc
+       (J.Object
+          [
+            ("threadId", J.String "not-a-uuid!");
+            ("server", J.String "s");
+            ("environmentId", J.Number "42");
+            ("tool", J.String "t");
+          ])
+   in
+   let bad_thread =
+     dispatch_tc
+       (J.Object
+          [
+            ("threadId", J.String "not-a-uuid!");
+            ("server", J.String "s");
+            ("tool", J.String "t");
+          ])
+   in
+   let unknown_thread =
+     dispatch_tc
+       (J.Object
+          [
+            ( "threadId",
+              J.String "01984de2-8f74-7c91-a3b2-5c5e937cf318" );
+            ("server", J.String "s");
+            ("tool", J.String "t");
+          ])
+   in
+   check
+     "negative probe mcp tool/call wrong-typed environmentId \
+      rejects, no scope widening"
+     (any_tc "expected a string" bad_env
+      && not (any_tc "thread not found" bad_env));
+   check
+     "negative probe mcp tool/call malformed threadId parses \
+      before lookup"
+     (any_tc "invalid thread id" bad_thread
+      && any_tc "thread not found" unknown_thread));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
