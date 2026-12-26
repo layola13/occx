@@ -563,8 +563,13 @@ let app_tool_approval_restrict_to a b =
       Approval_prompt
 
 (* McpServerConfig core (stdio + streamable-HTTP transports flattened,
-   as upstream's RawMcpServerConfig input shape).  OAuth/EMA/header-helper
-   sub-tables are retained in [raw]. *)
+   as upstream's RawMcpServerConfig input shape).  Every field
+   upstream retains after TryFrom is retained here (round 13
+   strict-decode retention: validated-then-discarded fields are
+   silently dropped for decoded-record consumers); oauth/tools
+   sub-tables are retained as values alongside [raw].  The
+   legacy [name] field is accepted and dropped, as upstream
+   _name. *)
 type mcp_server_config = {
   name : string;
   command : string option;
@@ -576,35 +581,60 @@ type mcp_server_config = {
   http_headers : (string * string) list;
   env_http_headers : (string * string) list;
   bearer_token_env_var : string option;
+  http_headers_helper : string option;
+  http_headers_helper_env_vars : string list option;
   enabled : bool;
   required : bool;
+  auth : string option;
+  startup_readiness : string option;
+  supports_parallel_tool_calls : bool;
+  tool_input_schema_max_bytes : int64 option;
+  omit_tools_from : string list option;
   startup_timeout_sec : float option;
   tool_timeout_sec : float option;
   enabled_tools : string list option;
   disabled_tools : string list option;
   default_tools_approval_mode : app_tool_approval option;
+  scopes : string list option;
+  oauth : T.value option;
+  oauth_resource : string option;
+  tools : T.value option;
   environment_id : string;
   raw : T.value;
 }
 
-(* ModelProviderInfo core fields; auth/aws/gateway/capabilities sub-tables
-   retained in [raw].  Reserved built-in ids transcribed from
-   config_toml.rs RESERVED_MODEL_PROVIDER_IDS (values from
+(* ModelProviderInfo fields; auth/aws/gateway_oauth/capabilities
+   sub-tables retained as values alongside [raw] (round 13
+   strict-decode retention).  Reserved built-in ids transcribed
+   from config_toml.rs RESERVED_MODEL_PROVIDER_IDS (values from
    codex-rs/model-provider-info). *)
 type model_provider_info = {
   id : string;
   name : string;
   base_url : string option;
+  model_catalog_url : string option;
+  usage_url : string option;
   env_key : string option;
   env_key_instructions : string option;
   experimental_bearer_token : string option;
+  auth : T.value option;
+  gateway_oauth : T.value option;
+  aws : T.value option;
+  project_id : string option;
+  location : string option;
+  credential_file : string option;
   wire_api : string; (* upstream default "responses" *)
+  capabilities : T.value option;
   query_params : (string * string) list;
   http_headers : (string * string) list;
   env_http_headers : (string * string) list;
   request_max_retries : int64 option;
   stream_max_retries : int64 option;
   stream_idle_timeout_ms : int64 option;
+  websocket_connect_timeout_ms : int64 option;
+  requires_openai_auth : bool;
+  supports_websockets : bool;
+  supports_standalone_web_search : bool;
   raw : T.value;
 }
 
@@ -1319,14 +1349,14 @@ let decode_mcp_server name raw =
          deny_unknown_fields upstream; oracle-probed). *)
       let enum_at key variants =
         match T.get key raw with
-        | None -> Ok ()
+        | None -> Ok None
         | Some (T.String s) ->
-            if List.mem s variants then Ok ()
+            if List.mem s variants then Ok (Some s)
             else unknown_variant (path @ [ key ]) s variants
         | Some _ -> invalid_unit_variant (path @ [ key ])
       in
-      let* () = enum_at "auth" [ "oauth"; "chatgpt"; "ema_auth" ] in
-      let* () =
+      let* auth = enum_at "auth" [ "oauth"; "chatgpt"; "ema_auth" ] in
+      let* startup_readiness =
         enum_at "startup_readiness" [ "connection"; "catalog" ]
       in
       let* startup_timeout_ms =
@@ -1342,27 +1372,31 @@ let decode_mcp_server name raw =
         | None, Some ms -> Some (Int64.to_float ms /. 1000.0)
         | None, None -> None
       in
-      let* _ = opt_bool_at path raw "supports_parallel_tool_calls" in
-      let* _ = opt_string_list_at path raw "scopes" in
-      let* _ = opt_string_at path raw "oauth_resource" in
+      let* supports_parallel_tool_calls =
+        opt_bool_at path raw "supports_parallel_tool_calls"
+      in
+      let* scopes = opt_string_list_at path raw "scopes" in
+      let* oauth_resource = opt_string_at path raw "oauth_resource" in
       let* _ = opt_string_at path raw "name" in
-      let* _ = opt_string_list_at path raw "http_headers_helper_env_vars" in
-      let* () =
+      let* http_headers_helper_env_vars =
+        opt_string_list_at path raw "http_headers_helper_env_vars"
+      in
+      let* omit_tools_from =
         match T.get "omit_tools_from" raw with
-        | None -> Ok ()
+        | None -> Ok None
         | Some (T.Array xs) ->
-            let rec go = function
-              | [] -> Ok ()
+            let rec go acc = function
+              | [] -> Ok (Some (List.rev acc))
               | T.String s :: rest ->
                   if List.mem s [ "code_mode"; "deferred"; "direct" ]
-                  then go rest
+                  then go (s :: acc) rest
                   else
                     unknown_variant (path @ [ "omit_tools_from" ]) s
                       [ "code_mode"; "deferred"; "direct" ]
               | _ :: _ ->
                   invalid_unit_variant (path @ [ "omit_tools_from" ])
             in
-            go xs
+            go [] xs
         | Some v -> invalid_type (path @ [ "omit_tools_from" ]) v "a sequence"
       in
       let* () =
@@ -1479,9 +1513,9 @@ let decode_mcp_server name raw =
             | None -> Ok ())
         | None -> Ok ()
       in
-      let* () =
+      let* tool_input_schema_max_bytes =
         match T.get "tool_input_schema_max_bytes" raw with
-        | None -> Ok ()
+        | None -> Ok None
         | Some (T.Integer i) ->
             if i <= 0L then
               err
@@ -1490,7 +1524,7 @@ let decode_mcp_server name raw =
                    "invalid value: integer `%Ld`, expected a nonzero \
                     usize"
                    i)
-            else Ok ()
+            else Ok (Some i)
         | Some v ->
             invalid_type
               (path @ [ "tool_input_schema_max_bytes" ])
@@ -1593,13 +1627,25 @@ let decode_mcp_server name raw =
           http_headers;
           env_http_headers;
           bearer_token_env_var = bearer;
+          http_headers_helper;
+          http_headers_helper_env_vars;
           enabled = Option.value enabled ~default:true;
           required = Option.value required ~default:false;
+          auth;
+          startup_readiness;
+          supports_parallel_tool_calls =
+            Option.value supports_parallel_tool_calls ~default:false;
+          tool_input_schema_max_bytes;
+          omit_tools_from;
           startup_timeout_sec;
           tool_timeout_sec;
           enabled_tools;
           disabled_tools;
           default_tools_approval_mode = approval_mode;
+          scopes;
+          oauth = T.get "oauth" raw;
+          oauth_resource;
+          tools = T.get "tools" raw;
           environment_id =
             Option.value environment_id
               ~default:default_mcp_server_environment_id;
@@ -1982,27 +2028,35 @@ let decode_model_provider id raw =
          sub-tables (model-provider-info/src/lib.rs,
          gateway_oauth.rs, capabilities.rs; protocol
          ModelProviderAuthInfo). *)
-      let* _ = opt_string_at path raw "model_catalog_url" in
-      let* _ = opt_string_at path raw "usage_url" in
+      let* model_catalog_url =
+        opt_string_at path raw "model_catalog_url"
+      in
+      let* usage_url = opt_string_at path raw "usage_url" in
       let* experimental_bearer_token =
         opt_string_at path raw "experimental_bearer_token"
       in
-      let* _ = opt_string_at path raw "project_id" in
-      let* _ = opt_string_at path raw "location" in
-      let* _ =
+      let* project_id = opt_string_at path raw "project_id" in
+      let* location = opt_string_at path raw "location" in
+      let* credential_file =
         match T.get "credential_file" raw with
         | None -> Ok None
         | Some (T.String s) | Some (T.Datetime (s, _)) -> Ok (Some s)
         | Some v ->
             invalid_type (path @ [ "credential_file" ]) v "path string"
       in
-      let* _ =
+      let* websocket_connect_timeout_ms =
         opt_int_at ~expected:"u64" path raw
           "websocket_connect_timeout_ms"
       in
-      let* _ = opt_bool_at path raw "requires_openai_auth" in
-      let* _ = opt_bool_at path raw "supports_websockets" in
-      let* _ = opt_bool_at path raw "supports_standalone_web_search" in
+      let* requires_openai_auth =
+        opt_bool_at path raw "requires_openai_auth"
+      in
+      let* supports_websockets =
+        opt_bool_at path raw "supports_websockets"
+      in
+      let* supports_standalone_web_search =
+        opt_bool_at path raw "supports_standalone_web_search"
+      in
       let credential_export_at cpath cfg =
         (* CredentialExportConfig: command required; present-field
            errors beat missing-required (round 26) *)
@@ -2123,16 +2177,32 @@ let decode_model_provider id raw =
           id;
           name = Option.value name ~default:"";
           base_url;
+          model_catalog_url;
+          usage_url;
           env_key;
           env_key_instructions;
           experimental_bearer_token;
+          auth = T.get "auth" raw;
+          gateway_oauth = T.get "gateway_oauth" raw;
+          aws = T.get "aws" raw;
+          project_id;
+          location;
+          credential_file;
           wire_api = Option.value wire_api ~default:"responses";
+          capabilities = T.get "capabilities" raw;
           query_params;
           http_headers;
           env_http_headers;
           request_max_retries;
           stream_max_retries;
           stream_idle_timeout_ms;
+          websocket_connect_timeout_ms;
+          requires_openai_auth =
+            Option.value requires_openai_auth ~default:false;
+          supports_websockets =
+            Option.value supports_websockets ~default:false;
+          supports_standalone_web_search =
+            Option.value supports_standalone_web_search ~default:false;
           raw;
         }
   | v -> invalid_type path v "struct ModelProviderInfo"

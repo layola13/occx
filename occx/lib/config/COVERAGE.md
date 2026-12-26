@@ -12342,3 +12342,62 @@ surface (36 fns: TLS fallback, custom CA/native roots/
 windows TLS/ca-env, client trace headers) stays unopened
 as series; root consumers do not yet call the builder/
 unix-socket bodies from this line.
+
+## Unit-test transcription round 13: strict decode field retention (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  This
+round opens the strict-decode surface on the config decode
+main path (Ty.decode, the loader path), transcribing the
+retention semantics of config_toml_tests / mcp_types_tests /
+strict_config_tests where they land on the decoded record:
+28/28 checks executed, 0 failures, in
+codex_config_strict_decode_unit_surface_test.ml.  Lion
+four-class: pure semantic (retention, defaults,
+unknown-ignored, ill-typed retained fields, inline
+bearer_token rejection on both transports, strict
+unknown-field vocabulary), mock IO none, blocked none in
+this series, implementation detail (record field order, raw
+retained alongside typed fields).  Negative probes resident,
+fail-open first: inline bearer_token never decodes on either
+transport, an ill-typed retained field errors instead of
+silently defaulting, unknown fields stay ignored and are
+reported by the strict surface, legacy mcp name is accepted
+and dropped as upstream _name.
+
+Failure cluster frozen before fixing: the new checks did not
+compile -- the decoded records had no fields for them.
+Reading decode_model_provider / decode_mcp_server showed
+the bearer-dropping class in production: known fields were
+validated then discarded (let* _ = ...), surviving only in
+raw, so decoded-record consumers silently lost them.
+Provider dropped model_catalog_url, usage_url, project_id,
+location, credential_file, websocket_connect_timeout_ms,
+requires_openai_auth, supports_websockets,
+supports_standalone_web_search and the auth / gateway_oauth
+/ aws / capabilities sub-tables (experimental_bearer_token
+itself was retained); mcp dropped auth, startup_readiness,
+supports_parallel_tool_calls, tool_input_schema_max_bytes,
+omit_tools_from, scopes, oauth_resource,
+http_headers_helper(+env_vars) and the oauth / tools
+sub-tables.  One root, fixed in production, no assertion
+weakened: both records now retain every field upstream
+retains after decode (sub-tables as values alongside raw),
+with upstream defaults for absent fields.  Fixture note:
+aws retention is pinned on amazon-bedrock and auth on a
+provider without env_key, because upstream validation
+rejects aws on custom providers and auth conflicting with
+env_key/bearer -- those rejections are upstream semantics,
+not weakened.
+
+ococ overlap registration (registration only, no linking):
+ococ has no codex config decode record surface.  Nothing
+verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir ut13-config-build): config line
+full runtest rc0, strict-decode 28/28.  Remaining in this
+series: 0 unregistered.  Long tail, honestly: the remaining
+http-client test surface (36 fns: TLS fallback, custom
+CA/native roots/windows TLS/ca-env, client trace headers)
+stays unopened as series; root consumers reading the newly
+retained fields is root wiring, not this line.
