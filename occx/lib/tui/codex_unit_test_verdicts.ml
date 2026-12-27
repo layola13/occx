@@ -6367,3 +6367,95 @@ let widgets_analytics_ui_tree_misc_registry_pin =
   && widgets_analytics_ui_tree_misc_wiring_debt = 84
   && registered_total_after_widgets_analytics_ui_tree_misc = 6_538
   && residual_after_widgets_analytics_ui_tree_misc = 869
+
+(* ---- tui support round 10 line C: chatwidget
+   remainder (2026-12-28).  Chatwidget directory
+   exhausted except status_state 2; adjacent remainder
+   daybreak 4 + dot 20 + ide_context 10 +
+   managed_worktree 1 + session_lock 1 + streaming 14 +
+   system_sleep 7 + workspace_messages 2 +
+   app_server_session 26 = 87 gross, 85 net new, 2
+   platform-blocked (windows pipe, macOS session lock),
+   checked name by name against COVERAGE.md,
+   DIFFERENTIAL_SCAN_VERDICTS.md, every prior census,
+   checks module and this registry, including parallel
+   round-10 lines in the shared tree (26 first-selected
+   names dropped on B/D overlap, replaced by
+   app_server_session).  Lion four-way: A 23, B 41,
+   D 21 (format frozen, state/wording pinned, never
+   auto-accepted), C 2 skip-counted.  Dual caliber,
+   never mixed: A+B 64 versus D 21.  Pin/live: 85 pins,
+   live-wired 0, wiring debt 85.  Standalone registered
+   6,539, residual 868; parallel round-10 lines must
+   not sum standalone figures.  Fail-open first:
+   different login/viewer never reuses a room, download
+   credentials scoped to backend content, unsafe socket
+   parent rejected, missing network rules grant nothing,
+   stale sleep/cursor results rejected, side chats
+   never request daybreak.  Assertions not weakened.
+   ococ overlap registered only; no replacement.  Only
+   occx/lib/tui/ files changed; not pushed. *)
+let chatwidget_dot_ide_streaming_clusters =
+  [ { upstream_file =
+        "src/chatwidget/status_state.rs + src/daybreak_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "guardian aggregate; side chat never daybreak" };
+    { upstream_file = "src/dot dot/irc/transport/upload tests";
+      upstream_tests = 20; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "login/viewer room binding; scoped downloads" };
+    { upstream_file =
+        "src/ide_context ipc/windows_pipe + src/ide_context.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "primary socket first; unsafe parent rejected" };
+    { upstream_file =
+        "src/managed_worktree + session_lock + workspace_messages";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "namespace conflict; first non-empty headline" };
+    { upstream_file = "src/streaming fence/math/mod/preferences";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "possible closer canonical; drain clamps" };
+    { upstream_file = "src/system_sleep linux/macos tests";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "voice-only subscribe; stale result rejected" };
+    { upstream_file = "src/app_server_session remainder tests";
+      upstream_tests = 26; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "missing rules grant nothing; cursor rejects repeat" } ]
+
+let chatwidget_dot_ide_streaming_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_dot_ide_streaming_clusters
+
+let chatwidget_dot_ide_streaming_blocked_tests = 2
+let chatwidget_dot_ide_streaming_semantic_pins = 23 + 41
+let chatwidget_dot_ide_streaming_snapshot_frozen = 21
+let chatwidget_dot_ide_streaming_live_wired = 0
+let chatwidget_dot_ide_streaming_wiring_debt = 85
+
+let registered_total_after_chatwidget_dot_ide_streaming =
+  registered_total_after_support_round_nine
+  + chatwidget_dot_ide_streaming_mapped_tests
+
+let residual_after_chatwidget_dot_ide_streaming =
+  upstream_denominator
+  - registered_total_after_chatwidget_dot_ide_streaming
+
+let chatwidget_dot_ide_streaming_registry_pin =
+  chatwidget_dot_ide_streaming_mapped_tests = 85
+  && List.length chatwidget_dot_ide_streaming_clusters = 7
+  && chatwidget_dot_ide_streaming_blocked_tests = 2
+  && chatwidget_dot_ide_streaming_semantic_pins = 64
+  && chatwidget_dot_ide_streaming_snapshot_frozen = 21
+  && chatwidget_dot_ide_streaming_semantic_pins
+     + chatwidget_dot_ide_streaming_snapshot_frozen
+     = chatwidget_dot_ide_streaming_mapped_tests
+  && chatwidget_dot_ide_streaming_live_wired = 0
+  && chatwidget_dot_ide_streaming_wiring_debt = 85
+  && registered_total_after_chatwidget_dot_ide_streaming = 6_539
+  && residual_after_chatwidget_dot_ide_streaming = 868

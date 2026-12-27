@@ -851,7 +851,10 @@
   codex_unit_test_app_remainder_checks
   codex_widgets_analytics_ui_tree_misc_state
   codex_unit_test_widgets_analytics_ui_tree_misc_census
-  codex_unit_test_widgets_analytics_ui_tree_misc_checks))
+  codex_unit_test_widgets_analytics_ui_tree_misc_checks
+  codex_chatwidget_dot_ide_streaming_state
+  codex_unit_test_chatwidget_dot_ide_streaming_census
+  codex_unit_test_chatwidget_dot_ide_streaming_checks))
 
 (executable
  (name codex_tui_selftest)
