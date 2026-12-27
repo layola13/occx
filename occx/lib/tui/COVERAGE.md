@@ -12756,3 +12756,46 @@ files changed; not pushed.  selftest 5679 checks ok
 registry; dune build -j 2, separate build dir,
 isolated worktree; first build hit disk quota under
 parallel contention, rerun green).
+### Unit-test surface tui support round 7 line A (2026-12-27)
+
+App remaining cluster on the round-6 integrated base
+(registered 4,922, residual 2,485 of 7,407): dots
+reader 25 + dots directory 13 + dots reply 13 +
+provider 14 + startup_defaults 12 + model_defaults 10
+= 87 gross, all net new, checked by name against every
+prior census, the verdicts registry and COVERAGE;
+blocked 0. Lion four-way: A pure semantic 6, B mock IO
+59 (embedded app-server/account/fs harness), D snapshot
+golden 22 (format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0. Dual caliber,
+never mixed: A+B = 65 versus D = 22. Pin/live double
+count: 87 executable pins, live-wired 0. Registered
+5,009, residual 2,398 standalone; parallel round-7
+lines must not sum standalone figures.
+
+Executable pins: 87 in
+codex_unit_test_app_dots_provider_defaults_checks over
+new production state
+codex_app_dots_provider_defaults_state. Fail-open
+first: login change forgets visible and parked rooms
+and never restores the previous draft, queued dot sends
+recheck the account after waiting, deleted/hidden
+messages never reappear through paging/quotes/read
+targets, delayed confirmation clears only the original
+draft, provider fallback requires a missing pin plus a
+reliable non-blank default, only ambiguous or
+may-have-committed writes invalidate the catalog,
+startup read failure exits before thread creation, and
+default-save errors never leak private config contents.
+Assertions not weakened. Registered unwired gap: live
+app loop does not yet delegate to the new state module
+(live-wired 0); pins cover decision surfaces, not PTY
+frames. Journey criteria: empty/error states via
+404-recheck, discovery-warning, unsupported-list and
+startup-failure pins; overlay gate via replies/room/
+command-center escape-ownership pins. ococ overlap
+registered only; no replacement. Only occx/lib/tui/
+files changed; not pushed.
+selftest 5682 checks ok (5593 baseline + 87 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir, isolated worktree).

@@ -5750,4 +5750,15 @@ let () =
     Codex_unit_test_top_misc_terminal_theme_checks.all_pins;
   check "unit test verdicts top misc terminal theme registry"
     Codex_unit_test_verdicts.top_misc_terminal_theme_registry_pin;
+  check "unit app dots provider defaults census registry"
+    Codex_unit_test_app_dots_provider_defaults_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app dots provider defaults " ^ name) ok)
+    Codex_unit_test_app_dots_provider_defaults_checks
+    .all_pins;
+  check "unit test verdicts app dots provider defaults registry"
+    Codex_unit_test_verdicts
+    .app_dots_provider_defaults_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

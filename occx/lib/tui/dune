@@ -804,6 +804,9 @@
   codex_top_misc_terminal_theme_state
   codex_unit_test_top_misc_terminal_theme_census
   codex_unit_test_top_misc_terminal_theme_checks))
+  codex_app_dots_provider_defaults_state
+  codex_unit_test_app_dots_provider_defaults_census
+  codex_unit_test_app_dots_provider_defaults_checks))
 
 (executable
  (name codex_tui_selftest)

@@ -5080,3 +5080,73 @@ let top_misc_terminal_theme_registry_pin =
   && top_misc_terminal_theme_live_wired = 0
   && registered_total_after_top_misc_terminal_theme = 5_006
   && residual_after_top_misc_terminal_theme = 2_401
+(* ---- tui support round 7 line A (2026-12-27):
+   app remaining cluster on the round-6 integrated base
+   (registered 4,922, residual 2,485 of 7,407): dots
+   reader 25 + dots directory 13 + dots reply 13 +
+   provider 14 + startup_defaults 12 + model_defaults 10
+   = 87 gross, all net new, blocked 0.  Lion four-way:
+   A pure semantic 6, B mock IO 59, D snapshot golden 22
+   (format frozen, state/wording pinned, never
+   auto-accepted), C platform blocked 0.  Dual caliber,
+   never mixed: A+B = 65 versus D = 22.  Pin/live double
+   count: 87 executable pins, live-wired 0 (registered
+   unwired gap).  Standalone registered 5,009, residual
+   2,398; parallel round-7 lines must not sum standalone
+   figures. *)
+let app_dots_provider_defaults_clusters =
+  [ { upstream_file = "src/app/dots/reader_tests.rs";
+      upstream_tests = 25; verdict = Consistent;
+      occx_check = "unit app dots provider defaults";
+      note = "login forgets rooms; queued send rechecks" };
+    { upstream_file =
+        "src/app/dots/directory + reply tests";
+      upstream_tests = 26; verdict = Consistent;
+      occx_check = "unit app dots provider defaults";
+      note = "rotation survives; escape innermost first" };
+    { upstream_file = "src/app/provider_tests.rs";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit app dots provider defaults";
+      note = "fallback gate; ambiguous writes invalidate" };
+    { upstream_file =
+        "src/app/tests/startup_defaults_tests.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit app dots provider defaults";
+      note = "managed>explicit>server; fail before start" };
+    { upstream_file =
+        "src/app/tests/model_defaults_tests.rs";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit app dots provider defaults";
+      note = "session-only no write; speed fallback" } ]
+
+let app_dots_provider_defaults_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_dots_provider_defaults_clusters
+
+let app_dots_provider_defaults_blocked_tests = 0
+let app_dots_provider_defaults_semantic_pins = 6 + 59
+let app_dots_provider_defaults_snapshot_frozen = 22
+let app_dots_provider_defaults_live_wired = 0
+
+let registered_total_after_app_dots_provider_defaults =
+  registered_total_after_support_round_six
+  + app_dots_provider_defaults_mapped_tests
+  - app_dots_provider_defaults_blocked_tests
+
+let residual_after_app_dots_provider_defaults =
+  upstream_denominator
+  - registered_total_after_app_dots_provider_defaults
+
+let app_dots_provider_defaults_registry_pin =
+  app_dots_provider_defaults_mapped_tests = 87
+  && List.length app_dots_provider_defaults_clusters = 5
+  && app_dots_provider_defaults_blocked_tests = 0
+  && app_dots_provider_defaults_semantic_pins = 65
+  && app_dots_provider_defaults_snapshot_frozen = 22
+  && app_dots_provider_defaults_semantic_pins
+     + app_dots_provider_defaults_snapshot_frozen
+     = app_dots_provider_defaults_mapped_tests
+  && app_dots_provider_defaults_live_wired = 0
+  && registered_total_after_app_dots_provider_defaults
+     = 5_009
+  && residual_after_app_dots_provider_defaults = 2_398
