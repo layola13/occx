@@ -11128,3 +11128,40 @@ draft. Registered wiring gap: Codex_composer does
 not yet delegate its Vim edit-history transactions,
 slash argument popup or paste-burst tab handling to
 the new state modules.
+
+### Unit-test surface tui support round 2 line C chatwidget activity/rendering aux (2026-12-27)
+
+Protocol line supporting tui.  Chunk: tool_activity 8 +
+computer_activity 5 + dynamic_activity 3 +
+subagent_activity 3 + rendering 14 +
+completion_styling 6 + history_projection 7 +
+replay_render 3 + terminal_title 7 + program_status 2 +
+terminal_program_status 2 + list_spacing 1 +
+sparkle_submission 1 + compaction 6 + pets 6 +
+copy_export_picker 5 + worktree_picker 5 = 84 gross,
+all net new (each name checked against every
+codex_unit_test_*census*.ml and the verdicts registry;
+none previously mapped; already-done chatwidget
+subclusters avoided).  Lion four-way: A pure semantic
+39, B mock IO 8, D snapshot golden 37 (frozen format,
+state/wording pinned), C platform blocked 0.  Dual
+caliber, never mixed: A+B = 47 versus D = 37.
+Registered executable 2,605 -> 2,689, residual
+4,802 -> 4,718; no cross-track sums.  New production
+state machine codex_chatwidget_activity_rendering_aux_state
+with 84 executable pins, fail-open first (owning
+call/turn only, stale pet/worktree completions
+rejected, replay inert, failed/interrupted never
+success, terminal drain opens no queued question,
+current checkout protected).  Registered unwired gap:
+the new decision layer has no live chatwidget caller
+yet outside selftest; wiring is follow-up work, not
+fake-claimed.  No true difference found in reused
+production code this round (no prior executable
+surface for these decisions; assertions not
+weakened).  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 3303 checks ok (3217 baseline + 84 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir _build-s2-c).

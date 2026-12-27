@@ -2812,3 +2812,139 @@ let composer_edit_completion_registry_pin =
   && composer_edit_completion_blocked_tests = 1
   && registered_total_after_composer_edit_completion = 2_691
   && residual_after_composer_edit_completion = 4_716
+
+(* ---- tui support round 2 line C: chatwidget
+   activity/rendering aux (protocol line supporting
+   tui, 2026-12-27) ----
+   Census chunk = tool_activity 8 + computer_activity
+   5 + dynamic_activity 3 + subagent_activity 3 +
+   rendering 14 + completion_styling 6 +
+   history_projection 7 + replay_render 3 +
+   terminal_title 7 + program_status 2 +
+   terminal_program_status 2 + list_spacing 1 +
+   sparkle_submission 1 + compaction 6 + pets 6 +
+   copy_export_picker 5 + worktree_picker 5 = 84 gross,
+   all net new (逐名核对全部 census 与 verdicts, none
+   previously mapped), classified in
+   codex_unit_test_chatwidget_activity_rendering_aux_census:
+   pure semantic 39, mock IO 8, snapshot golden 37,
+   platform blocked 0.  Dual caliber, never mixed:
+   A+B semantic pins 47 versus D snapshot entries 37,
+   frozen format with state/wording pinned.  Census
+   alone does not reduce the residual.  Executable
+   pins: 84 in
+   codex_unit_test_chatwidget_activity_rendering_aux_checks,
+   fail-open first: progress/completion/recovery only
+   touch the owning call and turn, interruption stops
+   progress, stale pet/worktree completions never
+   replace the current surface, replay starts no live
+   side effects, failed/interrupted turns never report
+   success, terminal drain never opens a queued
+   question, current checkout protected from removal.
+   Registered executable 2,605 -> 2,689 (mapped 84,
+   blocked 0), residual 4,802 -> 4,718; no cross-track
+   sums.  New production state machine
+   codex_chatwidget_activity_rendering_aux_state.
+   Registered unwired gap: this decision layer is not
+   yet called from the live chatwidget render/activity
+   path (no caller outside selftest); wiring is a
+   follow-up, not fake-claimed.  No true difference
+   found in reused production code this round (no
+   prior executable surface for these decisions;
+   assertions not weakened).  ococ overlap registered
+   only. *)
+
+let chatwidget_activity_rendering_aux_clusters =
+  [ { upstream_file = "src/chatwidget/tests/tool_activity_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "owning call/turn only; interruption stops progress" };
+    { upstream_file = "src/chatwidget/tests/computer_activity_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "grouping boundaries; reasoning order" };
+    { upstream_file = "src/chatwidget/tests/dynamic_activity_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "retained across fallbacks; drain before interrupt" };
+    { upstream_file = "src/chatwidget/tests/subagent_activity_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "stream/answer preserved; no queued question" };
+    { upstream_file = "src/chatwidget/rendering_tests.rs";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "layout cache key; external writer notice" };
+    { upstream_file = "src/chatwidget/tests/completion_styling_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "failed/interrupted never success; replay inert" };
+    { upstream_file = "src/chatwidget/tests/history_projection.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "visualization gating; patch renders once" };
+    { upstream_file = "src/chatwidget/tests/replay_render_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "hidden cloud reply; reply separation" };
+    { upstream_file = "src/chatwidget/tests/terminal_title.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "action required gating; identity fallback" };
+    { upstream_file = "src/chatwidget/tests/program_status.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "replayed results not new" };
+    { upstream_file =
+        "src/chatwidget/tests/terminal_program_status.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "foreground detail only" };
+    { upstream_file = "src/chatwidget/tests/list_spacing_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "compact streaming, reflow on finish" };
+    { upstream_file =
+        "src/chatwidget/tests/sparkle_submission_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "sparkle consumed before rendering" };
+    { upstream_file = "src/chatwidget/tests/compaction_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "turn time preserved; history starts no timer" };
+    { upstream_file = "src/chatwidget/pets_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "stale completions rejected; policy reload hides" };
+    { upstream_file =
+        "src/chatwidget/tests/copy_export_picker_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "payload/draft preserved; no overwrite" };
+    { upstream_file = "src/chatwidget/tests/worktree_picker_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit chatwidget activity rendering aux";
+      note = "stale results ignored; current checkout protected" } ]
+
+let chatwidget_activity_rendering_aux_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_activity_rendering_aux_clusters
+
+let chatwidget_activity_rendering_aux_blocked_tests = 0
+
+let registered_total_after_chatwidget_activity_rendering_aux =
+  registered_total_after_support_integration
+  + chatwidget_activity_rendering_aux_mapped_tests
+  - chatwidget_activity_rendering_aux_blocked_tests
+
+let residual_after_chatwidget_activity_rendering_aux =
+  upstream_denominator
+  - registered_total_after_chatwidget_activity_rendering_aux
+
+let chatwidget_activity_rendering_aux_registry_pin =
+  chatwidget_activity_rendering_aux_mapped_tests = 84
+  && List.length chatwidget_activity_rendering_aux_clusters = 17
+  && chatwidget_activity_rendering_aux_blocked_tests = 0
+  && registered_total_after_chatwidget_activity_rendering_aux = 2_689
+  && residual_after_chatwidget_activity_rendering_aux = 4_718
