@@ -3763,5 +3763,9 @@ let () =
     (fun (name, ok) ->
       check ("unit exec server config args probe: " ^ name) ok)
     (Codex_cli_unit_exec_server_config_args_probes.probes ());
+  List.iter
+    (fun (name, ok) ->
+      check ("unit exec server auth probe: " ^ name) ok)
+    (Codex_cli_unit_exec_server_auth_probes.probes ());
   Printf.printf "selftest: %d checks, %d failures\n" !checks !failures;
   if !failures > 0 then exit 1

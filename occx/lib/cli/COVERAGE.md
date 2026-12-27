@@ -12854,3 +12854,81 @@ hide_env_values (upstream snapshot mutation).  selftest
 3,630 checks, 0 failures (dune -j 2, isolated build dir
 _build-ut21-cli + TMPDIR=~/workspace/.tmp-cache/ut21-cli).
 ococ overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 22: exec-server-cli auth + credential + telemetry (2026-12-27)
+
+Cli denominator 447 re-verified closed (447/447, remaining
+0, round 14), adjacent utils/cli 28/28 (round 15),
+websocket-auth 14/14 (round 18), execpolicy 38/38
+(rounds 19-20) and exec-server-cli config+args 20/38
+(round 21), separate calibers, never mixed, no
+cross-track sum.  This round pins the remaining 18
+exec-server-cli adjacent unit tests executably in
+codex_cli_unit_exec_server_auth_probes (resident in
+selftest, 175 cases with negative neighbours and
+parameter differentials): credential pipe waits for
+initial / rotation replaces / EOF clears, malformed
+rotations latch failure and clear the existing
+credential (wrong env, expired, newline token,
+malformed, empty line, oversized), EOF before a
+complete frame never authenticates, expiry rechecked
+per request, parser rejects unsupported schema without
+exposing input; telemetry parent disconnect still stops
+the executor after a signal-listener error; ChatGPT
+executor follows disk rotation, rejects account switch
+and recovers the original identity, does not reuse
+credentials after logout, rejects incomplete/empty
+bearer, rejects rotation with incomplete identity and
+changed user/workspace/fedramp policy, rejects
+same-owner agent identity, concurrent rotation checks
+identity before refresh (PAT, PAT outage, agent,
+kind-switch and ChatGPT modes, 32 callers, whoami once
+per token, exactly one OAuth refresh, wrong-identity
+file unchanged), refresh survives a cancelled caller
+(proactive, recovery, logout, replacement and timeout
+modes); SigV4 signs without changing payload/metadata
+(GET, POST JSON, POST zstd), invalid signing request
+is a permanent Build error, empty service rejected.
+Neighbours: exact 16 KiB frame accepted vs +1 too
+large, duplicate/missing/float/string-typed frame
+fields, expiry boundary, graphic-token neighbours,
+signal-ok graceful vs immediate-no-await vs run-error,
+profile preference and blank-profile fallback with
+trim/filter, signature differentials (body, region,
+service, method, query value change it; query order
+canonicalises), zstd frame magic/raw-block payload,
+30s resolution-timeout default.  Cumulative adjacent
+pinned: 38 of 38; remaining 0, exec-server-cli series
+closed.  Lion classes: A pure identity/frame/signing
+semantics; B real pipe/filesystem/thread fixtures with
+injected whoami/OAuth/AWS-loader transport (mock IO
+only); C/D none.  Skip count: 0, zero silent skips.
+Registered residuals, not hidden: whoami/OAuth/AWS
+credential-chain transports are injected callbacks
+(default fails closed, no network in this partition);
+the AuthManager subset is the auth.json file store
+(keyring/env/external-auth and agent-identity record
+validation stay with owning tracks); zstd preparation
+emits a valid raw-block frame, byte shape differs from
+a level-3 compressed frame; shutdown signals are
+SIGINT/SIGTERM handlers vs tokio ctrl_c/terminate.
+Deviations found and fixed (fail-open first): no real
+bodies existed for any of the 18 -- credential frames,
+telemetry shutdown, executor identity pinning and
+SigV4 signing were wording/plan tables only, so a
+wired caller had no frame validation or latched
+failure, no identity check before refresh, no
+unsettled-refresh quarantine, and no request signing
+at all.  Production now carries
+codex_cli_exec_server_auth_bodies (credential reader
+thread with upstream validation order, shutdown race
+with signal-arm disabling, reloading executor provider
+with detached resolution/semaphore/headers_valid and
+refresh persistence compare-and-swap on the
+refresh-token generation, allowed-mode pinning before
+PAT hydration, canonical-request SigV4 signing and
+prepared-body preservation).  selftest 3,805 checks,
+0 failures (dune -j 2, isolated build dir
+_build-ut22-cli + TMPDIR=~/workspace/.tmp-cache/
+ut22-cli).  ococ overlap: none found.  New-write
+share: 100%.
