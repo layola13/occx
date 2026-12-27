@@ -5972,4 +5972,11 @@ let () =
   check "support round eleven f exhaustion registry"
     Codex_unit_test_verdicts
     .support_round_eleven_f_exhaustion_registry_pin;
+  check "unit bottom pane gap census registry"
+    Codex_unit_test_bottom_pane_gap_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit bottom pane gap " ^ name) ok)
+    Codex_unit_test_bottom_pane_gap_checks.all_pins;
+  check "unit test verdicts bottom pane gap registry"
+    Codex_unit_test_verdicts.bottom_pane_gap_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

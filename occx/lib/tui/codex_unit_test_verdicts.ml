@@ -6754,3 +6754,80 @@ let support_round_eleven_f_exhaustion_registry_pin =
   && support_round_eleven_f_wiring_debt = 0
   && registered_total_after_support_round_ten = 6_912
   && residual_after_support_round_ten = 495
+(* ---- tui support round 11 line B: bottom_pane pin
+   gap + adjacent unregistered (2026-12-28).  Census:
+   bottom_pane 1,293/1,293 and pager* 32/32 already
+   name-registered somewhere in occx/lib/tui, no
+   src/popups* upstream, so strictly unregistered in
+   cluster = 0.  Claimed instead, documented: 41
+   bottom_pane names with no executable pin in any
+   *_checks module (elicitation form 23, composer
+   history 16, large paste 1, request-input resolved
+   1; resolved name occurs twice upstream) plus 29
+   truly unregistered adjacent names (reactive 2,
+   highlight 1, session logs 4, wrapping reuse 2,
+   manager dependency 1, suite 18, pets frames 1)
+   = 70.  Lion: A pure semantic 30, B mock IO 33,
+   D snapshot frozen 7 (state/wording pinned, never
+   auto-accepted), C platform blocked 0.  Dual
+   caliber A+B 63 versus D 7, never mixed.  Pin/live
+   70/0, wiring debt 70 (live loops do not yet
+   delegate to codex_bottom_pane_gap_state).
+   Standalone registered 6,982, residual 425;
+   parallel round-11 lines must not sum standalone
+   figures. *)
+let bottom_pane_gap_clusters =
+  [ { upstream_file = "src/bottom_pane/mcp_server_elicitation.rs";
+      upstream_tests = 23; verdict = Consistent;
+      occx_check = "unit bottom pane gap";
+      note = "stale batch and out-of-bounds fail closed" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer_history + search_batch";
+      upstream_tests = 16; verdict = Consistent;
+      occx_check = "unit bottom pane gap";
+      note = "dedup, mention gate, bounded retries" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer + request_user_input";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit bottom pane gap";
+      note = "paste numbering reuse; resolved dismiss" };
+    { upstream_file =
+        "src/reactive + render + session_logs + wrapping_reuse";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit bottom pane gap";
+      note = "superseded errors hidden; links not followed" };
+    { upstream_file = "tests suite adjacent + manager + pets frames";
+      upstream_tests = 20; verdict = Consistent;
+      occx_check = "unit bottom pane gap";
+      note = "daemon fallback embedded; trust gates task" } ]
+
+let bottom_pane_gap_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    bottom_pane_gap_clusters
+
+let bottom_pane_gap_blocked_tests = 0
+let bottom_pane_gap_semantic_pins = 30 + 33
+let bottom_pane_gap_snapshot_frozen = 7
+let bottom_pane_gap_live_wired = 0
+let bottom_pane_gap_wiring_debt = 70
+
+let registered_total_after_bottom_pane_gap =
+  registered_total_after_support_round_ten
+  + bottom_pane_gap_mapped_tests
+
+let residual_after_bottom_pane_gap =
+  upstream_denominator - registered_total_after_bottom_pane_gap
+
+let bottom_pane_gap_registry_pin =
+  bottom_pane_gap_mapped_tests = 70
+  && List.length bottom_pane_gap_clusters = 5
+  && bottom_pane_gap_blocked_tests = 0
+  && bottom_pane_gap_semantic_pins = 63
+  && bottom_pane_gap_snapshot_frozen = 7
+  && bottom_pane_gap_semantic_pins
+     + bottom_pane_gap_snapshot_frozen
+     = bottom_pane_gap_mapped_tests
+  && bottom_pane_gap_live_wired = 0
+  && bottom_pane_gap_wiring_debt = 70
+  && registered_total_after_bottom_pane_gap = 6_982
+  && residual_after_bottom_pane_gap = 425
