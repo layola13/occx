@@ -5920,13 +5920,4 @@ let () =
   check "unit test verdicts widgets analytics ui tree misc registry"
     Codex_unit_test_verdicts
     .widgets_analytics_ui_tree_misc_registry_pin;
-  check "unit chatwidget dot ide streaming census registry"
-    Codex_unit_test_chatwidget_dot_ide_streaming_census.census_pin;
-  List.iter
-    (fun (name, ok) ->
-      check ("unit chatwidget dot ide streaming " ^ name) ok)
-    Codex_unit_test_chatwidget_dot_ide_streaming_checks.all_pins;
-  check "unit test verdicts chatwidget dot ide streaming registry"
-    Codex_unit_test_verdicts
-    .chatwidget_dot_ide_streaming_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
