@@ -41712,6 +41712,248 @@ for line in sys.stdin:
      && any_dp {|"originUrl":"/srv/repos/repo.git"|} after
      && not (any_dp {|"daybreakEnabled":true|} after));
 
+
+  (* unit round 26: thread/attachment/* strict params decode
+     (required payload/identity, Option cursor/archived,
+     u32 limit; decode rejections leave state untouched). *)
+  let module AD =
+    Codex_appserver.Codex_appserver_unit_thread_attachment_decode_semantics
+  in
+  check
+    "unit attachment-decode blocked registry unchanged 14 = 13 \
+     windows + 1 macos"
+    (AD.blocked_count = 14 && AD.blocked_windows_count = 13
+    && AD.blocked_macos_count = 1
+    && AD.blocked_converted_this_round = 0
+    && List.length AD.transcribed_modules = 2
+    && AD.invalid_request_code = -32600);
+  check "unit attachment-decode pure valid arms"
+    ((match
+       AD.add_of_params
+         (parse_exn
+            {|{"threadId":"t","attachmentType":"note","identityKey":"k","payload":null,"unknown":1}|})
+     with
+     | Ok add ->
+         add.AD.add_payload = J.Null
+         && add.AD.add_attachment_type = "note"
+     | Error _ -> false)
+    && (match
+          AD.list_of_params
+            (parse_exn {|{"threadId":"t","cursor":null,"limit":0}|})
+        with
+        | Ok list -> list.AD.list_cursor = None && list.AD.list_limit = Some 0
+        | Error _ -> false)
+    && (match
+          AD.owner_list_of_params
+            (parse_exn
+               {|{"attachmentType":"note","identityKey":"k","archived":false,"limit":4294967295}|})
+        with
+        | Ok owner ->
+            owner.AD.owner_archived = Some false
+            && owner.AD.owner_limit = Some 4294967295
+        | Error _ -> false));
+  check "unit attachment-decode pure reject arms"
+    (AD.add_of_params
+       (parse_exn {|{"threadId":"t","attachmentType":"note","identityKey":"k"}|})
+     = Error "missing field `payload`"
+    && AD.add_of_params
+         (parse_exn
+            {|{"threadId":"t","attachmentType":7,"identityKey":"k","payload":{}}|})
+       = Error "invalid type for `attachmentType`: expected a string"
+    && AD.list_of_params (parse_exn {|{"threadId":"t","limit":-1}|})
+       = Error "invalid type for `limit`: expected u32"
+    && AD.list_of_params (parse_exn {|{"threadId":"t","limit":1.5}|})
+       = Error "invalid type for `limit`: expected u32"
+    && AD.list_of_params (parse_exn {|{"threadId":"t","limit":4294967296}|})
+       = Error "invalid type for `limit`: expected u32"
+    && AD.list_of_params (parse_exn {|{"threadId":"t","cursor":5}|})
+       = Error "invalid type for `cursor`: expected a string"
+    && AD.owner_list_of_params
+         (parse_exn
+            {|{"attachmentType":"note","identityKey":"k","archived":"false"}|})
+       = Error "invalid type for `archived`: expected a boolean"
+    && AD.remove_of_params (parse_exn {|[]|})
+       = Error "invalid type: expected struct params object");
+  let att_add id body = rpc_dp id "thread/attachment/add" body in
+  let att_list id body = rpc_dp id "thread/attachment/list" body in
+  check "thread/attachment/add valid payload creates and echoes"
+    (let lines =
+       att_add 78
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":"note26","identityKey":"k26","payload":{"v":26}}|}
+            tid_dp)
+     in
+     any_dp {|"outcome":"created"|} lines
+     && any_dp {|"payload":{"v":26}|} lines
+     && any_dp "thread/attachment/updated" lines);
+  check
+    "negative probe attachment/add missing payload rejects -32600, \
+     no null-payload row created"
+    (let lines =
+       att_add 79
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":"note26","identityKey":"k26b"}|}
+            tid_dp)
+     in
+     let after =
+       att_add 80
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":"note26","identityKey":"k26b","payload":null}|}
+            tid_dp)
+     in
+     any_dp {|"code":-32600|} lines
+     && any_dp "Invalid request: missing field `payload`" lines
+     && any_dp {|"outcome":"created"|} after
+     && any_dp {|"payload":null|} after);
+  check
+    "negative probe attachment/add wrong-typed identity rejects \
+     -32600 decode, not -32602 empty identity"
+    (let lines =
+       att_add 81
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":7,"identityKey":"k26c","payload":{}}|}
+            tid_dp)
+     in
+     let null_key =
+       att_add 82
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":"note26","identityKey":null,"payload":{}}|}
+            tid_dp)
+     in
+     any_dp {|"code":-32600|} lines
+     && any_dp "invalid type: integer `7`, expected a string" lines
+     && not (any_dp "must not be empty" lines)
+     && any_dp {|"code":-32600|} null_key
+     && any_dp "invalid type: unit value, expected a string" null_key);
+  check
+    "negative probe attachment/list bad limit/cursor reject \
+     instead of default page"
+    (let neg =
+       att_list 83
+         (Printf.sprintf {|{"threadId":"%s","limit":-1}|} tid_dp)
+     in
+     let str_limit =
+       att_list 84
+         (Printf.sprintf {|{"threadId":"%s","limit":"1"}|} tid_dp)
+     in
+     let num_cursor =
+       att_list 85
+         (Printf.sprintf {|{"threadId":"%s","cursor":5}|} tid_dp)
+     in
+     any_dp {|"code":-32600|} neg
+     && any_dp "invalid value: integer `-1`, expected u32" neg
+     && not (any_dp {|"data"|} neg)
+     && any_dp {|"code":-32600|} str_limit
+     && any_dp {|"code":-32600|} num_cursor
+     && any_dp "invalid type: integer `5`, expected a string"
+          num_cursor);
+  check
+    "negative probe attachmentOwner/list archived string rejects \
+     instead of widening, valid filters still scope"
+    (let bad =
+       rpc_dp 86 "thread/attachmentOwner/list"
+         {|{"attachmentType":"note26","identityKey":"k26","archived":"false"}|}
+     in
+     let non_archived =
+       rpc_dp 87 "thread/attachmentOwner/list"
+         {|{"attachmentType":"note26","identityKey":"k26","archived":false}|}
+     in
+     let archived =
+       rpc_dp 88 "thread/attachmentOwner/list"
+         {|{"attachmentType":"note26","identityKey":"k26","archived":true}|}
+     in
+     any_dp {|"code":-32600|} bad
+     && any_dp
+          {|invalid type: string \"false\", expected a boolean|} bad
+     && not (any_dp tid_dp bad)
+     && any_dp tid_dp non_archived
+     && not (any_dp tid_dp archived));
+  check
+    "negative probe attachment/remove missing/wrong-typed fields \
+     reject and keep the row"
+    (let missing =
+       rpc_dp 89 "thread/attachment/remove"
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":"note26"}|} tid_dp)
+     in
+     let wrong =
+       rpc_dp 90 "thread/attachment/remove"
+         {|{"threadId":7,"attachmentType":"note26","identityKey":"k26"}|}
+     in
+     let listed =
+       att_list 91 (Printf.sprintf {|{"threadId":"%s"}|} tid_dp)
+     in
+     any_dp {|"code":-32600|} missing
+     && any_dp "missing field `identityKey`" missing
+     && any_dp {|"code":-32600|} wrong
+     && any_dp {|"identityKey":"k26"|} listed);
+  check
+    "attachment/list limit and null cursor/limit valid arms, \
+     remove valid deletes with notification"
+    (let limited =
+       att_list 92
+         (Printf.sprintf {|{"threadId":"%s","limit":1}|} tid_dp)
+     in
+     let nulls =
+       att_list 93
+         (Printf.sprintf
+            {|{"threadId":"%s","cursor":null,"limit":null}|} tid_dp)
+     in
+     let removed =
+       rpc_dp 94 "thread/attachment/remove"
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":"note26","identityKey":"k26"}|}
+            tid_dp)
+     in
+     let after =
+       att_list 95 (Printf.sprintf {|{"threadId":"%s"}|} tid_dp)
+     in
+     any_dp {|"identityKey":"k26"|} limited
+     && any_dp {|"nextCursor":|} limited
+     && any_dp {|"identityKey":"k26b"|} nulls
+     && any_dp "thread/attachment/updated" removed
+     && any_dp {|"operation":"deleted"|} removed
+     && not (any_dp {|"identityKey":"k26"|} after)
+     && any_dp {|"identityKey":"k26b"|} after);
+  check
+    "negative probe attachment non-object params reject -32600      on add/list/remove/owner"
+    (let add = att_add 96 {|[]|} in
+     let list = att_list 97 {|"x"|} in
+     let remove = rpc_dp 98 "thread/attachment/remove" {|5|} in
+     let owner = rpc_dp 99 "thread/attachmentOwner/list" {|null|} in
+     any_dp {|"code":-32600|} add
+     && any_dp "expected struct ThreadAttachmentAddParams" add
+     && any_dp "expected struct ThreadAttachmentListParams" list
+     && any_dp "expected struct ThreadAttachmentRemoveParams" remove
+     && any_dp {|"code":-32600|} owner
+     && any_dp "missing field `params`" owner);
+  check
+    "negative probe attachment unicode-blank identity rejects      -32602, padded identity stored verbatim"
+    (let nbsp_type =
+       att_add 100
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":"\u00a0","identityKey":"k26u","payload":{}}|}
+            tid_dp)
+     in
+     let ideo_key =
+       att_add 101
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":"note26","identityKey":"\u3000","payload":{}}|}
+            tid_dp)
+     in
+     let padded =
+       att_add 102
+         (Printf.sprintf
+            {|{"threadId":"%s","attachmentType":" note26 ","identityKey":" k26u ","payload":{}}|}
+            tid_dp)
+     in
+     any_dp {|"code":-32602|} nbsp_type
+     && any_dp "attachmentType must not be empty" nbsp_type
+     && any_dp {|"code":-32602|} ideo_key
+     && any_dp "identityKey must not be empty" ideo_key
+     && any_dp {|"outcome":"created"|} padded
+     && any_dp {|"attachmentType":" note26 "|} padded
+     && any_dp {|"identityKey":" k26u "|} padded);
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

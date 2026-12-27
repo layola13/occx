@@ -10222,3 +10222,36 @@ one unrelated sigterm check flaked once and passed on rerun);
   frozen run showed the 6 frozen failures plus the known
   update-loop sigterm flake, which also appeared on the
   first fixed run and passed on rerun).
+
+## Unit-test round 26 (tui-support fourth round): thread/attachment/* strict decode + unicode-blank identity
+
+- Transcribed v2/thread_attachment.rs param structs and
+  message_processor deserialize rejection into
+  `codex_appserver_unit_thread_attachment_decode_semantics.ml`,
+  wired as the handler-level decode guard in
+  codex_processors.ml (add/list/remove/owner-list).
+  Lion four-class: pure semantic = decode decisions +
+  identity blankness; mock IO = in-process dispatch
+  probes; blocked = the 14 native census arms (13
+  windows / 1 macOS, re-audited per arm, 0 conversions);
+  implementation detail = exact serde error text beyond
+  the pinned wording.  ococ overlap: none, registered.
+- Frozen first: 12 new checks.  The generic typed-params
+  decoder already rejects malformed attachment params
+  on the wire with upstream serde wording (missing
+  payload, wrong-typed identity/limit/cursor/archived,
+  non-object params all -32600), so those arms are
+  pinned end-to-end, not re-fixed; the processors behind
+  it read params laxly and now decode strictly too.
+  One live deviation caught and fixed: identity
+  blankness used ASCII trim, so NBSP/ideographic-space
+  -only attachmentType/identityKey was accepted and
+  stored where upstream Rust Unicode trim rejects
+  -32602 must-not-be-empty; padded identities remain
+  stored verbatim.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1857 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/s4-appserver;
+  frozen run 1857 checks with the 1 unicode-blank failure).

@@ -2202,6 +2202,16 @@ module Native_wiring = Codex_appserver_native_arm_wiring_semantics
 module Attachment_wiring =
   Codex_appserver_thread_attachment_production_wiring_semantics
 
+(* Strict params decode (unit round 26): serde decode of
+   the v2/thread_attachment.rs structs runs before the
+   handler upstream, rejecting -32600 "Invalid request:
+   {err}" with no state moved. *)
+module Attachment_decode =
+  Codex_appserver_unit_thread_attachment_decode_semantics
+
+let attachment_decode_error id message =
+  invalid id ("Invalid request: " ^ message)
+
 (* ---- thread-section wiring layer (deepening round 69) ----
    threadSection/{list,create,update,delete} run the
    thread_sections.rs validation order (decision core in
@@ -2235,10 +2245,6 @@ let sync_section_members ctx (section : Store.section) =
       end)
     ctx.store.Store.threads
 
-let attachment_identity params =
-  ( Option.value (str_field params "attachmentType") ~default:"",
-    Option.value (str_field params "identityKey") ~default:"" )
-
 let attachment_matches attachment_type identity_key attachment =
   str_field attachment "attachmentType" = Some attachment_type
   && str_field attachment "identityKey" = Some identity_key
@@ -2265,24 +2271,25 @@ let attachment_updated_notification ctx ~thread_id ~attachment_type
    exists, existing row wins unchanged, 100 cap, response
    before the created broadcast *)
 let thread_attachment_add ctx id params =
-  let attachment_type, identity_key = attachment_identity params in
-  match
-    Attachment_wiring.validate_identity ~attachment_type ~identity_key
-  with
-  | Error message -> invalid_params id message
-  | Ok () -> (
-      let payload =
-        Option.value (J.find "payload" params) ~default:J.Null
-      in
+  match Attachment_decode.add_of_params params with
+  | Error message -> attachment_decode_error id message
+  | Ok decoded -> (
+      let attachment_type = decoded.Attachment_decode.add_attachment_type in
+      let identity_key = decoded.Attachment_decode.add_identity_key in
+      match
+        Attachment_wiring.validate_identity ~attachment_type
+          ~identity_key
+      with
+      | Error message -> invalid_params id message
+      | Ok () -> (
+          let payload = decoded.Attachment_decode.add_payload in
       match
         Attachment_wiring.validate_payload_bytes
           (String.length (J.to_string payload))
       with
       | Error message -> invalid_params id message
       | Ok () -> (
-          let thread_id =
-            Option.value (str_field params "threadId") ~default:""
-          in
+          let thread_id = decoded.Attachment_decode.add_thread_id in
           match thread_id_parse_error thread_id with
           | Some message -> invalid_params id message
           | None -> (
@@ -2337,23 +2344,25 @@ let thread_attachment_add ctx id params =
                       @ attachment_updated_notification ctx ~thread_id
                           ~attachment_type ~identity_key
                           ~attachment_id:(attachment_id_of attachment)
-                          ~operation:"created"))))
+                          ~operation:"created")))))
 
 (* list: thread-id parse, limit clamp, keyset cursor; the
    thread need not exist (empty page upstream) *)
 let thread_attachment_list ctx id params =
-  let thread_id =
-    Option.value (str_field params "threadId") ~default:""
-  in
-  match thread_id_parse_error thread_id with
-  | Some message -> invalid_params id message
-  | None -> (
-      let thread_id = normalized_thread_id thread_id in
-      let limit =
-        Attachment_wiring.clamp_limit (int_field params "limit")
-      in
-      let anchor =
-        match str_field params "cursor" with
+  match Attachment_decode.list_of_params params with
+  | Error message -> attachment_decode_error id message
+  | Ok decoded -> (
+      let thread_id = decoded.Attachment_decode.list_thread_id in
+      match thread_id_parse_error thread_id with
+      | Some message -> invalid_params id message
+      | None -> (
+          let thread_id = normalized_thread_id thread_id in
+          let limit =
+            Attachment_wiring.clamp_limit
+              decoded.Attachment_decode.list_limit
+          in
+          let anchor =
+            match decoded.Attachment_decode.list_cursor with
         | None -> Ok None
         | Some cursor ->
             Result.map Option.some
@@ -2394,27 +2403,33 @@ let thread_attachment_list ctx id params =
                    J.Array
                      (List.map (fun (_, _, a) -> a) page_rows) );
                  ("nextCursor", next_cursor);
-               ]))
+               ])))
 
 (* owner/list: identity, archived tri-state, threadId order,
    JSON cursor binding type/key/filter/anchor *)
 let thread_attachment_owner_list ctx id params =
-  let attachment_type, identity_key = attachment_identity params in
-  match
-    Attachment_wiring.validate_identity ~attachment_type ~identity_key
-  with
-  | Error message -> invalid_params id message
-  | Ok () -> (
-      let archived_filter =
-        match J.find "archived" params with
-        | Some (J.Bool archived) -> Some archived
-        | _ -> None
+  match Attachment_decode.owner_list_of_params params with
+  | Error message -> attachment_decode_error id message
+  | Ok decoded -> (
+      let attachment_type =
+        decoded.Attachment_decode.owner_attachment_type
       in
-      let limit =
-        Attachment_wiring.clamp_limit (int_field params "limit")
-      in
-      let anchor =
-        match str_field params "cursor" with
+      let identity_key = decoded.Attachment_decode.owner_identity_key in
+      match
+        Attachment_wiring.validate_identity ~attachment_type
+          ~identity_key
+      with
+      | Error message -> invalid_params id message
+      | Ok () -> (
+          let archived_filter =
+            decoded.Attachment_decode.owner_archived
+          in
+          let limit =
+            Attachment_wiring.clamp_limit
+              decoded.Attachment_decode.owner_limit
+          in
+          let anchor =
+            match decoded.Attachment_decode.owner_cursor with
         | None -> Ok None
         | Some cursor -> (
             match J.parse cursor with
@@ -2495,21 +2510,26 @@ let thread_attachment_owner_list ctx id params =
                             ])
                         page_rows) );
                  ("nextCursor", next_cursor);
-               ]))
+               ])))
 
 (* remove: identity, thread-id parse, thread exists, exact
    row only, idempotent when absent, response before the
    deleted broadcast *)
 let thread_attachment_remove ctx id params =
-  let attachment_type, identity_key = attachment_identity params in
-  match
-    Attachment_wiring.validate_identity ~attachment_type ~identity_key
-  with
-  | Error message -> invalid_params id message
-  | Ok () -> (
-      let thread_id =
-        Option.value (str_field params "threadId") ~default:""
+  match Attachment_decode.remove_of_params params with
+  | Error message -> attachment_decode_error id message
+  | Ok decoded -> (
+      let attachment_type =
+        decoded.Attachment_decode.remove_attachment_type
       in
+      let identity_key = decoded.Attachment_decode.remove_identity_key in
+      match
+        Attachment_wiring.validate_identity ~attachment_type
+          ~identity_key
+      with
+      | Error message -> invalid_params id message
+      | Ok () -> (
+          let thread_id = decoded.Attachment_decode.remove_thread_id in
       match thread_id_parse_error thread_id with
       | Some message -> invalid_params id message
       | None -> (
@@ -2538,7 +2558,7 @@ let thread_attachment_remove ctx id params =
                     attachment_updated_notification ctx ~thread_id
                       ~attachment_type ~identity_key
                       ~attachment_id:(attachment_id_of attachment)
-                      ~operation:"deleted")))
+                      ~operation:"deleted"))))
 
 let config_write_error id code message =
   [

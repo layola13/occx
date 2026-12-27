@@ -104,16 +104,52 @@ let default_list_limit = 25
 (* ---- identity validation (processor wording, -32602) ---- *)
 
 (* validate_attachment_identity runs before the thread-id
-   parse on add/remove/owner-list; trim uses Unicode
-   whitespace upstream, ASCII whitespace here. *)
+   parse on add/remove/owner-list.  Upstream trim is Rust
+   str::trim (Unicode White_Space property), so an
+   NBSP/ideographic-space-only identity is blank and
+   rejects; a padded identity is stored verbatim.  Unit
+   round 26 closes the ASCII-trim deviation. *)
+let is_unicode_whitespace cp =
+  (cp >= 0x09 && cp <= 0x0d)
+  || cp = 0x20 || cp = 0x85 || cp = 0xa0 || cp = 0x1680
+  || (cp >= 0x2000 && cp <= 0x200a)
+  || cp = 0x2028 || cp = 0x2029 || cp = 0x202f || cp = 0x205f
+  || cp = 0x3000
+
+let is_blank text =
+  let n = String.length text in
+  let rec go i =
+    if i >= n then true
+    else
+      let b = Char.code text.[i] in
+      let cp, width =
+        if b < 0x80 then (b, 1)
+        else if b >= 0xc2 && b <= 0xdf && i + 1 < n then
+          (((b land 0x1f) lsl 6)
+           lor (Char.code text.[i + 1] land 0x3f), 2)
+        else if b >= 0xe0 && b <= 0xef && i + 2 < n then
+          (((b land 0x0f) lsl 12)
+           lor ((Char.code text.[i + 1] land 0x3f) lsl 6)
+           lor (Char.code text.[i + 2] land 0x3f), 3)
+        else if b >= 0xf0 && b <= 0xf4 && i + 3 < n then
+          (((b land 0x07) lsl 18)
+           lor ((Char.code text.[i + 1] land 0x3f) lsl 12)
+           lor ((Char.code text.[i + 2] land 0x3f) lsl 6)
+           lor (Char.code text.[i + 3] land 0x3f), 4)
+        else (-1, 1)
+      in
+      is_unicode_whitespace cp && go (i + width)
+  in
+  go 0
+
 let validate_identity ~attachment_type ~identity_key =
-  if String.trim attachment_type = "" then
+  if is_blank attachment_type then
     Error "attachmentType must not be empty"
   else if String.length attachment_type > max_type_bytes then
     Error
       (Printf.sprintf "attachmentType must not exceed %d bytes"
          max_type_bytes)
-  else if String.trim identity_key = "" then
+  else if is_blank identity_key then
     Error "identityKey must not be empty"
   else if String.length identity_key > max_identity_key_bytes then
     Error
