@@ -181,6 +181,7 @@
   codex_appserver_unit_permissions_profile_gate_semantics
   codex_appserver_unit_disabled_plugin_ids_semantics
   codex_appserver_unit_thread_list_filter_value_semantics
+  codex_appserver_unit_git_origin_url_value_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

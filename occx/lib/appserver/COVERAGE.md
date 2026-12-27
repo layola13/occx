@@ -10175,3 +10175,50 @@ one unrelated sigterm check flaked once and passed on rerun);
   showed the 9 frozen failures; the known update-loop
   socket flake appeared on one rerun and passed on
   others).
+
+## Unit-test round 25 (tui-support third round): thread/metadata/update gitInfo originUrl value arms
+
+- Transcribed thread_metadata_update_response_inner guard
+  order (thread_processor.rs) and
+  SanitizedGitUrl::try_from (protocol/sanitized_git_url.rs)
+  into
+  `codex_appserver_unit_git_origin_url_value_semantics.ml`,
+  wired fail-closed in codex_processors.ml
+  thread/metadata/update.  Lion four-class: pure semantic
+  = guard decisions + sanitize projection; mock IO =
+  in-process dispatch probes; blocked = gix-url grammar
+  beyond the transcribed arms (outside shapes reject,
+  not fake-accepted), rollout-load legacy origin
+  discarding, and the 14 native census arms;
+  implementation detail = gix parse error text (upstream
+  collapses to one invalid-remote wording).  ococ
+  overlap: none, registered.
+- Frozen first: 11 new checks, 5 passed pre-fix (blocked
+  registry, pure sanitize/reject/order arms, https
+  credential strip, trim/clear/local path), 6 production
+  failures clustered fail-open (plus the known sigterm
+  flake): the production arm never rejected an origin --
+  malformed origins and helper ext:: command payloads
+  persisted verbatim with embedded secrets echoed on
+  thread reads, SCP alice@host:path kept its user,
+  ssh://git@host lost the conventional git user (and
+  ssh git:password dropped it too), and doubly-empty
+  sha+originUrl reported the sha arm instead of
+  upstream's originUrl-first order.  Fixed: gitInfo
+  at-least-one, originUrl normalize+sanitize rejecting
+  -32600 "gitInfo.originUrl must be a valid Git remote"
+  (helper whitespace payloads, malformed bracket/empty
+  host, password-in-SCP, bare whitespace tokens),
+  credentials stripped across https/ssh/file/helper/
+  SCP forms with only exact ssh git@ (no password)
+  preserved, then sha/branch normalize, all before the
+  store lookup/mutation so a rejected origin moves no
+  gitInfo/project/daybreak state.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1845 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/s3-appserver;
+  frozen run showed the 6 frozen failures plus the known
+  update-loop sigterm flake, which also appeared on the
+  first fixed run and passed on rerun).

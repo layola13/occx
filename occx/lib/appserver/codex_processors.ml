@@ -94,6 +94,8 @@ module List_cursor_wiring =
   Codex_appserver_unit_list_cursor_value_semantics
 module Thread_list_cursor_wiring =
   Codex_appserver_unit_thread_list_cursor_value_semantics
+module Git_origin_wiring =
+  Codex_appserver_unit_git_origin_url_value_semantics
 
 
 type command_session = {
@@ -4773,40 +4775,54 @@ let dispatch ctx id wire raw_params =
                   else
                     let git_field name =
                       match git_info with
-                      | Some (J.Object fields) ->
-                          List.assoc_opt name fields
-                      | _ -> None
+                      | Some (J.Object fields) -> (
+                          match List.assoc_opt name fields with
+                          | None -> Git_origin_wiring.Absent
+                          | Some J.Null -> Git_origin_wiring.Clear
+                          | Some (J.String value) ->
+                              Git_origin_wiring.Value value
+                          | Some _ -> Git_origin_wiring.Absent)
+                      | _ -> Git_origin_wiring.Absent
                     in
-                    let normalize name =
-                      match git_field name with
-                      | None -> Ok None
-                      | Some J.Null -> Ok (Some J.Null)
-                      | Some (J.String value) ->
-                          let value = String.trim value in
-                          if value = "" then
-                            Error
-                              (Printf.sprintf
-                                 "gitInfo.%s must not be empty" name)
-                          else Ok (Some (J.String value))
-                      | Some _ -> Ok None
+                    (* unit round 25: gitInfo at-least-one,
+                       originUrl normalize+sanitize (rejects
+                       malformed/helper-command origins and
+                       strips credentials, only ssh git@
+                       preserved), then sha, then branch --
+                       all before the store lookup/mutation,
+                       so a rejected origin moves nothing. *)
+                    let git_patch =
+                      match git_info with
+                      | None ->
+                          Ok
+                            {
+                              Git_origin_wiring.sha = None;
+                              branch = None;
+                              origin_url = None;
+                            }
+                      | Some _ ->
+                          Git_origin_wiring.validate_git_info
+                            ~sha:(git_field "sha")
+                            ~branch:(git_field "branch")
+                            ~origin_url:(git_field "originUrl")
                     in
-                    match
-                      ( normalize "sha", normalize "branch",
-                        normalize "originUrl" )
-                    with
-                    | Error message, _, _
-                    | _, Error message, _
-                    | _, _, Error message ->
-                        invalid id message
-                    | Ok sha, Ok branch, Ok origin_url ->
-                        if
-                          git_info <> None && sha = None
-                          && branch = None && origin_url = None
-                        then
-                          invalid id
-                            "gitInfo must include at least one field"
-                        else
-                          with_thread ctx id params (fun thread ->
+                    match git_patch with
+                    | Error message -> invalid id message
+                    | Ok patch ->
+                        let json_of_patch = function
+                          | None -> None
+                          | Some None -> Some J.Null
+                          | Some (Some value) -> Some (J.String value)
+                        in
+                        let sha = json_of_patch patch.Git_origin_wiring.sha in
+                        let branch =
+                          json_of_patch patch.Git_origin_wiring.branch
+                        in
+                        let origin_url =
+                          json_of_patch
+                            patch.Git_origin_wiring.origin_url
+                        in
+                        with_thread ctx id params (fun thread ->
                               if thread.Store.ephemeral then
                                 invalid id
                                   (Printf.sprintf
@@ -4834,16 +4850,6 @@ let dispatch ctx id wire raw_params =
                                             if k = key then (k, value)
                                             else (k, v))
                                           fields
-                                  in
-                                  let origin_url =
-                                    match origin_url with
-                                    | Some (J.String url) ->
-                                        Some
-                                          (J.String
-                                             (Codex_appserver_thread_turn_settings_metadata_semantics
-                                              .sanitize_git_origin_url
-                                                url))
-                                    | other -> other
                                   in
                                   let updated =
                                     set

@@ -41533,6 +41533,185 @@ for line in sys.stdin:
           (any_dp (Printf.sprintf {|"id":"%s"|} tid_dp) excluded_self)
      && any_dp (Printf.sprintf {|"id":"%s"|} tid_dp) plain);
 
+  (* unit round 25: thread/metadata/update gitInfo value arms
+     (originUrl sanitize/reject, credential stripping, guard
+     order; rejected origins leave stored state untouched). *)
+  let module GO =
+    Codex_appserver.Codex_appserver_unit_git_origin_url_value_semantics
+  in
+  check
+    "unit git-origin blocked registry unchanged 14 = 13 windows \
+     + 1 macos"
+    (GO.blocked_count = 14 && GO.blocked_windows_count = 13
+     && GO.blocked_macos_count = 1
+     && GO.blocked_converted_this_round = 0
+     && List.length GO.transcribed_modules = 2);
+  check "unit git-origin pure sanitize arms"
+    (GO.sanitize_origin_url
+       "https://alice:secret@github.com/org/repo.git"
+     = Ok "https://github.com/org/repo.git"
+     && GO.sanitize_origin_url "git@github.com:org/repo.git"
+        = Ok "git@github.com:org/repo.git"
+     && GO.sanitize_origin_url "alice@github.com:org/repo.git"
+        = Ok "github.com:org/repo.git"
+     && GO.sanitize_origin_url
+          "ssh://git:secret@github.com/org/repo.git"
+        = Ok "ssh://git@github.com/org/repo.git"
+     && GO.sanitize_origin_url "ssh://git@github.com/org/repo.git"
+        = Ok "ssh://git@github.com/org/repo.git"
+     && GO.sanitize_origin_url "https://git@github.com/org/repo.git"
+        = Ok "https://github.com/org/repo.git"
+     && GO.sanitize_origin_url
+          "hg::https://alice:secret@example.invalid/org/repo.git"
+        = Ok "hg::https://example.invalid/org/repo.git"
+     && GO.sanitize_origin_url
+          "file://alice:secret@localhost/repo.git"
+        = Ok "file://localhost/repo.git"
+     && GO.sanitize_origin_url
+          "https://alice:secret@example.invalid/org/a%2Fb.git"
+        = Ok "https://example.invalid/org/a%2Fb.git"
+     && GO.sanitize_origin_url "alice@[::1]:dir name/repo"
+        = Ok "[::1]:dir name/repo"
+     && GO.sanitize_origin_url "/srv/repos/repo.git"
+        = Ok "/srv/repos/repo.git");
+  check "unit git-origin pure reject + guard-order arms"
+    (GO.sanitize_origin_url
+       "ext::sshpass -p secret-token ssh alice@example.com \
+        git-upload-pack /repo"
+     = Error "invalid git remote URL"
+     && GO.sanitize_origin_url "https://alice:secret-token@[invalid"
+        = Error "invalid git remote URL"
+     && GO.sanitize_origin_url "https:///org/repo.git"
+        = Error "invalid git remote URL"
+     && GO.sanitize_origin_url
+          "alice:secret@github.com:org/repo.git"
+        = Error "invalid git remote URL"
+     && GO.sanitize_origin_url "not a url"
+        = Error "invalid git remote URL"
+     && GO.validate_git_info ~sha:GO.Absent ~branch:GO.Absent
+          ~origin_url:GO.Absent
+        = Error "gitInfo must include at least one field"
+     && GO.validate_git_info ~sha:(GO.Value " ")
+          ~branch:GO.Absent ~origin_url:(GO.Value " ")
+        = Error "gitInfo.originUrl must not be empty"
+     && GO.validate_git_info ~sha:GO.Clear ~branch:GO.Absent
+          ~origin_url:GO.Absent
+        = Ok
+            {
+              GO.sha = Some None;
+              branch = None;
+              origin_url = None;
+            });
+  let meta_go id git_info =
+    rpc_dp id "thread/metadata/update"
+      (Printf.sprintf {|{"threadId":"%s","gitInfo":%s}|} tid_dp
+         git_info)
+  in
+  check
+    "thread/metadata/update https credentials stripped, secret \
+     never echoes"
+    (let lines =
+       meta_go 60
+         {|{"originUrl":"https://alice:secret-token@github.com/org/repo.git"}|}
+     in
+     any_dp {|"originUrl":"https://github.com/org/repo.git"|} lines
+     && not (any_dp "secret-token" lines)
+     && not (any_dp "alice" lines));
+  check
+    "thread/metadata/update scp user stripped, git user preserved"
+    (let alice =
+       meta_go 61 {|{"originUrl":"alice@github.com:org/repo.git"}|}
+     in
+     let git =
+       meta_go 62 {|{"originUrl":"git@github.com:org/repo.git"}|}
+     in
+     any_dp {|"originUrl":"github.com:org/repo.git"|} alice
+     && any_dp {|"originUrl":"git@github.com:org/repo.git"|} git);
+  check
+    "thread/metadata/update ssh git password stripped, https git \
+     user stripped"
+    (let ssh =
+       meta_go 63
+         {|{"originUrl":"ssh://git:secret-token@github.com/org/repo.git"}|}
+     in
+     let https =
+       meta_go 64 {|{"originUrl":"https://git@github.com/org/repo.git"}|}
+     in
+     any_dp {|"originUrl":"ssh://git@github.com/org/repo.git"|} ssh
+     && not (any_dp "secret-token" ssh)
+     && any_dp {|"originUrl":"https://github.com/org/repo.git"|} https);
+  check
+    "negative probe metadata helper command payload rejects \
+     -32600, secret absent, stored origin unchanged"
+    (let lines =
+       meta_go 65
+         {|{"originUrl":"ext::sshpass -p secret-token ssh alice@example.com git-upload-pack /repo"}|}
+     in
+     let after = meta_go 66 {|{"sha":"abc123"}|} in
+     any_dp {|"code":-32600|} lines
+     && any_dp "gitInfo.originUrl must be a valid Git remote" lines
+     && not (any_dp "secret-token" lines)
+     && any_dp {|"originUrl":"https://github.com/org/repo.git"|} after
+     && not (any_dp "secret-token" after));
+  check
+    "negative probe metadata malformed/scp-password origins \
+     reject, stored origin unchanged"
+    (let malformed =
+       meta_go 67
+         {|{"originUrl":"https://alice:secret-token@[invalid"}|}
+     in
+     let scp_password =
+       meta_go 68 {|{"originUrl":"alice:secret@github.com:org/repo.git"}|}
+     in
+     let after = meta_go 69 {|{"branch":"main"}|} in
+     any_dp "gitInfo.originUrl must be a valid Git remote" malformed
+     && not (any_dp "secret-token" malformed)
+     && any_dp "gitInfo.originUrl must be a valid Git remote"
+          scp_password
+     && any_dp {|"originUrl":"https://github.com/org/repo.git"|} after);
+  check
+    "negative probe metadata gitInfo guard order: origin empty \
+     before sha empty, empty gitInfo at-least-one"
+    (let both_empty =
+       meta_go 70 {|{"sha":" ","originUrl":" "}|}
+     in
+     let empty = meta_go 71 {|{}|} in
+     any_dp "gitInfo.originUrl must not be empty" both_empty
+     && not (any_dp "gitInfo.sha must not be empty" both_empty)
+     && any_dp "gitInfo must include at least one field" empty);
+  check
+    "metadata origin trim + percent path preserved, null clears, \
+     local path accepted"
+    (let trimmed =
+       meta_go 72
+         {|{"originUrl":"  https://example.invalid/org/a%2Fb.git  "}|}
+     in
+     let cleared = meta_go 73 {|{"originUrl":null}|} in
+     let local = meta_go 74 {|{"originUrl":"/srv/repos/repo.git"}|} in
+     any_dp {|"originUrl":"https://example.invalid/org/a%2Fb.git"|} trimmed
+     && any_dp {|"originUrl":null|} cleared
+     && any_dp {|"originUrl":"/srv/repos/repo.git"|} local);
+  check
+    "negative probe metadata guard order: unknown project before \
+     origin, origin before unknown thread, no side effects"
+    (let bad_project =
+       rpc_dp 75 "thread/metadata/update"
+         (Printf.sprintf
+            {|{"threadId":"%s","projectId":"bogus-go","gitInfo":{"originUrl":"not a url"},"daybreakEnabled":true}|}
+            tid_dp)
+     in
+     let bad_thread =
+       rpc_dp 76 "thread/metadata/update"
+         {|{"threadId":"00000000-0000-4000-8000-000000000000","gitInfo":{"originUrl":"not a url"}}|}
+     in
+     let after = meta_go 77 {|{"sha":"def456"}|} in
+     any_dp "project not found: bogus-go" bad_project
+     && any_dp "gitInfo.originUrl must be a valid Git remote"
+          bad_thread
+     && not (any_dp "thread not found" bad_thread)
+     && any_dp {|"originUrl":"/srv/repos/repo.git"|} after
+     && not (any_dp {|"daybreakEnabled":true|} after));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
