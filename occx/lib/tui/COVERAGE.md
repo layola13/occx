@@ -12604,3 +12604,47 @@ selftest: 88 pins + census ok standalone (ocamlc);
 full dune selftest blocked in shared tree by disk quota
 and a parallel line E compile error outside this line,
 not weakened, not hidden; integration must rerun.
+
+### Unit-test surface tui support round 7 line B bottom_pane request_user_input (2026-12-27)
+
+Bottom_pane request-user-input cluster on the round-6
+integrated base (registered 4,922, residual 2,485 of
+7,407): request_user_input/mod.rs 77 + render_tests.rs 2
++ tests/long_question_tests.rs 10 = 89 gross, all net
+new, checked name by name against COVERAGE, every prior
+codex_unit_test_*census*.ml, checks modules and the
+verdicts registry (names occur only in the bottom_pane
+census/tail classification, never pinned); blocked 0.
+Lion four-way: A pure semantic 50, B mock IO 18
+(channel/timer/pane/paste harness), D snapshot golden 21
+(format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0. Dual caliber,
+never mixed: A+B semantic pins 68 versus D snapshot
+frozen 21; 68 + 21 = 89. Pin/live dual count: 89
+executable pins, live-wired 0. Registered 5,011,
+residual 2,396 standalone; parallel round-7 lines must
+not sum standalone figures.
+
+Executable pins: 89 in
+codex_unit_test_bottom_pane_request_input_checks over
+new production state
+codex_bottom_pane_request_input_state (FIFO queue,
+auto-resolution 60s hidden grace + 60s visible countdown
+with snooze/expiry/reset, commit rules, esc/tab/
+backspace focus transitions, footer tips, long-question
+paging, grapheme truncation). Fail-open first:
+highlighted or skipped options and uncommitted freeform
+drafts submit empty, esc/interrupt drops committed
+answers and queued requests, expiry emits only an empty
+answer, stale resolved requests emit nothing, number
+keys never steal composer text while typing or while a
+chord is pending, custom submit binding wins over
+paging/navigation. Registered unwired gap: live bottom
+pane does not yet delegate to the new state module;
+pins cover decision surfaces, not PTY frames. Journey
+criteria: empty/error states via unanswered/empty
+freeform/expiry pins; overlay gate via nonblocking-over-
+picker and chord-pending pins. ococ overlap registered
+only; no replacement. Only occx/lib/tui/ files changed;
+not pushed.
+selftest 6036 checks ok in shared tree (includes parallel round-7 lines; dune build -j 2, separate build dir).

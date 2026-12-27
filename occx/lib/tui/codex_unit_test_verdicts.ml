@@ -4890,3 +4890,78 @@ let transcript_search_copy_registry_pin =
   && registered_total_after_transcript_search_copy = 5_010
   && residual_after_transcript_search_copy = 2_397
 
+(* ---- tui support round 7 line B (2026-12-27):
+   bottom_pane request-user-input cluster on the round-6
+   integrated base (registered 4,922, residual 2,485 of
+   7,407): request_user_input/mod.rs 77 + render_tests 2
+   + long_question_tests 10 = 89 gross, all net new,
+   checked name by name against COVERAGE, every prior
+   census/checks module and this registry (names only in
+   bottom_pane census/tail classification).  Lion
+   four-way: A pure semantic 50, B mock IO 18
+   (channel/timer/pane/paste harness), D snapshot golden
+   21 (format frozen, state/wording pinned, never
+   auto-accepted), C platform blocked 0.  Dual caliber,
+   never mixed: A+B semantic pins 68 versus D snapshot
+   frozen 21; 68 + 21 = 89.  Pin/live dual count:
+   executable pins 89, live-loop delegation 0 (registered
+   unwired gap: live bottom pane does not yet delegate
+   to the new state module).  Registered 5,011, residual
+   2,396 standalone; parallel round-7 lines must not sum
+   standalone figures.  Fail-open first: highlighted or
+   skipped options and uncommitted freeform drafts submit
+   empty, esc/interrupt drops committed answers and
+   queued requests, auto-resolution expiry emits only an
+   empty answer, stale resolved requests emit nothing,
+   number keys never steal composer text while typing or
+   while a chord is pending.  New production state
+   codex_bottom_pane_request_input_state.  ococ overlap
+   registered only. *)
+
+let bottom_pane_request_input_clusters =
+  [ { upstream_file =
+        "src/bottom_pane/request_user_input/mod.rs";
+      upstream_tests = 77; verdict = Consistent;
+      occx_check = "unit bottom pane request input";
+      note = "fifo queue; interrupt drops queue; commit rules" };
+    { upstream_file =
+        "src/bottom_pane/request_user_input/render_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit bottom pane request input";
+      note = "halfwidth sound mark grapheme truncation" };
+    { upstream_file =
+        "src/bottom_pane/request_user_input/tests/long_question_tests.rs";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit bottom pane request input";
+      note = "paging keeps first line; custom submit wins" } ]
+
+let bottom_pane_request_input_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    bottom_pane_request_input_clusters
+
+let bottom_pane_request_input_blocked_tests = 0
+let bottom_pane_request_input_semantic_pins = 50 + 18
+let bottom_pane_request_input_snapshot_frozen = 21
+let bottom_pane_request_input_live_wired = 0
+
+let registered_total_after_bottom_pane_request_input =
+  registered_total_after_support_round_six
+  + bottom_pane_request_input_mapped_tests
+  - bottom_pane_request_input_blocked_tests
+
+let residual_after_bottom_pane_request_input =
+  upstream_denominator
+  - registered_total_after_bottom_pane_request_input
+
+let bottom_pane_request_input_registry_pin =
+  bottom_pane_request_input_mapped_tests = 89
+  && List.length bottom_pane_request_input_clusters = 3
+  && bottom_pane_request_input_blocked_tests = 0
+  && bottom_pane_request_input_semantic_pins = 68
+  && bottom_pane_request_input_snapshot_frozen = 21
+  && bottom_pane_request_input_semantic_pins
+     + bottom_pane_request_input_snapshot_frozen
+     = bottom_pane_request_input_mapped_tests
+  && bottom_pane_request_input_live_wired = 0
+  && registered_total_after_bottom_pane_request_input = 5_011
+  && residual_after_bottom_pane_request_input = 2_396

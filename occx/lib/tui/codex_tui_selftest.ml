@@ -5707,6 +5707,15 @@ let () =
   check "unit test verdicts support round six integration registry"
     Codex_unit_test_verdicts
     .support_round_six_integration_registry_pin;
+  check "unit bottom pane request input census registry"
+    Codex_unit_test_bottom_pane_request_input_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit bottom pane request input " ^ name) ok)
+    Codex_unit_test_bottom_pane_request_input_checks.all_pins;
+  check "unit test verdicts bottom pane request input registry"
+    Codex_unit_test_verdicts
+    .bottom_pane_request_input_registry_pin;
   check "unit markdown highlight live wrap census registry"
     Codex_unit_test_markdown_highlight_live_wrap_census.census_pin;
   List.iter

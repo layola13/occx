@@ -789,6 +789,9 @@
   codex_app_history_owned_state
   codex_unit_test_app_history_owned_census
   codex_unit_test_app_history_owned_checks
+  codex_bottom_pane_request_input_state
+  codex_unit_test_bottom_pane_request_input_census
+  codex_unit_test_bottom_pane_request_input_checks
   codex_markdown_highlight_live_wrap_state
   codex_unit_test_markdown_highlight_live_wrap_census
   codex_unit_test_markdown_highlight_live_wrap_checks
