@@ -11372,6 +11372,140 @@ Central verification: dune build -j 2 (separate build
 dir, TMPDIR in workspace) of occx/bin/main.exe plus
 tui/provider/appserver selftests; counts in the
 integration commit message.  Not pushed.
+### Unit-test surface tui support round 3 line C: history-cell main render (2026-12-27)
+
+Protocol line supporting tui. Cluster checked by name
+against COVERAGE, every prior census and verdicts:
+exec_cell proper was already claimed by support round 2
+line D and history_cell aux by support round 1 line D, so
+this line claims the unclaimed history_cell/tests.rs main
+render chunk, first 87 of 123 (notices, raw/source cells,
+plan/composite links, exec interaction/processes, session
+info/header, cyber/safety/error, mcp/web-search/update,
+coalesced reads, ran-command/stderr; remaining 36
+user/plan/reasoning/agent-markdown tests stay residual).
+Gross = net new 87 of 7,407. Lion four-way: A pure
+semantic 24, B mock IO 5 (config/home harness), D snapshot
+golden 58 (format frozen, state/wording pinned), C
+platform blocked 0 (windows-ignored yolo header arm runs
+on Linux). Dual caliber, never mixed: A+B semantic pins
+29 versus D snapshot entries 58. Registered executable
+3,117 -> 3,204, residual 4,290 -> 4,203; no cross-track
+sums.
+
+Executable pins: 87 in
+codex_unit_test_history_cell_main_render_checks against
+new production state codex_history_cell_main_render_state,
+fail-open first: external sandbox never counts as yolo,
+first session event commits only the header, disabled
+tooltips stay hidden, raw lines unprefixed and unstyled,
+failure details retained in transcript, URL-like tokens
+never split. True differences found in reused
+codex_history_cell_variants and fixed (assertions not
+weakened): interaction header/wait wording with full
+stdin retention (was truncated preview), /ps header and
+empty wording with 16-process cap (was 5), web-search
+empty detail drops the dangling for tail, update cell
+release-notes lines replace daemon lines, safety block
+body is the biological-research text (was conflated with
+cyber/Daybreak), session header blank/title/directory/
+permissions format. Registered unwired gap: live paint
+path does not yet delegate to the new state module.
+Journey criteria: empty/error states via empty /ps, empty
+agent, error-event and safety pins; overlay gate via
+preview truncation with transcript tail pins. ococ
+overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+
+### Unit-test surface tui support round 3 B: bottom_pane popup/preview/status (2026-12-27)
+
+Cli line supporting tui. The assigned bottom_pane
+list/selection/popup cluster was already claimed in
+support round 1 B (list_picker_selection, 102 gross), so
+this round took the adjacent unclaimed cluster:
+pending_input_preview 13 + async_questions/state_tests 25
++ mentions_v2/render_tests 6 + file_search_popup 2 +
+tests/actionable_banner_tests 6 + status_line_style 9 +
+status_line_tests 6 + effort_status_line_tests 8 +
+footer 4 + unified_exec_footer 3 + voice_strip_tests 4 =
+86 gross of 7,407. Checked name by name against
+COVERAGE, every codex_unit_test_*census*.ml, checks
+modules and the verdicts registry: all 86 names appear
+only in the bottom_pane census/tail classification
+(720 + 573) and were never pinned, so gross = net new =
+86, blocked 0 (no cfg windows/macos arm in these files).
+Lion four-way: A pure semantic 39, B mock IO 6
+(channel/palette/env/tempdir-search/layout-counter
+harness), D snapshot golden 41 (format frozen,
+state/wording pinned), C platform blocked 0. Dual
+caliber, never mixed: A+B semantic pins 45 versus D
+snapshot entries 41. Registered executable 3,117 ->
+3,203, residual 4,290 -> 4,204; no cross-track sums.
+
+Executable pins: 86 in
+codex_unit_test_bottom_pane_popup_preview_status_checks
+over new production state machine
+codex_bottom_pane_popup_preview_status_state, fail-open
+first: unpainted/clipped/task-hidden banner actions and
+clipped or unread question choices never submit, stale
+file-search results never replace the current query,
+handled questions never reopen, whitespace-only paste
+queues nothing, oversized question ids are not echoed,
+and hyperlink destinations stay complete while visible
+text clips. No true difference found in reused production
+code (no prior executable surface for these decisions;
+assertions not weakened). Registered unwired gap: the
+live bottom pane does not yet delegate painting to the
+new state module; pins cover decision surfaces, not PTY
+frames. Journey criteria: empty/error states via empty
+preview/footer/status, no-matches/loading popup and
+persistent-vs-dismissible banner pins; overlay gate via
+hidden/clipped banner and clipped-choice pins. ococ
+overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+
+### Unit-test surface tui support round 3 F-line keymap config resolution (2026-12-27)
+
+Top-level keymap cluster: every test in src/keymap.rs
+= 83 gross of 7,407. Onboarding (49) and
+keymap_setup/chords (81) were already claimed by
+earlier unit-test censuses, so F-line claims the
+adjacent unclaimed top-level keymap.rs semantic
+cluster; each name checked against every prior
+codex_unit_test_*census*.ml and the verdicts registry:
+0 already mapped, gross = net new 83. Lion four-way:
+A pure semantic 76, B mock IO 7 (TOML/JSON config and
+workspace-session harness mocked), D snapshot golden
+0, C platform blocked 0 whole tests (cfg(windows)
+AltGr and ctrl-alt permission sub-arms skip-counted,
+never fake-cleared; cfg(unix) suspend arms run on
+Linux). Dual caliber, never mixed: A+B semantic pins
+83 versus D 0. Standalone registered 3,117 -> 3,200,
+residual 4,290 -> 4,207 from the round-2 integrated
+base; parallel round-3 lines must not sum standalone
+figures. New production state machine
+codex_keymap_config_resolution_state (context ->
+global fallback -> defaults, canonical parsing,
+explicit unbinding, new-default yield/pruning,
+shadowing validation, reserved-key guards), 83
+executable pins, fail-open first: ambiguous keys
+error naming both actions, printable permission keys
+and Vim count digits reserved, fixed
+interrupt/paste/backtrack keys unshadowable, agents
+backspace reserved for task input. True differences
+found in reused production code and fixed in
+codex_keymap defaults (assertions not weakened):
+chat.skip_question was unbound (upstream ctrl-]),
+vim_normal.toggle_case and the whole vim_search
+context (forward/backward/next/previous) were
+missing. Registered unwired gap: live TUI dispatch
+does not yet delegate to the new resolution state;
+pins cover the decision surface, not PTY frames.
+Journey criteria: empty/error states via explicit
+unbinding, invalid-spec paths and conflict errors;
+overlay gate via approval/list shadowing pins. ococ
+overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
 
 ### Unit-test surface tui support round 3 E widgets/markdown/text (2026-12-27)
 
@@ -11491,47 +11625,3 @@ occx/lib/tui/ files changed; not pushed.
 selftest 3831 checks ok (3744 baseline + 85 pins + census
 + verdicts registry; dune build -j 2, separate build dir,
 isolated worktree).
-
-### Unit-test surface tui support round 3 F-line keymap config resolution (2026-12-27)
-
-Top-level keymap cluster: every test in src/keymap.rs
-= 83 gross of 7,407. Onboarding (49) and
-keymap_setup/chords (81) were already claimed by
-earlier unit-test censuses, so F-line claims the
-adjacent unclaimed top-level keymap.rs semantic
-cluster; each name checked against every prior
-codex_unit_test_*census*.ml and the verdicts registry:
-0 already mapped, gross = net new 83. Lion four-way:
-A pure semantic 76, B mock IO 7 (TOML/JSON config and
-workspace-session harness mocked), D snapshot golden
-0, C platform blocked 0 whole tests (cfg(windows)
-AltGr and ctrl-alt permission sub-arms skip-counted,
-never fake-cleared; cfg(unix) suspend arms run on
-Linux). Dual caliber, never mixed: A+B semantic pins
-83 versus D 0. Standalone registered 3,117 -> 3,200,
-residual 4,290 -> 4,207 from the round-2 integrated
-base; parallel round-3 lines must not sum standalone
-figures. New production state machine
-codex_keymap_config_resolution_state (context ->
-global fallback -> defaults, canonical parsing,
-explicit unbinding, new-default yield/pruning,
-shadowing validation, reserved-key guards), 83
-executable pins, fail-open first: ambiguous keys
-error naming both actions, printable permission keys
-and Vim count digits reserved, fixed
-interrupt/paste/backtrack keys unshadowable, agents
-backspace reserved for task input. True differences
-found in reused production code and fixed in
-codex_keymap defaults (assertions not weakened):
-chat.skip_question was unbound (upstream ctrl-]),
-vim_normal.toggle_case and the whole vim_search
-context (forward/backward/next/previous) were
-missing. Registered unwired gap: live TUI dispatch
-does not yet delegate to the new resolution state;
-pins cover the decision surface, not PTY frames.
-Journey criteria: empty/error states via explicit
-unbinding, invalid-spec paths and conflict errors;
-overlay gate via approval/list shadowing pins. ococ
-overlap registered only; no replacement. Only
-occx/lib/tui/ files changed; not pushed.
-

@@ -724,15 +724,21 @@
   codex_terminal_theme_statusline_render_state
   codex_unit_test_terminal_theme_statusline_census
   codex_unit_test_terminal_theme_statusline_checks
-  codex_widgets_markdown_text_state
-  codex_unit_test_widgets_markdown_text_census
-  codex_unit_test_widgets_markdown_text_checks
   codex_app_thread_session_routing_state
   codex_unit_test_app_thread_session_routing_census
   codex_unit_test_app_thread_session_routing_checks
   codex_keymap_config_resolution_state
   codex_unit_test_keymap_config_resolution_census
-  codex_unit_test_keymap_config_resolution_checks))
+  codex_unit_test_keymap_config_resolution_checks
+  codex_widgets_markdown_text_state
+  codex_unit_test_widgets_markdown_text_census
+  codex_unit_test_widgets_markdown_text_checks
+  codex_bottom_pane_popup_preview_status_state
+  codex_unit_test_bottom_pane_popup_preview_status_census
+  codex_unit_test_bottom_pane_popup_preview_status_checks
+  codex_history_cell_main_render_state
+  codex_unit_test_history_cell_main_render_census
+  codex_unit_test_history_cell_main_render_checks))
 
 (executable
  (name codex_tui_selftest)

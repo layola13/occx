@@ -5514,15 +5514,24 @@ let () =
   check "unit test verdicts support round two integration registry"
     Codex_unit_test_verdicts
     .support_round_two_integration_registry_pin;
-  check "unit widgets markdown text census registry"
-    Codex_unit_test_widgets_markdown_text_census.census_pin;
+  check "unit bottom pane popup preview status census registry"
+    Codex_unit_test_bottom_pane_popup_preview_status_census.census_pin;
   List.iter
     (fun (name, ok) ->
-      check ("unit widgets markdown text " ^ name) ok)
-    Codex_unit_test_widgets_markdown_text_checks.all_pins;
-  check "unit test verdicts widgets markdown text registry"
+      check ("unit bottom pane popup preview status " ^ name) ok)
+    Codex_unit_test_bottom_pane_popup_preview_status_checks.all_pins;
+  check "unit test verdicts bottom pane popup preview status registry"
     Codex_unit_test_verdicts
-    .widgets_markdown_text_registry_pin;
+    .bottom_pane_popup_preview_status_registry_pin;
+  check "unit history cell main render census registry"
+    Codex_unit_test_history_cell_main_render_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit history cell main render " ^ name) ok)
+    Codex_unit_test_history_cell_main_render_checks.all_pins;
+  check "unit test verdicts history cell main render registry"
+    Codex_unit_test_verdicts
+    .history_cell_main_render_registry_pin;
   check "unit app thread session routing census registry"
     Codex_unit_test_app_thread_session_routing_census.census_pin;
   List.iter
@@ -5541,4 +5550,13 @@ let () =
   check "unit test verdicts keymap config resolution registry"
     Codex_unit_test_verdicts
     .keymap_config_resolution_registry_pin;
+  check "unit widgets markdown text census registry"
+    Codex_unit_test_widgets_markdown_text_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit widgets markdown text " ^ name) ok)
+    Codex_unit_test_widgets_markdown_text_checks.all_pins;
+  check "unit test verdicts widgets markdown text registry"
+    Codex_unit_test_verdicts
+    .widgets_markdown_text_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

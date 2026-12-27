@@ -550,27 +550,35 @@ type unified_exec_interaction = {
 (* Empty stdin = waited; non-empty = sent input. *)
 let interaction_label c =
   match (c.command_display, c.stdin = "") with
-  | Some cmd, true -> "Waited for terminal: " ^ cmd
-  | None, true -> "Waited for terminal"
-  | Some cmd, false -> "Sent terminal input to " ^ cmd
-  | None, false -> "Sent terminal input"
+  | None, true -> "Waited for background terminal"
+  | Some cmd, _ ->
+      "Interacted with background terminal · " ^ cmd
+  | None, false -> "Interacted with background terminal"
 
+(* Detailed transcript retains every stdin line. *)
 let interaction_lines c =
-  [ "• " ^ interaction_label c ]
-  @
-  if c.stdin = "" then []
-  else [ "  ↳ " ^ Codex_text.truncate_to_width c.stdin 80 ]
+  if c.command_display = None && c.stdin = "" then
+    [ "• " ^ interaction_label c ]
+  else
+    ("↳ " ^ interaction_label c)
+    :: List.mapi
+         (fun i l -> (if i = 0 then "  └ " else "    ") ^ l)
+         (let lines = String.split_on_char '\n' c.stdin in
+          match List.rev lines with
+          | "" :: rest -> List.rev rest
+          | _ -> lines)
 
 type unified_exec_process = {
   proc_command : string;
   recent_chunks : string list;
 }
 
-let max_processes_shown = 5
+let max_processes_shown = 16
 
 let processes_lines procs =
-  let header = "• Background terminals" in
-  if procs = [] then [ header; "  └ (none running)" ]
+  let header = [ "/ps"; ""; "Background terminals"; "" ] in
+  if procs = [] then
+    header @ [ "  • No background terminals running." ]
   else
     let shown, rest =
       let rec take n = function
@@ -584,16 +592,19 @@ let processes_lines procs =
       take max_processes_shown procs
     in
     header
-    :: List.concat_map
+    @ List.concat_map
          (fun p ->
-           ("  └ " ^ p.proc_command)
-           :: List.map (fun ch -> "      " ^ ch) p.recent_chunks)
+           ("  • " ^ p.proc_command)
+           :: List.mapi
+                (fun i ch ->
+                  (if i = 0 then "    ↳ " else "      ") ^ ch)
+                p.recent_chunks)
          shown
     @
     if rest = [] then []
     else
       [
-        Printf.sprintf "    ... and %d more running"
+        Printf.sprintf "  • ... and %d more running"
           (List.length rest);
       ]
 
@@ -950,8 +961,9 @@ let update_available_lines u =
      | Some cmd -> "Run " ^ cmd ^ " to update."
      | None ->
          "See https://github.com/openai/codex for installation options.");
-    "Use /daemon to manage the local background server.";
-    "Updating may interrupt active or queued work.";
+    "";
+    "See full release notes:";
+    "https://github.com/openai/codex/releases/latest";
   ]
 
 type safety_block = {
@@ -966,13 +978,12 @@ let safety_access_block =
     title = "This content can't be shown";
     explanation = None;
     body =
-      "We take extra care with some cybersecurity requests.";
+      "We take extra caution with requests involving biological research and applications that could pose safety risks. Eligible researchers can apply for Trusted Access.";
     actions =
       [
-        ( "If you’re doing authorized security work, apply for Daybreak to get broader access.",
-          "" );
+        ( "Trusted Access",
+          "https://chatgpt.com/r/b749fb02595e04c3007a54375f3f4374" );
         ("Learn more", safety_access_block_learn_more_url);
-        ("Apply for Daybreak", "");
       ];
   }
 
@@ -1239,8 +1250,10 @@ let web_search_complete c = { c with completed = true }
 
 let web_search_lines c =
   let verb = if c.completed then "Searched" else "Searching" in
-  [ Printf.sprintf "• %s the web for %s" verb
-      (web_search_detail c.action c.query) ]
+  let detail = web_search_detail c.action c.query in
+  if detail = "" then [ "• " ^ verb ^ " the web" ]
+  else
+    [ Printf.sprintf "• %s the web for %s" verb detail ]
 
 (* ---- separators.rs ---- *)
 type completion_boundary = Deferred | Untimed | Timed
@@ -1312,15 +1325,9 @@ type session_header = {
 }
 
 let session_header_lines h =
-  [
-    codex_title h.version;
-    Printf.sprintf "model: %s%s" h.model
-      (match h.reasoning_effort with
-       | Some e -> "  " ^ e
-       | None -> "");
-    "directory: " ^ h.directory;
-  ]
-  @ if h.yolo_mode then [ "permissions: YOLO mode" ] else []
+  ignore (h.model, h.reasoning_effort);
+  [ ""; "  " ^ codex_title h.version; "     " ^ h.directory ]
+  @ if h.yolo_mode then [ "  permissions: YOLO mode" ] else []
 
 (* has_yolo_permissions: approval never + unrestricted
    filesystem (session.rs). *)

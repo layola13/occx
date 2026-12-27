@@ -3261,82 +3261,67 @@ let support_round_two_integration_registry_pin =
   && registered_total_after_support_round_two = 3_117
   && residual_after_support_round_two = 4_290
 
-(* ---- tui support round 3 E-line: widgets/markdown/
-   text (2026-12-27) ----
-   Census chunk = markdown 18 + markdown_stream 24 +
-   status_indicator_widget 12 + effects 2 + timer 2 +
-   transcript text 23 + text_tabs 5 = 86 gross,
-   classified in
-   codex_unit_test_widgets_markdown_text_census:
-   pure semantic 63, mock IO 9, snapshot golden 14,
-   platform blocked 0.  Checked by name against every
-   prior census, verdicts and COVERAGE: none of the
-   86 was registered before.  Dual caliber: A+B
-   semantic pins 72 and D snapshot entries 14
-   reported separately, never mixed; golden format
-   frozen, state/wording pinned.  Census alone does
-   not reduce the residual.  Executable pins: 86 in
-   codex_unit_test_widgets_markdown_text_checks,
-   fail-open first: directive-only quotes yield no
-   copy target, non-markdown/non-table fences never
-   unwrap, incomplete stream lines never commit, file
-   targets interactive only in the workspace, bidi
-   paint never reorders shell boundaries, padding and
-   gutters are not source text, partial fragments
-   never copy unseen source.  Registered executable
-   3,117 -> 3,203 (gross 86, blocked 0, net new 86),
-   residual 4,290 -> 4,204; no cross-track sums.
-   New production state machine
-   codex_widgets_markdown_text_state, reusing the
-   markdown fence surface.  Pin-freeze failures
-   root-fixed in production, assertions not weakened:
-   table column pitch, ordered renumbering per indent
-   level, trailing blank suppression, forced details
-   ellipsis, visible-plaintext trailing space, link
-   hit on a grapheme crossing the link boundary.
-   Registered unwired gap: the new decision surfaces
-   are not yet called from the live TUI paint path.
-   ococ overlap registered only. *)
+(* ---- tui support round 3 line C: history-cell main
+   render (protocol line supporting tui, 2026-12-27) ----
+   Census chunk = history_cell/tests.rs first 87 of 123
+   (notices through ran-cell stderr; remaining 36
+   user/plan/reasoning/agent-markdown tests stay
+   residual), classified in
+   codex_unit_test_history_cell_main_render_census: pure
+   semantic 24, mock IO 5, snapshot golden 58, platform
+   blocked 0.  Checked by name against all prior censuses
+   and verdicts: none mapped before (exec_cell claimed
+   round 2 D, history aux round 1 D), gross = net 87.
+   Dual caliber: A+B semantic pins 29 and D snapshot 58
+   reported separately, never mixed; golden frozen.
+   Executable pins: 87 in
+   codex_unit_test_history_cell_main_render_checks,
+   fail-open first: external sandbox never yolo, first
+   session event header only, disabled tooltips hidden,
+   raw unprefixed/unstyled, failure details retained.
+   Registered executable 3,117 -> 3,204 (mapped 87,
+   blocked 0), residual 4,290 -> 4,203; no cross-track
+   sums.  True differences fixed in reused
+   codex_history_cell_variants (assertions not weakened):
+   interaction header/wait wording and full stdin
+   retention, /ps header/empty wording and 16-process
+   cap (was 5), web-search empty detail drops the for
+   tail, update cell drops daemon lines for release
+   notes, safety block body is the biological-research
+   text (was cyber/Daybreak), session header format.
+   New production state
+   codex_history_cell_main_render_state.  Registered
+   unwired gap: live paint path does not yet delegate
+   to the new state module.  ococ overlap registered
+   only. *)
 
-let widgets_markdown_text_clusters =
-  [ { upstream_file = "src/markdown.rs";
-      upstream_tests = 18; verdict = Consistent;
-      occx_check = "unit widgets markdown text";
-      note = "copy targets; fence unwrap fail closed" };
-    { upstream_file = "src/markdown_stream.rs";
-      upstream_tests = 24; verdict = Consistent;
-      occx_check = "unit widgets markdown text";
-      note = "newline-gated commit; streamed equals full" };
-    { upstream_file = "src/status_indicator_widget.rs + effects/timer";
-      upstream_tests = 16; verdict = Consistent;
-      occx_check = "unit widgets markdown text";
-      note = "timer/shimmer/hook reflow; details ellipsis" };
-    { upstream_file = "src/transcript_view/text_tests.rs + text_tabs_tests.rs";
-      upstream_tests = 28; verdict = Consistent;
-      occx_check = "unit widgets markdown text";
-      note = "source-backed copy; tabs; rtl boundaries" } ]
+let history_cell_main_render_clusters =
+  [ { upstream_file = "src/history_cell/tests.rs (first 87)";
+      upstream_tests = 87; verdict = Consistent;
+      occx_check = "unit history cell main render";
+      note = "raw unprefixed; external never yolo" } ]
 
-let widgets_markdown_text_mapped_tests =
+let history_cell_main_render_mapped_tests =
   List.fold_left (fun acc c -> acc + c.upstream_tests) 0
-    widgets_markdown_text_clusters
+    history_cell_main_render_clusters
 
-let widgets_markdown_text_blocked_tests = 0
+let history_cell_main_render_blocked_tests = 0
 
-let registered_total_after_widgets_markdown_text =
+let registered_total_after_history_cell_main_render =
   registered_total_after_support_round_two
-  + widgets_markdown_text_mapped_tests
-  - widgets_markdown_text_blocked_tests
+  + history_cell_main_render_mapped_tests
+  - history_cell_main_render_blocked_tests
 
-let residual_after_widgets_markdown_text =
+let residual_after_history_cell_main_render =
   upstream_denominator
-  - registered_total_after_widgets_markdown_text
+  - registered_total_after_history_cell_main_render
 
-let widgets_markdown_text_registry_pin =
-  widgets_markdown_text_mapped_tests = 86
-  && List.length widgets_markdown_text_clusters = 4
-  && widgets_markdown_text_blocked_tests = 0
-  && registered_total_after_widgets_markdown_text = 3_203
-  && residual_after_widgets_markdown_text = 4_204
+let history_cell_main_render_registry_pin =
+  history_cell_main_render_mapped_tests = 87
+  && List.length history_cell_main_render_clusters = 1
+  && history_cell_main_render_blocked_tests = 0
+  && registered_total_after_history_cell_main_render = 3_204
+  && residual_after_history_cell_main_render = 4_203
 
 (* ---- tui support round 3 line D: app thread/session/
    routing (tools line supporting tui, 2026-12-27) ----
@@ -3450,6 +3435,107 @@ let app_thread_session_routing_registry_pin =
   && registered_total_after_app_thread_session_routing = 3_202
   && residual_after_app_thread_session_routing = 4_205
 
+(* ---- tui support round three B: bottom_pane popup/
+   preview/status small views (cli line supporting tui,
+   2026-12-27) ---- The assigned list/selection/popup
+   cluster was already claimed in support round one B
+   (list_picker_selection 102), so this is the adjacent
+   unclaimed cluster: pending_input_preview 13 +
+   async_questions/state_tests 25 + mentions_v2/render 6 +
+   file_search_popup 2 + actionable_banner_tests 6 +
+   status_line_style 9 + status_line_tests 6 +
+   effort_status_line_tests 8 + footer 4 +
+   unified_exec_footer 3 + voice_strip_tests 4 = 86 gross,
+   checked name by name against every prior census, checks
+   module and this file (names only in the bottom_pane
+   census/tail classification), net new 86, blocked 0.
+   Dual caliber, never mixed: A+B semantic pins 45
+   (A 39 + B 6) versus D snapshot entries 41 (golden format
+   frozen, state/wording pinned).  Executable pins: 86 in
+   codex_unit_test_bottom_pane_popup_preview_status_checks
+   over new production state
+   codex_bottom_pane_popup_preview_status_state, fail-open
+   first: unpainted/clipped/task-hidden banner actions and
+   clipped/unread question choices never submit, stale
+   file-search results never replace the query, handled
+   questions never reopen, whitespace paste queues nothing,
+   hyperlink destinations stay complete while text clips.
+   Registered executable 3,117 -> 3,203 (mapped 86,
+   blocked 0), residual 4,290 -> 4,204; no cross-track
+   sums.  No true difference found in reused production
+   code (no prior executable surface for these decisions;
+   assertions not weakened).  Registered unwired gap: the
+   live bottom pane does not yet delegate painting to the
+   new state module.  ococ overlap registered only. *)
+
+let bottom_pane_popup_preview_status_clusters =
+  [ { upstream_file = "src/bottom_pane/pending_input_preview.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "steers above queued; url dest complete" };
+    { upstream_file = "src/bottom_pane/async_questions/state_tests.rs";
+      upstream_tests = 25; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "clipped/unread never submits; no reopen" };
+    { upstream_file = "src/bottom_pane/mentions_v2/render_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "selection window; parent path room" };
+    { upstream_file = "src/bottom_pane/file_search_popup.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "first page only; stale ignored" };
+    { upstream_file = "src/bottom_pane/tests/actionable_banner_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "hidden/clipped keys stay composer" };
+    { upstream_file = "src/bottom_pane/status_line_style.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "accent fallback; soften; limited depth" };
+    { upstream_file = "src/bottom_pane/status_line_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "link cells clip; reflow; geometry cache" };
+    { upstream_file = "src/bottom_pane/effort_status_line_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "outgoing/label/refreshed order" };
+    { upstream_file = "src/bottom_pane/footer.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "voice red; mode indicator kept" };
+    { upstream_file = "src/bottom_pane/unified_exec_footer.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "summary grammar; empty height zero" };
+    { upstream_file = "src/bottom_pane/voice_strip_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit bottom pane popup preview status";
+      note = "capture indicators; waveform order" } ]
+
+let bottom_pane_popup_preview_status_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    bottom_pane_popup_preview_status_clusters
+
+let bottom_pane_popup_preview_status_blocked_tests = 0
+
+let registered_total_after_bottom_pane_popup_preview_status =
+  registered_total_after_support_round_two
+  + bottom_pane_popup_preview_status_mapped_tests
+  - bottom_pane_popup_preview_status_blocked_tests
+
+let residual_after_bottom_pane_popup_preview_status =
+  upstream_denominator
+  - registered_total_after_bottom_pane_popup_preview_status
+
+let bottom_pane_popup_preview_status_registry_pin =
+  bottom_pane_popup_preview_status_mapped_tests = 86
+  && List.length bottom_pane_popup_preview_status_clusters = 11
+  && bottom_pane_popup_preview_status_blocked_tests = 0
+  && registered_total_after_bottom_pane_popup_preview_status = 3_203
+  && residual_after_bottom_pane_popup_preview_status = 4_204
+
 (* ---- tui support round 3 F-line (2026-12-27):
    top-level keymap.rs cluster = 83 gross, 0 blocked,
    net new 83 (onboarding and keymap_setup/chords
@@ -3501,3 +3587,79 @@ let keymap_config_resolution_registry_pin =
   && registered_total_after_keymap_config_resolution = 3_200
   && residual_after_keymap_config_resolution = 4_207
 
+(* ---- tui support round 3 E-line: widgets/markdown/
+   text (2026-12-27) ----
+   Census chunk = markdown 18 + markdown_stream 24 +
+   status_indicator_widget 12 + effects 2 + timer 2 +
+   transcript text 23 + text_tabs 5 = 86 gross,
+   classified in
+   codex_unit_test_widgets_markdown_text_census:
+   pure semantic 63, mock IO 9, snapshot golden 14,
+   platform blocked 0.  Checked by name against every
+   prior census, verdicts and COVERAGE: none of the
+   86 was registered before.  Dual caliber: A+B
+   semantic pins 72 and D snapshot entries 14
+   reported separately, never mixed; golden format
+   frozen, state/wording pinned.  Census alone does
+   not reduce the residual.  Executable pins: 86 in
+   codex_unit_test_widgets_markdown_text_checks,
+   fail-open first: directive-only quotes yield no
+   copy target, non-markdown/non-table fences never
+   unwrap, incomplete stream lines never commit, file
+   targets interactive only in the workspace, bidi
+   paint never reorders shell boundaries, padding and
+   gutters are not source text, partial fragments
+   never copy unseen source.  Registered executable
+   3,117 -> 3,203 (gross 86, blocked 0, net new 86),
+   residual 4,290 -> 4,204; no cross-track sums.
+   New production state machine
+   codex_widgets_markdown_text_state, reusing the
+   markdown fence surface.  Pin-freeze failures
+   root-fixed in production, assertions not weakened:
+   table column pitch, ordered renumbering per indent
+   level, trailing blank suppression, forced details
+   ellipsis, visible-plaintext trailing space, link
+   hit on a grapheme crossing the link boundary.
+   Registered unwired gap: the new decision surfaces
+   are not yet called from the live TUI paint path.
+   ococ overlap registered only. *)
+
+let widgets_markdown_text_clusters =
+  [ { upstream_file = "src/markdown.rs";
+      upstream_tests = 18; verdict = Consistent;
+      occx_check = "unit widgets markdown text";
+      note = "copy targets; fence unwrap fail closed" };
+    { upstream_file = "src/markdown_stream.rs";
+      upstream_tests = 24; verdict = Consistent;
+      occx_check = "unit widgets markdown text";
+      note = "newline-gated commit; streamed equals full" };
+    { upstream_file = "src/status_indicator_widget.rs + effects/timer";
+      upstream_tests = 16; verdict = Consistent;
+      occx_check = "unit widgets markdown text";
+      note = "timer/shimmer/hook reflow; details ellipsis" };
+    { upstream_file = "src/transcript_view/text_tests.rs + text_tabs_tests.rs";
+      upstream_tests = 28; verdict = Consistent;
+      occx_check = "unit widgets markdown text";
+      note = "source-backed copy; tabs; rtl boundaries" } ]
+
+let widgets_markdown_text_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    widgets_markdown_text_clusters
+
+let widgets_markdown_text_blocked_tests = 0
+
+let registered_total_after_widgets_markdown_text =
+  registered_total_after_support_round_two
+  + widgets_markdown_text_mapped_tests
+  - widgets_markdown_text_blocked_tests
+
+let residual_after_widgets_markdown_text =
+  upstream_denominator
+  - registered_total_after_widgets_markdown_text
+
+let widgets_markdown_text_registry_pin =
+  widgets_markdown_text_mapped_tests = 86
+  && List.length widgets_markdown_text_clusters = 4
+  && widgets_markdown_text_blocked_tests = 0
+  && registered_total_after_widgets_markdown_text = 3_203
+  && residual_after_widgets_markdown_text = 4_204
