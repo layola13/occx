@@ -2596,3 +2596,52 @@ let analytics_sidebar_dots_registry_pin =
   && registered_total_after_analytics_sidebar_dots = 2_169
   && residual_after_analytics_sidebar_dots = 5_238
 
+
+(* ---- tui support round integration (2026-12-27) ----
+   Six parallel support lines A-F integrated on the
+   round-22 base (registered 2,078 / residual 5,329 of
+   7,407).  Gross mapped 82 + 102 + 87 + 86 + 91 + 94
+   = 542; deductions: B prior-registered 14 and A
+   platform-blocked 1 (cfg(windows) disconnect arm,
+   skip-counted, never fake-cleared), so net new
+   registered = 527, registered total 2,605, residual
+   4,802.  No upstream file is claimed by two support
+   lines; B/F overlaps with earlier passes are already
+   netted in their mapped counts.  Dual caliber, never
+   mixed: A+B semantic pins 384 (A 51 + B 61 + C 61 +
+   D 51 + E 66 + F 94) reported separately from D
+   snapshot-golden entries 149 plus B render-frame 8
+   (frozen format, state/wording pinned); C blocked
+   count = 1.  384 + 149 + 8 + 1 = 542 gross. *)
+
+let support_integration_gross_mapped =
+  app_backend_reconnect_exit_mapped_tests
+  + list_picker_selection_mapped_tests
+  + chatwidget_goal_model_usage_mapped_tests
+  + history_transcript_aux_mapped_tests
+  + analytics_sidebar_dots_mapped_tests
+  + top_level_text_mapped_tests
+
+let support_integration_net_registered =
+  support_integration_gross_mapped
+  - list_picker_selection_prior_tests
+  - app_backend_reconnect_exit_blocked_tests
+  - list_picker_selection_blocked_tests
+  - chatwidget_goal_model_usage_blocked_tests
+  - history_transcript_aux_blocked_tests
+  - analytics_sidebar_dots_blocked_tests
+  - top_level_text_blocked_tests
+
+let registered_total_after_support_integration =
+  registered_total_after_approval_elicitation_link
+  + support_integration_net_registered
+
+let residual_after_support_integration =
+  upstream_denominator
+  - registered_total_after_support_integration
+
+let support_integration_registry_pin =
+  support_integration_gross_mapped = 542
+  && support_integration_net_registered = 527
+  && registered_total_after_support_integration = 2_605
+  && residual_after_support_integration = 4_802

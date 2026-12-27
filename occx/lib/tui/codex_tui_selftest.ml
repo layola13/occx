@@ -5460,3 +5460,6 @@ let () =
   check "unit test verdicts analytics sidebar dots registry"
     Codex_unit_test_verdicts
     .analytics_sidebar_dots_registry_pin;
+  check "unit test verdicts support integration registry"
+    Codex_unit_test_verdicts.support_integration_registry_pin;
+  Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

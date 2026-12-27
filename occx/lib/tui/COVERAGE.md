@@ -11001,3 +11001,43 @@ selftest 2755 checks ok (2662 baseline + 91 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir).
 
+
+### Unit-test surface tui support round integration summary (2026-12-27)
+
+Six parallel support lines integrated on the round-22
+base (registered 2,078, residual 5,329, denominator
+7,407): A app backend reconnect/exit 82, B list
+picker selection 102 gross (88 net new, 14 already
+registered in the fourth expansion), C chatwidget
+goal/model/permission/usage 87, D history/transcript
+aux 86, E analytics/sidebar/dots 91, F top-level text
+94.  Gross mapped 542; net new registered 527 after
+the B prior-registered 14 and the single A
+platform-blocked arm (cfg(windows) disconnect,
+skip-counted, not fake-cleared).  Registered total
+2,605, residual 4,802.  (An earlier expectation of
+2,606/4,801 double-counted that blocked arm; the A
+line registry arithmetic already deducts it.)  No
+upstream file is claimed by two support lines; B and
+F overlaps with earlier passes are netted inside
+their mapped counts.  Each line's standalone
+registered-after figure in the verdicts file is
+computed from the shared 2,078 base and must not be
+summed; the integrated total is pinned by
+support_integration_registry_pin.
+
+Dual caliber, never mixed: A+B semantic pins 384
+(A 51, B 61, C 61, D 51, E 66, F 94) versus D
+snapshot-golden entries 149 plus B render-frame 8,
+frozen format with state/wording pinned; C blocked
+count 1.  384 + 149 + 8 + 1 = 542 gross mapped.
+
+F checks initialisation hang allegation (raised in
+the C section above) does not reproduce at the
+integrated head: the full tui selftest terminates
+green under timeout (see integration commit), so no
+root fix was needed and no assertion was weakened.
+Central verification: dune build -j 2 (separate build
+dir, TMPDIR in workspace) of occx/bin/main.exe plus
+tui/provider/appserver selftests; counts in the
+integration commit message.  Not pushed.
