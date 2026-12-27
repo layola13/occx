@@ -464,23 +464,16 @@ let process_spawn_of_params params =
   | _, _, _, _, _, _, _, _, _, Error message ->
       Error message
 
-(* process_exec_processor.rs order: empty command, empty
-   handle, size-requires-tty, timeout sign.  Duplicate
-   active handles reject at registration. *)
+(* process_exec_processor.rs order (unit round 29):
+   empty command and empty handle invalid_request,
+   size-requires-tty, timeout sign and zero size dims
+   invalid_params, in that order.  Duplicate active
+   handles reject at registration, after every guard. *)
 let validate_process_spawn (input : process_spawn) =
-  if input.spawn_command = [] then Error "command must not be empty"
-  else if input.process_handle = "" then
-    Error "processHandle must not be empty"
-  else if input.spawn_size <> None && not input.spawn_tty then
-    Error "process/spawn size requires tty: true"
-  else
-    match input.spawn_timeout_ms with
-    | Some (Some timeout) when timeout < 0 ->
-        Error
-          (Printf.sprintf
-             "process/spawn timeoutMs must be non-negative, got %d"
-             timeout)
-    | _ -> Ok ()
+  Codex_appserver_unit_process_spawn_guard_value_semantics.spawn_guard
+    ~command:input.spawn_command
+    ~process_handle:input.process_handle ~tty:input.spawn_tty
+    ~size:input.spawn_size ~timeout_ms:input.spawn_timeout_ms
 
 let duplicate_handle_error handle =
   Printf.sprintf "duplicate active process handle: %s"
@@ -504,9 +497,14 @@ let process_write_of_params params =
   with
   | Ok write_process_handle, Ok delta_base64, Ok process_close_stdin
     -> (
-      if delta_base64 = None && not process_close_stdin then
-        Error "process/writeStdin requires deltaBase64 or closeStdin"
-      else
+      (* unit round 29: presence guard before decode/lookup *)
+      match
+        Codex_appserver_unit_process_spawn_guard_value_semantics
+        .write_stdin_guard ~has_delta:(delta_base64 <> None)
+          ~close_stdin:process_close_stdin
+      with
+      | Error (_, message) -> Error message
+      | Ok () ->
         match delta_base64 with
         | None ->
             Ok
@@ -537,10 +535,14 @@ let process_resize_of_params params =
     ( required_string params "processHandle",
       required_size_of_params params )
   with
-  | Ok handle, Ok (rows, cols) ->
-      if rows = 0 || cols = 0 then
-        Error "process size rows and cols must be greater than 0"
-      else Ok (handle, (rows, cols))
+  | Ok handle, Ok (rows, cols) -> (
+      (* unit round 29: terminal_size_from_protocol *)
+      match
+        Codex_appserver_unit_process_spawn_guard_value_semantics
+        .terminal_size ~rows ~cols
+      with
+      | Ok dims -> Ok (handle, dims)
+      | Error (_, message) -> Error message)
   | Error message, _ | _, Error message -> Error message
 
 (* Env merge: overrides over the inherited environment, a

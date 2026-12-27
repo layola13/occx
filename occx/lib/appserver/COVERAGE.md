@@ -10343,3 +10343,50 @@ one unrelated sigterm check flaked once and passed on rerun);
   known flakes; the sigterm flake recurred on three fixed
   reruns and passed, with the attachment/list flake once,
   before the green run).
+
+## Unit-test round 29 (tui-support seventh round): process/spawn guard order + codes
+
+- Transcribed process_exec_processor.rs process_spawn
+  guard order (empty command -32600, empty
+  processHandle -32600, size-without-tty -32602,
+  negative timeoutMs -32602, zero size dims -32602 via
+  terminal_size_from_protocol, duplicate handle only
+  at registration, spawn failure -32603 releasing the
+  handle) plus writeStdin presence/base64 and
+  resizePty size guards before handle lookup into
+  `codex_appserver_unit_process_spawn_guard_value_semantics.ml`,
+  wired fail-closed in the command/process production
+  wiring (spawn validate, write presence, resize size)
+  and the spawn dispatch code.  Lion four-class: pure
+  semantic = guard order + per-arm codes/wording;
+  mock IO = in-process dispatch probes (rejections
+  register no handle, duplicate only after every
+  guard, retry after spawn failure); blocked = the 14
+  native census arms, plus registered-not-faked
+  require_local_environment (no production state
+  surface) and timeout/output-cap runtime arms;
+  implementation detail = none beyond pinned wording.
+  ococ overlap: none, registered.
+- Frozen first: 11 new checks, 6 passed pre-fix
+  (blocked registry, pure decisions, empty
+  command/handle order, write/resize pre-lookup,
+  spawn-failure release), 5 production failures
+  clustered fail-open/wrong-code (plus the known
+  attachment/list id-order flake): size-requires-tty
+  and negative timeoutMs carried -32600 instead of
+  -32602 (duplicate-handle probe caught the same code
+  collapse), and a tty size with zero rows or cols
+  was accepted and registered where upstream rejects
+  -32602 before registration.  Fixed: shared spawn
+  guard with per-arm codes in upstream order, zero
+  dims rejected with no handle registered.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1889 checks, 0 failures (dune -j 2,
+  build-dir under ~/workspace/.tmp-cache/s7-appserver;
+  frozen run 1889 checks with the 5 production
+  failures plus the attachment/list flake; fixed
+  reruns hit the known update-loop sigterm and
+  attachment/list flakes and a shared-tree disk-quota
+  episode before the green run with TMPDIR in /tmp).

@@ -1823,8 +1823,12 @@ let command_dispatch ctx id wire params =
       match Command_process_wiring.process_spawn_of_params params with
       | Error message -> invalid id message
       | Ok input -> (
+          (* unit round 29: guard order with per-arm codes
+             (empty command/handle -32600, size/timeout/dims
+             -32602) before duplicate registration *)
           match Command_process_wiring.validate_process_spawn input with
-          | Error message -> invalid id message
+          | Error (code, message) ->
+              [ respond_error id (R.make_error code message) ]
           | Ok () ->
               let handle = input.Command_process_wiring.process_handle in
               if Hashtbl.mem ctx.processes handle then

@@ -42417,6 +42417,219 @@ for line in sys.stdin:
      && any_dp "External auth is active." setup
      && any_dp "External auth is active." gcp
      && not (Sys.file_exists (Filename.concat home28 "auth.json")));
+  (* unit-test round 29 (tui-support seventh round):
+     process/spawn guard order + codes, writeStdin/
+     resizePty pre-lookup guards (process_exec_
+     processor.rs).  Frozen first: size-requires-tty and
+     negative timeoutMs carried -32600 instead of
+     -32602, and a tty size with zero rows/cols was
+     accepted and registered. *)
+  let module PG =
+    Codex_appserver
+    .Codex_appserver_unit_process_spawn_guard_value_semantics
+  in
+  check "round29 blocked registry unchanged 14 = 13 windows + 1 macos"
+    (PG.blocked_count = 14 && PG.blocked_windows_count = 13
+     && PG.blocked_macos_count = 1
+     && PG.blocked_converted_this_round = 0
+     && List.length PG.transcribed_modules = 3);
+  check "round29 pure spawn guard order and codes"
+    (PG.spawn_guard ~command:[] ~process_handle:"" ~tty:false
+       ~size:(Some (0, 80)) ~timeout_ms:(Some (Some (-1)))
+     = Error (-32600, "command must not be empty")
+     && PG.spawn_guard ~command:[ "cat" ] ~process_handle:""
+          ~tty:false ~size:(Some (0, 80))
+          ~timeout_ms:(Some (Some (-1)))
+        = Error (-32600, "processHandle must not be empty")
+     && PG.spawn_guard ~command:[ "cat" ] ~process_handle:"h29"
+          ~tty:false ~size:(Some (0, 80))
+          ~timeout_ms:(Some (Some (-1)))
+        = Error
+            (-32602, "process/spawn size requires tty: true")
+     && PG.spawn_guard ~command:[ "cat" ] ~process_handle:"h29"
+          ~tty:true ~size:(Some (0, 80))
+          ~timeout_ms:(Some (Some (-5)))
+        = Error
+            ( -32602,
+              "process/spawn timeoutMs must be non-negative, got -5" )
+     && PG.spawn_guard ~command:[ "cat" ] ~process_handle:"h29"
+          ~tty:true ~size:(Some (0, 80)) ~timeout_ms:None
+        = Error
+            ( -32602,
+              "process size rows and cols must be greater than 0" )
+     && PG.spawn_guard ~command:[ "cat" ] ~process_handle:"h29"
+          ~tty:true ~size:(Some (24, 0))
+          ~timeout_ms:(Some None)
+        = Error
+            ( -32602,
+              "process size rows and cols must be greater than 0" )
+     && PG.spawn_guard ~command:[ "cat" ] ~process_handle:"h29"
+          ~tty:true ~size:(Some (24, 80))
+          ~timeout_ms:(Some (Some 0))
+        = Ok ()
+     && PG.write_stdin_guard ~has_delta:false ~close_stdin:false
+        = Error
+            ( -32602,
+              "process/writeStdin requires deltaBase64 or closeStdin" )
+     && PG.write_stdin_guard ~has_delta:false ~close_stdin:true
+        = Ok ()
+     && PG.terminal_size ~rows:24 ~cols:80 = Ok (24, 80));
+  check
+    "negative probe process/spawn empty command rejects -32600 \
+     before handle/size/timeout guards"
+    (let reply =
+       rpc_dp 221 "process/spawn"
+         {|{"command":[],"processHandle":"","cwd":"/tmp","size":{"rows":0,"cols":80},"timeoutMs":-1}|}
+     in
+     any_dp {|"code":-32600|} reply
+     && any_dp "command must not be empty" reply
+     && not (any_dp "processHandle must not be empty" reply)
+     && not (any_dp "size requires tty" reply));
+  check
+    "negative probe process/spawn empty handle rejects -32600 \
+     before size/timeout guards"
+    (let reply =
+       rpc_dp 222 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"","cwd":"/tmp","size":{"rows":0,"cols":80},"timeoutMs":-1}|}
+     in
+     any_dp {|"code":-32600|} reply
+     && any_dp "processHandle must not be empty" reply
+     && not (any_dp "size requires tty" reply)
+     && not (any_dp "timeoutMs" reply));
+  check
+    "negative probe process/spawn size without tty rejects \
+     -32602 before timeout/dims guards"
+    (let reply =
+       rpc_dp 223 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"proc29a","cwd":"/tmp","size":{"rows":0,"cols":80},"timeoutMs":-1}|}
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp "process/spawn size requires tty: true" reply
+     && not (any_dp "timeoutMs" reply)
+     && not (any_dp "rows and cols" reply));
+  check
+    "negative probe process/spawn negative timeoutMs rejects \
+     -32602 before size dims guard"
+    (let reply =
+       rpc_dp 224 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"proc29b","cwd":"/tmp","tty":true,"size":{"rows":0,"cols":80},"timeoutMs":-5}|}
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp
+          "process/spawn timeoutMs must be non-negative, got -5"
+          reply
+     && not (any_dp "rows and cols" reply));
+  check
+    "negative probe process/spawn tty size rows zero rejects \
+     -32602 and registers no handle"
+    (let reply =
+       rpc_dp 225 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"proc29rows","cwd":"/tmp","tty":true,"size":{"rows":0,"cols":80}}|}
+     in
+     let kill =
+       rpc_dp 226 "process/kill" {|{"processHandle":"proc29rows"}|}
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp "process size rows and cols must be greater than 0"
+          reply
+     && any_dp "no active process for process handle" kill);
+  check
+    "negative probe process/spawn tty size cols zero rejects \
+     -32602 and registers no handle"
+    (let reply =
+       rpc_dp 227 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"proc29cols","cwd":"/tmp","tty":true,"size":{"rows":24,"cols":0}}|}
+     in
+     let kill =
+       rpc_dp 228 "process/kill" {|{"processHandle":"proc29cols"}|}
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp "process size rows and cols must be greater than 0"
+          reply
+     && any_dp "no active process for process handle" kill);
+  check
+    "negative probe process/spawn duplicate handle rejects only \
+     after every guard, original stays killable"
+    (let started =
+       rpc_dp 229 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"proc29dup","cwd":"/tmp","streamStdin":true}|}
+     in
+     let guarded =
+       rpc_dp 230 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"proc29dup","cwd":"/tmp","timeoutMs":-1}|}
+     in
+     let duplicate =
+       rpc_dp 231 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"proc29dup","cwd":"/tmp"}|}
+     in
+     let kill =
+       rpc_dp 232 "process/kill" {|{"processHandle":"proc29dup"}|}
+     in
+     any_dp {|"result":{}|} started
+     && any_dp {|"code":-32602|} guarded
+     && any_dp "timeoutMs must be non-negative" guarded
+     && not (any_dp "duplicate active" guarded)
+     && any_dp {|"code":-32600|} duplicate
+     && any_dp
+          {|duplicate active process handle: \"proc29dup\"|}
+          duplicate
+     && any_dp {|"result":{}|} kill);
+  check
+    "negative probe process writeStdin/resizePty guards reject \
+     -32602 before handle lookup, unknown handle -32600"
+    (let no_delta =
+       rpc_dp 233 "process/writeStdin"
+         {|{"processHandle":"proc29none"}|}
+     in
+     let bad_b64 =
+       rpc_dp 234 "process/writeStdin"
+         {|{"processHandle":"proc29none","deltaBase64":"!!!"}|}
+     in
+     let resize_zero =
+       rpc_dp 235 "process/resizePty"
+         {|{"processHandle":"proc29none","size":{"rows":0,"cols":80}}|}
+     in
+     let resize_unknown =
+       rpc_dp 236 "process/resizePty"
+         {|{"processHandle":"proc29none","size":{"rows":24,"cols":80}}|}
+     in
+     let kill_empty =
+       rpc_dp 237 "process/kill" {|{"processHandle":""}|}
+     in
+     any_dp {|"code":-32602|} no_delta
+     && any_dp
+          "process/writeStdin requires deltaBase64 or closeStdin"
+          no_delta
+     && any_dp {|"code":-32602|} bad_b64
+     && any_dp "invalid deltaBase64" bad_b64
+     && not (any_dp "no active" bad_b64)
+     && any_dp {|"code":-32602|} resize_zero
+     && any_dp "process size rows and cols must be greater than 0"
+          resize_zero
+     && not (any_dp "no active" resize_zero)
+     && any_dp {|"code":-32600|} resize_unknown
+     && any_dp "no active process for process handle" resize_unknown
+     && any_dp {|"code":-32600|} kill_empty
+     && any_dp {|no active process for process handle \"\"|}
+          kill_empty);
+  check
+    "negative probe process/spawn failure rejects -32603 and \
+     releases the handle for retry"
+    (let failed =
+       rpc_dp 238 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"proc29retry","cwd":"/nonexistent-proc29-dir"}|}
+     in
+     let retried =
+       rpc_dp 239 "process/spawn"
+         {|{"command":["/bin/cat"],"processHandle":"proc29retry","cwd":"/tmp","streamStdin":true}|}
+     in
+     let kill =
+       rpc_dp 240 "process/kill" {|{"processHandle":"proc29retry"}|}
+     in
+     any_dp {|"code":-32603|} failed
+     && any_dp "failed to spawn process:" failed
+     && any_dp {|"result":{}|} retried
+     && any_dp {|"result":{}|} kill);
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
