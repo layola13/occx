@@ -11668,3 +11668,30 @@ build dir, isolated worktree). First pin run froze one
 failure (idle usage refresh re-polled after completion),
 root-fixed in production: maybe_request only fires while
 a wanted value is missing, turn-end settlement forces.
+
+### Unit-test surface tui support round 3 integration summary (2026-12-27)
+
+Six parallel support lines integrated on the round-2
+base (registered 3,117, residual 4,290, denominator
+7,407): A chatwidget turn/session 87, B bottom_pane
+popup/preview/status 86, C history-cell main render
+87, D app thread/session/routing 85, E widgets/
+markdown/text 86, F keymap config resolution 83.
+Gross mapped 514, all net new, blocked 0 whole-test
+(platform sub-arms skip-counted inside lines, not
+fake-cleared).  Registered total 3,631, residual
+3,776.  Each line standalone registered-after figure
+is computed from the shared 3,117 base and must not
+be summed; the integrated total is this summary.
+
+Dual caliber, never mixed: A+B semantic pins 371
+(A 61, B 45, C 29, D 81, E 72, F 83) versus D
+snapshot-golden entries 143, frozen format with
+state/wording pinned.  371 + 143 = 514 gross.
+Provider (round 25, +40, remaining 174) and
+appserver (round 25, gitInfo originUrl fail-closed,
+blocked 14 unchanged) integrated in the same stack.
+Central verification: dune build -j 2 of
+occx/bin/main.exe plus tui/provider/appserver
+selftests; counts in the integration commit message.
+Not pushed.
