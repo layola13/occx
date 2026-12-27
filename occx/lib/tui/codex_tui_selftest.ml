@@ -5961,4 +5961,9 @@ let () =
   check "unit test verdicts support round eleven a registry"
     Codex_unit_test_verdicts
     .support_round_eleven_a_registry_pin;
+  check "unit chatwidget exhaustion census registry"
+    Codex_unit_test_chatwidget_exhaustion_census.census_pin;
+  check "unit test verdicts support round eleven c registry"
+    Codex_unit_test_verdicts
+    .support_round_eleven_c_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

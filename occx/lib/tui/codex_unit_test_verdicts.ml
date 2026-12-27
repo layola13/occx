@@ -6680,3 +6680,37 @@ let support_round_eleven_a_registry_pin =
   && support_round_eleven_a_wiring_debt = 0
   && registered_total_after_support_round_ten = 6_912
   && residual_after_support_round_ten = 495
+(* Support round 11 line C: chatwidget census audit.
+   Name-by-name comparison of all 1,473 upstream
+   src/chatwidget tests (plus 73 src/status* supplement
+   tests; no src/usage* files exist upstream) against
+   every prior unit-test census and every quoted name
+   under occx/lib/tui found 0 unregistered names: the
+   assigned cluster is exhausted, so this line claims
+   net new 0 rather than repeating round 10 duplicate
+   claims.  A+B semantic 0 versus D snapshot 0, C
+   blocked 0, pin/live 0/0, wiring debt 0.  See
+   codex_unit_test_chatwidget_exhaustion_census. *)
+let support_round_eleven_c_net_new = 0
+let support_round_eleven_c_semantic_pins = 0
+let support_round_eleven_c_snapshot_frozen = 0
+let support_round_eleven_c_blocked = 0
+let support_round_eleven_c_live_wired = 0
+let support_round_eleven_c_wiring_debt = 0
+let registered_total_after_support_round_eleven_c =
+  registered_total_after_support_round_ten
+  + support_round_eleven_c_net_new
+let residual_after_support_round_eleven_c =
+  upstream_denominator
+  - registered_total_after_support_round_eleven_c
+let support_round_eleven_c_registry_pin =
+  support_round_eleven_c_net_new = 0
+  && support_round_eleven_c_semantic_pins
+     + support_round_eleven_c_snapshot_frozen
+     = support_round_eleven_c_net_new
+  && support_round_eleven_c_blocked = 0
+  && support_round_eleven_c_live_wired = 0
+  && support_round_eleven_c_wiring_debt = 0
+  && registered_total_after_support_round_eleven_c
+     = 6_912
+  && residual_after_support_round_eleven_c = 495
