@@ -174,7 +174,9 @@
   codex_hook_dispatcher_selection
   codex_sandbox_unit_test_hook_dispatcher_semantics
   codex_hook_tool_event_decisions
-  codex_sandbox_unit_test_hook_tool_event_semantics)
+  codex_sandbox_unit_test_hook_tool_event_semantics
+  codex_hook_lifecycle_event_decisions
+  codex_sandbox_unit_test_hook_lifecycle_semantics)
  (libraries unix threads)
  (foreign_stubs
   (language c)

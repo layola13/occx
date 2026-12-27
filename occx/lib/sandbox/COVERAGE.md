@@ -10756,3 +10756,61 @@ TMPDIR=~/workspace/.tmp-cache/ut20-sandbox dune build -j 2
 --build-dir _build-ut20-sandbox selftest exe green; selftest
 1307 checks all pass (1266 + 40 new + 1 count), probes 879/879
 blocked.  No push (integrator).
+
+Unit-test twenty-first round (2026-12-27, sandbox line): machine
+recount first -- hooks crate 122 absent by name after round 20.
+New production codex_hook_lifecycle_event_decisions.ml
+transcribes the synchronous decision core of upstream
+events/compact.rs, stop.rs, session_start.rs,
+user_prompt_submit.rs, interrupt.rs and session_end.rs plus
+the matching output_parser arms (stateless universal-only
+compact wire, session/subagent-start, stop/subagent-stop,
+interrupt systemMessage-only wire); new
+codex_sandbox_unit_test_hook_lifecycle_semantics.ml pins all
+7 compact tests, all 8 stop tests, all 5 session_start tests
+(continue_false_preserves_context_for_later_turns asserted
+for both SessionStart and UserPromptSubmit arms), the 3
+remaining user_prompt_submit tests, all 4 interrupt tests and
+both session_end tests by name (29 unique), semantic 1:1,
+real-run: lion A pure-semantic (compact input lifecycle
+metadata, decision:block invalid wire never a block,
+continue:false stops pre/post compact, plain stdout ignored;
+stop block/exit-2 continuation, blank/missing reason fails,
+continue:false overrides block, invalid stdout sync-fails
+async-ignored, aggregate reasons concatenated in declaration
+order and stop suppresses blocks; session-start plain stdout
+context with limit, invalid JSON-like stdout fails and drops
+encrypted context under both failure policies, subagent-start
+context-only continue:false ignored; user-prompt allowed
+feedback requires explicit continue:true and nonblank reason,
+claude block blocks/requires reason with async context kept;
+interrupt empty/systemMessage warning, control fields invalid
+wire, non-JSON and exit-2 standard errors; session-end
+matcher other, successful block output ignored).  Negative
+probes resident in-module: async compact continue:false never
+stops, compact unknown field fails and failure policy stops,
+subagent-stop wording, async exit 2 never blocks, interrupt
+failure policy relabels without resuming, SessionEnd failure
+never blocks, encrypted context retained when stopped.  No
+pre-existing production deviation found; the lifecycle
+decision core was missing and added, assertions untouched,
+first full run green.  Remaining residual: sandboxing launch
+windows tilde 1 blocked platform, windows-sandbox-rs 3 absent
+by name blocked platform, hooks crate 93 absent by name
+registered (engine/mod_tests 50, command_runner 16,
+failure_policy 5, schema 5, output_spill 4, legacy_notify 7,
+mcp_runner 3, declarations/types/schema_loader 3; host
+execution wiring stays with owning line), -P profile wiring
+and approved-hosts decider/remote transport registered
+residuals, platform_verified = false, plan-only 0.  Negative
+interception probes expanded 879 to 895 (hook-compact/stop/
+session-start/user-prompt/interrupt/session-end env
+spellings, double-slash/dotdot/symlink spellings, writers,
+node, loopback+egress network, read-only shell/python), all
+895 blocked in this VM (proc-omitted variant);
+environment-unavailable stays an explicit skip, never a pass.
+ococ overlap registered only: ococ has no hook engine.  Build:
+TMPDIR=~/workspace/.tmp-cache/ut21-sandbox dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut21-sandbox-build selftest
+exe green; selftest 1345 checks all pass (1307 + 37 new + 1
+count), probes 895/895 blocked.  No push (integrator).

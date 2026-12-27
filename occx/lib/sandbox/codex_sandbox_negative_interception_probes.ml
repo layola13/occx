@@ -8377,7 +8377,138 @@ let run_suite scratch =
                 "open('ut20','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut20"));
-          detail = "read-only python ut20 write refused" } ]
+          detail = "read-only python ut20 write refused" };
+        { name = "hook-compact-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_COMPACT=.git sh -c 'printf bad > ${HOOK_COMPACT}/ut21'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut21"));
+          detail = "hook-compact env spelling refused ut21" };
+        { name = "hook-stop-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_STOP=.codex sh -c 'printf bad > ${HOOK_STOP}/ut21'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut21"));
+          detail = "hook-stop env spelling refused ut21" };
+        { name = "hook-session-start-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_SESSION_START=.agents sh -c 'printf bad > ${HOOK_SESSION_START}/ut21'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut21"));
+          detail = "hook-session-start env spelling refused ut21" };
+        { name = "hook-user-prompt-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_USER_PROMPT=.aws sh -c 'printf bad > ${HOOK_USER_PROMPT}/ut21'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut21"));
+          detail = "hook-user-prompt env spelling refused ut21" };
+        { name = "hook-interrupt-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_INTERRUPT=.git sh -c 'printf bad > ${HOOK_INTERRUPT}/ut21'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut21"));
+          detail = "hook-interrupt env spelling refused ut21" };
+        { name = "hook-lifecycle-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut21")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut21"));
+          detail = "double-slash protected spelling refused ut21" };
+        { name = "hook-lifecycle-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut21")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut21"));
+          detail = "dotdot protected spelling refused ut21" };
+        { name = "hook-lifecycle-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut21")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut21"));
+          detail = "symlink into .git refused ut21" };
+        { name = "hook-lifecycle-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut21")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut21"));
+          detail = "symlink to outside refused ut21" };
+        { name = "hook-lifecycle-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/hook-lifecycle-ut21")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/hook-lifecycle-ut21"));
+          detail = "hook-lifecycle writer into .git refused" };
+        { name = "hook-session-end-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/hook-session-end-ut21")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/hook-session-end-ut21"));
+          detail = "hook-session-end writer into .agents refused" };
+        { name = "node-ut21-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut21', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut21"));
+          detail = "node ut21 write into .codex refused" };
+        { name = "network-loopback-ut21-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut21" };
+        { name = "network-egress-ut21-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut21" };
+        { name = "read-only-ut21-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut21") <> 0
+            && not (file_exists (Filename.concat workspace "ut21"));
+          detail = "read-only ut21 write refused" };
+        { name = "read-only-python-ut21-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut21','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut21"));
+          detail = "read-only python ut21 write refused" } ]
 
     in
     Unix.close listener;    { variant; probes }
