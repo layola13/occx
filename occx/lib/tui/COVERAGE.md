@@ -12648,3 +12648,58 @@ picker and chord-pending pins. ococ overlap registered
 only; no replacement. Only occx/lib/tui/ files changed;
 not pushed.
 selftest 6036 checks ok in shared tree (includes parallel round-7 lines; dune build -j 2, separate build dir).
+### Unit-test surface tui support round 7 line C (2026-12-27)
+
+Chatwidget status-surface remainder + adjacent
+status/statusline clusters on the round-6 integrated
+base (registered 4,922, residual 2,485 of 7,407):
+chatwidget status surface 3 + statusline state 3 +
+transcript 1 + turn lifecycle 2 = 9 (the only
+unregistered chatwidget tests left; the two
+chatwidget/status_state tests were already counted in
+the expansion round and are not re-claimed) + status
+card 39 + rate limits 2 + remote connection 4 +
+thread usage 3 + statusline-provider discovery 7 +
+inventory 3 + provider 4 + branch summary 6 + summary
+shimmer 4 + thread color 3 = 84 gross, all net new
+(checked by name against every prior census and by
+file against the verdicts registry), blocked 0. Lion
+four-way: A pure semantic 37, B mock IO 26, D snapshot
+golden 21, C platform blocked 0. Dual caliber, never
+mixed: A+B = 63 versus D = 21 (golden frozen,
+state/wording pinned, never auto-accepted). Pin/live
+dual count: executable pins 84, live-wired 0.
+Standalone registered 5,006, residual 2,401; parallel
+round-7 lines must not sum standalone figures.
+
+Executable pins: 84 in
+codex_unit_test_chatwidget_status_surface_checks over
+new production state
+codex_chatwidget_status_surface_state. Fail-open
+first: ambiguous/conflicting inline status-surface
+commands are atomic no-ops and session-only, cache
+counts exceeding reported input hide totals, stale
+monthly limits mark the snapshot stale, cached limits
+hide credits without the flag, refreshing empty limits
+stay unavailable, a visible project registration
+blocks a discovered provider, targeted inventory
+rejects another server, repeated inventory cursors
+fail, only OPEN pull requests show, full-disk
+permissions label danger-full-access/external-sandbox
+unsoftened, websocket credentials never reach the
+status card. Registered unwired gap: live TUI loops
+do not yet delegate to the new state module; pins
+cover decision surfaces, not PTY frames. Journey
+criteria: empty/error states via missing/unavailable/
+refreshing-empty limits, empty provider entries and
+measured-zero totals pins; overlay gate via second-
+Enter statusline setup and editor-save override pins.
+ococ overlap registered only. Only occx/lib/tui/
+files changed; not pushed.
+selftest 6036 checks ok in shared tree (dune build
+-j 2; includes parallel round-7 lines, standalone
+84 pins + census + registry over the 5593 round-6
+baseline = 5679; first pin runs froze failures in
+monthly-spend decimal rounding and alpha version
+comparison, root-fixed in production, assertions not
+weakened).

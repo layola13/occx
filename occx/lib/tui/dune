@@ -797,7 +797,10 @@
   codex_unit_test_markdown_highlight_live_wrap_checks
   codex_transcript_search_copy_state
   codex_unit_test_transcript_search_copy_census
-  codex_unit_test_transcript_search_copy_checks))
+  codex_unit_test_transcript_search_copy_checks
+  codex_chatwidget_status_surface_state
+  codex_unit_test_chatwidget_status_surface_census
+  codex_unit_test_chatwidget_status_surface_checks))
 
 (executable
  (name codex_tui_selftest)

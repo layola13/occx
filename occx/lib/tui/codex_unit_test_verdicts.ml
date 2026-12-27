@@ -4965,3 +4965,85 @@ let bottom_pane_request_input_registry_pin =
   && bottom_pane_request_input_live_wired = 0
   && registered_total_after_bottom_pane_request_input = 5_011
   && residual_after_bottom_pane_request_input = 2_396
+
+(* ---- tui support round 7 line C chatwidget status
+   surface + adjacent (2026-12-27): 84 gross, all net
+   new on the round-6 integrated base (registered
+   4,922, residual 2,485 of 7,407), blocked 0.  The
+   chatwidget remainder is only 9 (status surface 3 +
+   statusline state 3 + transcript 1 + turn lifecycle
+   2; the two status_state tests were already counted
+   in the expansion round, not re-claimed), so the
+   adjacent status/statusline clusters complete the
+   line.  Dual caliber, never mixed: A+B semantic 63
+   (A 37 + B 26) versus D snapshot frozen 21, C 0.
+   Pin/live dual count: executable pins 84, live-wired
+   0 (registered unwired gap: live loops do not yet
+   delegate to codex_chatwidget_status_surface_state).
+   Standalone registered 5,006, residual 2,401;
+   parallel round-7 lines must not sum standalone
+   figures.  Fail-open first: ambiguous/conflicting
+   inline commands atomic no-ops, cache-over-input
+   hides totals, stale monthly marks snapshot stale,
+   cached limits hide credits, project registration
+   blocks provider, targeted inventory rejects other
+   server, repeated cursor fails, full-disk labels
+   unsoftened, websocket credentials stripped.
+   ococ overlap registered only. *)
+
+let chatwidget_status_surface_clusters =
+  [ { upstream_file = "src/chatwidget status surface/state";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit chatwidget status surface";
+      note = "inline atomic; totals hidden on cache excess" };
+    { upstream_file = "src/status/tests.rs";
+      upstream_tests = 39; verdict = Consistent;
+      occx_check = "unit chatwidget status surface";
+      note = "permission labels; stale/refreshing limits" };
+    { upstream_file = "src/status rate/remote/usage";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit chatwidget status surface";
+      note = "group rows; version notice; credit grouping" };
+    { upstream_file = "src/statusline_provider discovery/inventory";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit chatwidget status surface";
+      note = "one valid entry; project block; cursor fail" };
+    { upstream_file = "src/branch_summary.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit chatwidget status surface";
+      note = "remote default ref; open PR only; parent first" };
+    { upstream_file = "src/summary_shimmer + thread_color";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit chatwidget status surface";
+      note = "RTL stable; clusters kept; 14 accents" } ]
+
+let chatwidget_status_surface_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_status_surface_clusters
+
+let chatwidget_status_surface_blocked_tests = 0
+let chatwidget_status_surface_semantic_pins = 37 + 26
+let chatwidget_status_surface_snapshot_frozen = 21
+let chatwidget_status_surface_live_wired = 0
+
+let registered_total_after_chatwidget_status_surface =
+  registered_total_after_support_round_six
+  + chatwidget_status_surface_mapped_tests
+  - chatwidget_status_surface_blocked_tests
+
+let residual_after_chatwidget_status_surface =
+  upstream_denominator
+  - registered_total_after_chatwidget_status_surface
+
+let chatwidget_status_surface_registry_pin =
+  chatwidget_status_surface_mapped_tests = 84
+  && List.length chatwidget_status_surface_clusters = 6
+  && chatwidget_status_surface_blocked_tests = 0
+  && chatwidget_status_surface_semantic_pins = 63
+  && chatwidget_status_surface_semantic_pins
+     + chatwidget_status_surface_snapshot_frozen
+     + chatwidget_status_surface_blocked_tests
+     = chatwidget_status_surface_mapped_tests
+  && chatwidget_status_surface_live_wired = 0
+  && registered_total_after_chatwidget_status_surface = 5_006
+  && residual_after_chatwidget_status_surface = 2_401

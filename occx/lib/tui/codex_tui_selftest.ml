@@ -5733,4 +5733,13 @@ let () =
     Codex_unit_test_transcript_search_copy_checks.all_pins;
   check "unit test verdicts transcript search copy registry"
     Codex_unit_test_verdicts.transcript_search_copy_registry_pin;
+  check "unit chatwidget status surface census registry"
+    Codex_unit_test_chatwidget_status_surface_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget status surface " ^ name) ok)
+    Codex_unit_test_chatwidget_status_surface_checks.all_pins;
+  check "unit test verdicts chatwidget status surface registry"
+    Codex_unit_test_verdicts
+    .chatwidget_status_surface_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
