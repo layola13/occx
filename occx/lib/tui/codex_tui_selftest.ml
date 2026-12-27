@@ -5772,4 +5772,15 @@ let () =
     Codex_unit_test_markdown_render_text_checks.all_pins;
   check "unit test verdicts markdown render text registry"
     Codex_unit_test_verdicts.markdown_render_text_registry_pin;
+  check "unit terminal theme statusline remainder census registry"
+    Codex_unit_test_terminal_theme_statusline_remainder_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit terminal theme statusline remainder " ^ name) ok)
+    Codex_unit_test_terminal_theme_statusline_remainder_checks
+    .all_pins;
+  check "unit test verdicts terminal theme statusline remainder registry"
+    Codex_unit_test_verdicts
+    .terminal_theme_statusline_remainder_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

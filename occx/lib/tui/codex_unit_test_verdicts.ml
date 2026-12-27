@@ -5224,3 +5224,127 @@ let markdown_render_text_registry_pin =
   && markdown_render_text_live_wired = 0
   && registered_total_after_markdown_render_text = 5_525
   && residual_after_markdown_render_text = 1_882
+
+(* ---- tui support round 8 line E (2026-12-27):
+   keymap/terminal/theme/statusline remainder cluster
+   on the round-7 integrated base (registered 5,439,
+   residual 1,968 of 7,407): contrast 7 + resume-picker
+   colour 5 + statusline picker 6 + terminal resume 5 +
+   prompt style 3 + windows term-program 4 + windows
+   colour-reply replay 8 + startup colour replay 4 +
+   statusline provider 1 + tooltip keybinding 4 + OSC
+   notifications 5 + alternate screen 11 + scrollback 8
+   + size monitor 7 + analytics palette 6 + composer
+   hints 4 = 88 gross, 1 cfg(not(unix)) arm blocked, 87
+   net new, checked by name against every prior census,
+   checks module, this registry and COVERAGE.  Lion
+   four-way: A pure semantic 33, B mock IO 40, D
+   snapshot golden 14, C platform blocked 1.  Dual
+   caliber, never mixed: A+B semantic pins 73 versus D
+   snapshot frozen 14; 73 + 14 = 87.  Pin/live dual
+   count: executable pins 87, live-wired 0 (registered
+   unwired gap).  Standalone registered 5,439 -> 5,526,
+   residual 1,968 -> 1,881; parallel round-8 lines must
+   not sum standalone figures. *)
+let terminal_theme_statusline_remainder_clusters =
+  [ { upstream_file = "src/style/contrast_tests.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "4.5:1 after palette conversion; unknown palette defaults" };
+    { upstream_file = "src/resume_picker_color_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "thread colour readable; reversed overrides" };
+    { upstream_file = "src/app/statusline_picker_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "stale/dismissed actions never contact server" };
+    { upstream_file = "src/app/terminal_resume_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "token validated/redacted; grants withdraw record" };
+    { upstream_file = "src/transcript_view/prompt_style_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "viewport-only painting; reserved margin alignment" };
+    { upstream_file =
+        "src/terminal_capabilities/windows_term_program_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "only successful probe reads TERM_PROGRAM; timeout reaps" };
+    { upstream_file =
+        "src/terminal_capabilities/terminal_probe/windows_replay_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "paste/malformed/oversized OSC preserved verbatim" };
+    { upstream_file = "tests/suite/startup_color_replay_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "split replies consumed once; input preserved" };
+    { upstream_file = "tests/suite/statusline_provider.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "selected resource on displayed thread only" };
+    { upstream_file = "src/tooltips/keybinding_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "unbound/invalid placeholder suppresses tip" };
+    { upstream_file = "src/notifications/osc.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "controls cannot inject; bounded body with ellipsis" };
+    { upstream_file = "src/tui/alternate_screen_tests.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "mouse/keyboard stacks balanced; cleanup retryable" };
+    { upstream_file = "src/tui/scrollback_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "strategy by terminal/multiplexer; scrollback preserved" };
+    { upstream_file = "src/tui/size_monitor_tests.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "stale/invalid samples never redraw; tmux only" };
+    { upstream_file =
+        "src/analytics/activity_chart/palette_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "exact blend alphas; non-RGB accent fallback" };
+    { upstream_file = "src/app/composer_hints_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit terminal theme statusline remainder";
+      note = "usage notice yields; escape ownership order" } ]
+
+let terminal_theme_statusline_remainder_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    terminal_theme_statusline_remainder_clusters
+
+let terminal_theme_statusline_remainder_blocked_tests = 1
+let terminal_theme_statusline_remainder_semantic_pins = 33 + 40
+let terminal_theme_statusline_remainder_snapshot_frozen = 14
+let terminal_theme_statusline_remainder_live_wired = 0
+
+let registered_total_after_terminal_theme_statusline_remainder =
+  registered_total_after_support_round_seven
+  + terminal_theme_statusline_remainder_mapped_tests
+  - terminal_theme_statusline_remainder_blocked_tests
+
+let residual_after_terminal_theme_statusline_remainder =
+  upstream_denominator
+  - registered_total_after_terminal_theme_statusline_remainder
+
+let terminal_theme_statusline_remainder_registry_pin =
+  terminal_theme_statusline_remainder_mapped_tests = 88
+  && List.length terminal_theme_statusline_remainder_clusters = 16
+  && terminal_theme_statusline_remainder_blocked_tests = 1
+  && terminal_theme_statusline_remainder_semantic_pins = 73
+  && terminal_theme_statusline_remainder_snapshot_frozen = 14
+  && terminal_theme_statusline_remainder_semantic_pins
+     + terminal_theme_statusline_remainder_snapshot_frozen
+     = terminal_theme_statusline_remainder_mapped_tests
+       - terminal_theme_statusline_remainder_blocked_tests
+  && terminal_theme_statusline_remainder_live_wired = 0
+  && registered_total_after_terminal_theme_statusline_remainder
+     = 5_526
+  && residual_after_terminal_theme_statusline_remainder = 1_881
+

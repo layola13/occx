@@ -12896,3 +12896,66 @@ never reads as repaired, mermaid copies as plain code
 without the flowchart source. Assertions not weakened.
 ococ overlap registered only; no replacement. Only
 occx/lib/tui/ files changed; not pushed.
+
+### Unit-test surface tui support round 8 line E (2026-12-27)
+
+Keymap/terminal/theme/statusline remainder cluster on
+the round-7 integrated base (registered 5,439, residual
+1,968 of 7,407; the keymap/terminal/theme/statusline
+subdirectories proper were already registered in rounds
+2/3/5/7, so this line claims the remaining adjacent
+unclaimed clusters, every name checked against all prior
+censuses, checks modules, the verdicts registry and this
+file): contrast 7 + resume-picker colour 5 + statusline
+picker 6 + terminal resume 5 + prompt style 3 + windows
+term-program 4 + windows colour-reply replay 8 + startup
+colour replay 4 + statusline provider 1 + tooltip
+keybinding 4 + OSC notifications 5 + alternate screen 11
++ scrollback 8 + size monitor 7 + analytics palette 6 +
+composer hints 4 = 88 gross, 87 net new, 1 blocked.
+The cfg(windows)-only terminal_probe/windows_tests.rs 9
+stay unclaimed platform arms, not fake-cleared. Lion
+four-way: A pure semantic 33, B mock IO 40, D snapshot
+golden 14 (format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 1 (cfg(not(unix))
+terminal-resume arm, skip-counted). Dual caliber, never
+mixed: A+B semantic pins 73 versus D snapshot frozen 14;
+73 + 14 = 87. Pin/live dual count: 87 executable pins,
+live-wired 0. Registered 5,526, residual 1,881
+standalone; parallel round-8 lines must not sum
+standalone figures.
+
+Executable pins: 87 in
+codex_unit_test_terminal_theme_statusline_remainder_checks
+over new production state
+codex_terminal_theme_statusline_remainder_state (real
+WCAG contrast resolution with bounded cache, OSC
+10/11 colour-reply replay ranges, OSC 9/777 notification
+encoding, alternate-screen mouse/keyboard-stack state,
+scrollback strategy and size-monitor sampling). Fail-open
+first: unknown palette/level falls back to terminal
+defaults, paste-embedded/malformed/oversized colour
+replies are preserved as user input, notification bodies
+cannot inject control sequences, stale/dismissed
+statusline actions never contact the server or start a
+reader, discovery warnings carry no RPC details, resume
+tokens are validated and redacted and side grants
+withdraw the parent record until both profiles are safe,
+cleanup write failures stay retryable without popping
+the wrong screen's stack, stale resize/mouse samples
+never redraw. Assertions not weakened; first standalone
+pin run froze 3 failures (census A/B count, viewport row
+offset, scroll-restore cleanup state), root-fixed in
+production/census. Registered unwired gap: live TUI
+loops do not yet delegate to the new state module; pins
+cover decision surfaces, not PTY frames. Journey
+criteria: empty/error states via unknown-palette,
+failed-probe, discovery-warning and unavailable-provider
+pins; overlay gate via picker focus, escape-ownership
+and shortcut-guide paste pins. ococ overlap registered
+only; no replacement. Only occx/lib/tui/ files changed;
+not pushed.
+selftest: 87 pins + census ok standalone (ocamlc);
+full dune selftest blocked by parallel line D
+codex_markdown_render_text_state.ml:846 warning-39
+error in shared tree, not this partition.
