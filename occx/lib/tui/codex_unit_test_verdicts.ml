@@ -2948,3 +2948,74 @@ let chatwidget_activity_rendering_aux_registry_pin =
   && chatwidget_activity_rendering_aux_blocked_tests = 0
   && registered_total_after_chatwidget_activity_rendering_aux = 2_689
   && residual_after_chatwidget_activity_rendering_aux = 4_718
+(* ---- tui support round 2 line D: diff/exec/git-diff
+   render (tools line supporting tui, 2026-12-27) ----
+   diff_render 45 + exec_cell live_output 8 + render
+   14 + transcript 1 + get_git_diff 12 = 80, classified
+   in codex_unit_test_diff_exec_render_census: pure
+   semantic 48, mock IO 12 (fake git runner / tempdir
+   harness), snapshot golden 20, platform blocked 0
+   (cfg(windows) arms simulated as data on Linux).
+   Checked by name against every prior census and this
+   file: gross = net new 80.  Dual caliber: A+B
+   semantic pins 60 and D snapshot entries 20 reported
+   separately, never mixed; snapshot golden format
+   stays frozen.  Executable pins: 80 in
+   codex_unit_test_diff_exec_render_checks, fail-open
+   first: /diff helpers never execute, missing blobs
+   never fetch, profiled discovery errors preserved,
+   unknown extensions unhighlighted, ansi16 paints no
+   background, truncated ANSI never hides the tail.
+   Registered executable 2,605 -> 2,685 (mapped 80,
+   blocked 0), residual 4,802 -> 4,722; no cross-track
+   sums.  True differences fixed in reused production
+   codex_exec_cell_render (live-output bounded storage
+   and progress-row resolution, output_lines per-side
+   limits with transcript hint, middle/start truncation
+   ellipsis semantics, interaction summary escaping);
+   new state codex_diff_exec_render_state.  ococ
+   overlap registered only. *)
+
+let diff_exec_render_clusters =
+  [ { upstream_file = "src/diff_render.rs";
+      upstream_tests = 45; verdict = True_diff_fixed;
+      occx_check = "unit diff exec render";
+      note = "ansi16 fg only; unknown ext plain" };
+    { upstream_file = "src/exec_cell/live_output_tests.rs";
+      upstream_tests = 8; verdict = True_diff_fixed;
+      occx_check = "unit diff exec render";
+      note = "bounded storage; tail never hidden" };
+    { upstream_file = "src/exec_cell/render.rs";
+      upstream_tests = 14; verdict = True_diff_fixed;
+      occx_check = "unit diff exec render";
+      note = "per-side limits; hint wording" };
+    { upstream_file = "src/exec_cell/transcript_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit diff exec render";
+      note = "reasoning omitted; input retained" };
+    { upstream_file = "src/get_git_diff.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit diff exec render";
+      note = "helpers never execute; no fetch" } ]
+
+let diff_exec_render_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    diff_exec_render_clusters
+
+let diff_exec_render_blocked_tests = 0
+
+let registered_total_after_diff_exec_render =
+  registered_total_after_support_integration
+  + diff_exec_render_mapped_tests
+  - diff_exec_render_blocked_tests
+
+let residual_after_diff_exec_render =
+  upstream_denominator
+  - registered_total_after_diff_exec_render
+
+let diff_exec_render_registry_pin =
+  diff_exec_render_mapped_tests = 80
+  && List.length diff_exec_render_clusters = 5
+  && diff_exec_render_blocked_tests = 0
+  && registered_total_after_diff_exec_render = 2_685
+  && residual_after_diff_exec_render = 4_722

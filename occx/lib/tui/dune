@@ -715,6 +715,9 @@
   codex_chatwidget_activity_rendering_aux_state
   codex_unit_test_chatwidget_activity_rendering_aux_census
   codex_unit_test_chatwidget_activity_rendering_aux_checks
+  codex_diff_exec_render_state
+  codex_unit_test_diff_exec_render_census
+  codex_unit_test_diff_exec_render_checks
 
 (executable
  (name codex_tui_selftest)

@@ -11165,3 +11165,89 @@ pushed.
 selftest 3303 checks ok (3217 baseline + 84 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir _build-s2-c).
+### Unit-test surface tui support round 2 line D (tools line supporting tui, 2026-12-27)
+
+Diff / exec-cell / git-diff render cluster:
+diff_render 45 + exec_cell live_output 8 + exec_cell
+render 14 + exec_cell transcript 1 + get_git_diff 12
+= 80 of 7,407, classified in
+codex_unit_test_diff_exec_render_census: pure
+semantic 48, mock IO 12 (fake git runner / tempdir
+harness mocked, argv/env/metadata and result
+assembly pinned), snapshot golden 20, platform
+blocked 0 (cfg(windows) display-path and hooks-path
+arms simulated as data on Linux, nothing
+skip-counted).  Checked by name against every prior
+codex_unit_test_*census*.ml and the verdicts file:
+none of the 80 was mapped before (the
+history_transcript_aux 86 shares no name), so gross
+= net new 80.  Dual caliber: A+B semantic pins 60
+and D snapshot entries 20 reported separately, never
+mixed; snapshot entries pinned on state/wording
+only, golden format stays frozen, not fake-cleared.
+Census alone does not reduce the residual.
+Executable pins: 80 in
+codex_unit_test_diff_exec_render_checks, fail-open
+first: /diff never executes configured filter,
+fsmonitor or hook helpers and never fetches missing
+blobs (GIT_NO_LAZY_FETCH=1, GIT_ALLOW_PROTOCOL="",
+hooks path disabled, filter drivers overridden
+empty, dirty submodules not inspected), profiled
+worktree discovery errors are preserved instead of
+downgrading to not-a-repo, unknown extensions get
+no syntax highlighting, oversized diffs skip the
+highlighter, ansi16 paints no background, truncated
+ANSI never hides the retained tail, and overwritten
+progress colors do not consume the preview budget.
+Registered executable 2,605 -> 2,685 (mapped 80,
+blocked 0), residual 4,802 -> 4,722; no cross-track
+sums.
+
+True differences found in reused production code and
+fixed in codex_exec_cell_render (assertions not
+weakened): live output now implements bounded
+storage (full retention to the 1MiB budget, then
+head/tail 50 completed lines plus the in-progress
+row, per-line head/tail abbreviation with truncated
+ANSI closed before the omission marker) and
+progress-row resolution (CR column overwrite, CSI
+K/2K erase, SGR state including final cursor style
+restored for later overwrites, wide-glyph blanking);
+pending rows no longer drop the current line on
+chunk boundaries without a newline; output_lines
+keeps line_limit rows at EACH end with the transcript
+hint in the ellipsis and counts omitted against
+total/retained; limit_lines_from_start appends a
+bare ellipsis without the hint; truncate_lines_middle
+budgets viewport rows, carries the logical omitted
+count plus hint, and never collapses blank prefixed
+lines; interaction summaries escape newlines and
+backticks and cap by characters; streamed appends
+feed the live output instead of unbounded
+concatenation.  New production state
+codex_diff_exec_render_state (diff theme/background
+resolution incl. scope override, terminal-default
+disable and ansi256 quantization, syntax colors
+following the actual background, styled-span
+wrapping, diff summary/gallery rendering, language
+detection and highlight guardrails, exec display
+row caps and URL-token preservation, git collection
+assembly).  Registered unwired gap: the new state
+and the fixed exec surface are not yet called from
+the live TUI paint path, and real git execution
+stays with the workspace-command track; the pins
+cover the decision surfaces, not end-to-end PTY
+frames.  Journey criteria: empty/error states via
+not-a-repo, staged-unavailable, vanished/unsupported
+untracked and empty diff pins; overlay gate via
+screen-row cap with ellipsis and transcript hint.
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+selftest 3299 checks ok (80 pins + census + verdicts
+registry; dune build -j 2, separate build dir,
+TMPDIR in workspace, isolated worktree).  First pin
+runs froze failures in sequence (wrap loop on a wide
+glyph narrower than its cell, pending row dropped at
+chunk boundaries, cursor style lost across CR
+overwrites), each root-fixed in production, then
+green.

@@ -5488,4 +5488,11 @@ let () =
   check "unit test verdicts chatwidget activity rendering aux registry"
     Codex_unit_test_verdicts
     .chatwidget_activity_rendering_aux_registry_pin;
+  check "unit diff exec render census registry"
+    Codex_unit_test_diff_exec_render_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit diff exec render " ^ name) ok)
+    Codex_unit_test_diff_exec_render_checks.all_pins;
+  check "unit test verdicts diff exec render registry"
+    Codex_unit_test_verdicts.diff_exec_render_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
