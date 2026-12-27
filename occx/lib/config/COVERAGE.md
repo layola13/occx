@@ -12965,3 +12965,64 @@ test files (permission profile, runtime settings, network
 config) stay unopened as series; root consumers do not yet
 call builder_for_config / set_default_oss_provider from this
 line.
+
+## Unit-test transcription round 22: MCP edit persistence slice (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  This
+round opens mcp_edit_tests (core/src/config/mcp_edit_tests.rs,
+19 fns / 21 arms incl. test_case arms) plus code-derived arms
+for the untested bodies in the same slice (document_helpers
+serialize_mcp_server_table ordering/dropping, merge_inline_table
+key removal, load gate), transcribed in
+codex_config_mcp_edit_unit_surface_test.ml: 41 checks executed
+(21 upstream arms, 20 code-derived), 0 failures, 1 blocked arm.
+Boundary: ReplaceMcpServers in this partition takes raw TOML
+tables, so typed servers are spelled as the raw table upstream
+serialize consumes and load_global_mcp_servers is pinned as
+load_global_mcp_servers_raw + decode_mcp_server; exact bytes
+where upstream asserts exact bytes.  Lion four-class: pure
+semantic (serialize ordering, default dropping, inline merge);
+mock IO (real temp codex homes); blocked sub-arm (1):
+output_token_limit = usize::MAX exceeds the i64 raw-table
+boundary and needs the typed serialize body in this partition
+to pin the TOML-integer-range error -- counted blocked, not
+faked, i64::MAX boundary pinned instead; implementation
+detail (HashMap order upstream, sorted by serialize here).
+Negative probes resident, fail-open first: an inline bearer
+token never loads and never persists, removing keys from an
+inline entry really removes them, a stale server is removed on
+replace, unknown/default fields never persist, an invalid
+existing document is never overwritten, ill-typed and
+zero-limit servers error on decode.
+
+Failure cluster frozen before fixing: 14/41 failed.  Roots,
+fixed in production, no assertion weakened: (1) serialize did
+not sort env/http_headers/env_http_headers (table_from_pairs
+sorts) nor tools by name, oauth fields kept input order with
+empty client_id and unknown fields persisting; serialize now
+canonicalizes all three.  (2) set_table_section rendered
+tools.search as an inline table under a [tools] header instead
+of the implicit-tools [mcp_servers.docs.tools.search] section;
+section rendering is now recursive with all-table sub-tables
+implicit.  (3) set_mcp_server_entry_text treated an inline
+entry as an explicit section (get_value cannot distinguish),
+so inline comments/decor were lost and removed keys stayed
+live (fail-open); the assignment check now comes first and
+merge retains only replacement keys.  (4) inline_remove
+rebuilt the table losing decor spacing, inline_set dropped
+entry trailing decor, and inline tables rendered compact
+{name = ...} instead of toml_edit { name = ... } (sourced
+env_vars).  No upstream deviation beyond these.
+
+ococ overlap registration (registration only, no linking):
+ococ has no codex MCP config write-back surface.  Nothing
+verified to reuse.  No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune -j 2, separate
+build dir _build-ut22-config): mcp-edit 41/41, 1 blocked;
+config line full runtest rc0 (see commit).  Remaining in this
+series: 0 unregistered; blocked arm above.  Long tail,
+honestly: the rest of core/src/config test files (permission
+profile, runtime settings, network config, mcp_config) stay
+unopened as series; root consumers do not yet call the typed
+serialize body from this line.

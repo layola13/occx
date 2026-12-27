@@ -1095,12 +1095,15 @@ let rec value_to_string = function
   | Array xs ->
       "[" ^ String.concat ", " (List.map value_to_string xs) ^ "]"
   | Table entries ->
-      "{"
-      ^ String.concat ", "
-          (List.map
-             (fun (k, v) -> key_to_string k ^ " = " ^ value_to_string v)
-             entries)
-      ^ "}"
+      (* toml_edit InlineTable default decor: { k = v } *)
+      if entries = [] then "{}"
+      else
+        "{ "
+        ^ String.concat ", "
+            (List.map
+               (fun (k, v) -> key_to_string k ^ " = " ^ value_to_string v)
+               entries)
+        ^ " }"
 
 (* Render a root table as a TOML document.  Arrays whose elements are all
    tables render as [[array-of-tables]]; other tables as [table] sections.

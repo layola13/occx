@@ -497,7 +497,18 @@ let rec inline_set s rel value =
               in
               String.make (count 0) ' '
             in
-            let new_entry = lead ^ key_to_string key ^ " = " ^ new_value_text in
+            (* preserve the entry's trailing decor whitespace *)
+            let trail =
+              let rec count i =
+                if i >= 0 && (entry.[i] = ' ' || entry.[i] = '\t') then
+                  count (i - 1)
+                else String.length entry - 1 - i
+              in
+              String.make (count (String.length entry - 1)) ' '
+            in
+            let new_entry =
+              lead ^ key_to_string key ^ " = " ^ new_value_text ^ trail
+            in
             Some
               ("{"
               ^ String.sub inner 0 a
@@ -552,13 +563,24 @@ let rec inline_remove s rel =
                     ^ String.sub inner b (String.length inner - b)
                     ^ "}")
             else
-              let kept =
-                List.filter (fun (a', _) -> a' <> a) entries
-                |> List.map (fun (a', b') ->
-                       trim (String.sub inner a' (b' - a')))
-              in
-              if kept = [] then Some "{}"
-              else Some ("{ " ^ String.concat ", " kept ^ " }"))
+              if List.length entries = 1 then Some "{}"
+              else
+                (* splice the entry out with its comma, preserving
+                   sibling decor (toml_edit retain): removing the
+                   last entry takes the trailing decor with it *)
+                let is_last =
+                  match List.rev entries with
+                  | (a', _) :: _ -> a' = a
+                  | [] -> false
+                in
+                let inner' =
+                  if is_last then String.sub inner 0 (a - 1)
+                  else
+                    String.sub inner 0 a
+                    ^ String.sub inner (b + 1)
+                        (String.length inner - b - 1)
+                in
+                Some ("{" ^ inner' ^ "}"))
 
 let proper_prefixes path =
   let rec go acc = function
@@ -2663,9 +2685,67 @@ let serialize_mcp_server_table entry =
         | Some (T.Array (_ :: _) as v) -> Some (k, v)
         | _ -> None
       in
-      let nonempty_table k =
+      (* table_from_pairs: HashMap pairs serialize sorted by key *)
+      let sorted_table k =
         match get k with
-        | Some (T.Table (_ :: _) as v) -> Some (k, v)
+        | Some (T.Table ((_ :: _) as entries)) ->
+            Some
+              ( k,
+                T.Table
+                  (List.sort
+                     (fun (a, _) (b, _) -> String.compare a b)
+                     entries) )
+        | _ -> None
+      in
+      (* oauth sub-table: canonical field order, empty client_id
+         dropped, unknown fields dropped, empty table dropped *)
+      let oauth_table =
+        match get "oauth" with
+        | Some (T.Table entries) ->
+            let pick k =
+              match List.assoc_opt k entries with
+              | Some (T.String "") when k = "client_id" -> None
+              | Some v -> Some (k, v)
+              | None -> None
+            in
+            let kept =
+              List.filter_map pick
+                [
+                  "client_id";
+                  "client_secret";
+                  "token_endpoint_auth_method";
+                  "callback_url";
+                  "authorization_server_issuer";
+                  "callback_port";
+                ]
+            in
+            if kept = [] then None else Some ("oauth", T.Table kept)
+        | _ -> None
+      in
+      (* tools sub-table: sorted by tool name, canonical per-tool
+         field order, unknown fields dropped *)
+      let tools_table =
+        match get "tools" with
+        | Some (T.Table ((_ :: _) as entries)) ->
+            let tool (name, cfg) =
+              match cfg with
+              | T.Table fields ->
+                  ( name,
+                    T.Table
+                      (List.filter_map
+                         (fun k ->
+                           Option.map
+                             (fun v -> (k, v))
+                             (List.assoc_opt k fields))
+                         [ "approval_mode"; "output_token_limit" ]) )
+              | other -> (name, other)
+            in
+            Some
+              ( "tools",
+                T.Table
+                  (List.sort
+                     (fun (a, _) (b, _) -> String.compare a b)
+                     (List.map tool entries)) )
         | _ -> None
       in
       let present k = Option.map (fun v -> (k, v)) (get k) in
@@ -2676,8 +2756,8 @@ let serialize_mcp_server_table entry =
             [
               present "url";
               present "bearer_token_env_var";
-              nonempty_table "http_headers";
-              nonempty_table "env_http_headers";
+              sorted_table "http_headers";
+              sorted_table "env_http_headers";
               present "http_headers_helper";
               present "http_headers_helper_env_vars";
             ]
@@ -2687,7 +2767,7 @@ let serialize_mcp_server_table entry =
             [
               present "command";
               nonempty_array "args";
-              nonempty_table "env";
+              sorted_table "env";
               nonempty_array "env_vars";
               present "cwd";
             ]
@@ -2724,11 +2804,11 @@ let serialize_mcp_server_table entry =
             nonempty_array "enabled_tools";
             nonempty_array "disabled_tools";
             nonempty_array "scopes";
-            nonempty_table "oauth";
+            oauth_table;
             (match get "oauth_resource" with
             | Some (T.String s) when s <> "" -> Some ("oauth_resource", T.String s)
             | _ -> None);
-            nonempty_table "tools";
+            tools_table;
           ]
       in
       T.Table (transport @ rest)
@@ -2748,23 +2828,44 @@ let set_table_section text path table =
          oauth_resource, inserted after the oauth table,
          prints in the parent section; oracle-probed fix
          round 12) *)
-      let leaves, nested =
-        List.partition
-          (fun (_, v) -> match v with T.Table _ -> false | _ -> true)
-          fields
+      (* recursive section rendering: a sub-table whose entries
+         are all tables is implicit (no header of its own, e.g.
+         [mcp_servers.docs.tools.search] without a tools header);
+         scalar leaves print in their parent section before any
+         sub-section *)
+      let rec render path fields =
+        let leaves, nested =
+          List.partition
+            (fun (_, v) -> match v with T.Table _ -> false | _ -> true)
+            fields
+        in
+        List.map (fun (k, v) -> assignment_line k v "") leaves
+        @ List.concat_map
+            (fun (k, v) ->
+              match v with
+              | T.Table sub ->
+                  let sub_leaves, _ =
+                    List.partition
+                      (fun (_, v2) ->
+                        match v2 with T.Table _ -> false | _ -> true)
+                      sub
+                  in
+                  if sub <> [] && sub_leaves = [] then
+                    List.concat_map
+                      (fun (k2, v2) ->
+                        match v2 with
+                        | T.Table sub2 ->
+                            "" :: header_line (path @ [ k; k2 ])
+                            :: render (path @ [ k; k2 ]) sub2
+                        | _ -> [ assignment_line k2 v2 "" ])
+                      sub
+                  else
+                    "" :: header_line (path @ [ k ])
+                    :: render (path @ [ k ]) sub
+              | _ -> [ assignment_line k v "" ])
+            nested
       in
-      let body =
-        List.concat_map
-          (fun (k, v) ->
-            match v with
-            | T.Table sub ->
-                "" :: header_line (path @ [ k ])
-                :: List.map
-                     (fun (k2, v2) -> assignment_line k2 v2 "")
-                     sub
-            | _ -> [ assignment_line k v "" ])
-          (leaves @ nested)
-      in
+      let body = render path fields in
       let prefix =
         if lines = [] || trim (List.nth lines (List.length lines - 1)) = ""
         then []
@@ -2775,26 +2876,36 @@ let set_table_section text path table =
 
 let set_mcp_server_entry_text text name entry =
   let entry = serialize_mcp_server_table entry in
-  match get_value text [ "mcp_servers"; name ] with
-  | Some (T.Table _) ->
-      (* existing explicit table: replace section *)
-      (set_table_section text [ "mcp_servers"; name ] entry, true)
-  | _ -> (
-      (* inline entry merges in place (merge_inline_table): retain only
-         replacement keys, splice each *)
-      match find_assignment (split_lines text) [ "mcp_servers"; name ] with
-      | Some _ -> (
-          match entry with
-          | T.Table fields ->
-              let text =
-                List.fold_left
-                  (fun text (k, v) ->
-                    fst (set_value text [ "mcp_servers"; name; k ] v))
-                  text fields
-              in
-              (text, true)
-          | _ -> (text, false))
-      | None -> (set_table_section text [ "mcp_servers"; name ] entry, true))
+  (* an inline assignment merges in place (merge_inline_table:
+     retain only replacement keys, splice each, preserving
+     comments/decor); an explicit section is replaced whole.
+     The assignment check must come first: get_value cannot tell
+     an inline table from a section. *)
+  match find_assignment (split_lines text) [ "mcp_servers"; name ] with
+  | Some _ -> (
+      match entry with
+      | T.Table fields ->
+          let existing_keys =
+            match get_value text [ "mcp_servers"; name ] with
+            | Some (T.Table entries) -> List.map fst entries
+            | _ -> []
+          in
+          let text =
+            List.fold_left
+              (fun text k ->
+                if List.mem_assoc k fields then text
+                else fst (remove_key text [ "mcp_servers"; name; k ]))
+              text existing_keys
+          in
+          let text =
+            List.fold_left
+              (fun text (k, v) ->
+                fst (set_value text [ "mcp_servers"; name; k ] v))
+              text fields
+          in
+          (text, true)
+      | _ -> (text, false))
+  | None -> (set_table_section text [ "mcp_servers"; name ] entry, true)
 
 (* ----- tool_suggest / skills ----- *)
 
