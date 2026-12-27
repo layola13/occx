@@ -111,6 +111,13 @@ type thread = {
      (config_snapshot.active_permission_profile upstream) *)
   mutable active_permission_profile : J.t;
   mutable reasoning_effort : string option;
+  (* Saved disabled plugin ids (config_snapshot
+     .disabled_plugin_ids upstream; unit round 23):
+     replaced by thread/settings/update and turn/start
+     disabledPluginIds, preserved on absent/null, cleared
+     by [], inherited by forks, echoed in the
+     start/resume/fork tails and the settings snapshot. *)
+  mutable disabled_plugin_ids : string list;
   history_mode : string; (* "paginated" | "legacy" *)
   originator : string option;
   mutable loaded : bool;
@@ -540,6 +547,7 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
         Option.value sandbox_policy ~default:default_sandbox_policy;
       active_permission_profile;
       reasoning_effort;
+      disabled_plugin_ids = [];
       (* thread_start_task: history_mode.or(paginated when not
          ephemeral and the store supports paginated lists) *)
       history_mode =
@@ -1741,6 +1749,7 @@ let thread_of_rollout_lines lines : (thread, string) result =
               sandbox_policy = default_sandbox_policy;
               active_permission_profile = J.Null;
               reasoning_effort = None;
+              disabled_plugin_ids = [];
               history_mode =
                 Option.value (J.string_field "history_mode" payload)
                   ~default:"legacy";
@@ -2013,6 +2022,19 @@ let thread_of_rollout_lines lines : (thread, string) result =
                        with
                       | Some (J.Object _ as profile) ->
                           thread.active_permission_profile <- profile
+                      | _ -> ());
+                      (* saved disabled-plugin list restores from
+                         the settings snapshot when present
+                         (unit round 23) *)
+                      (match
+                         J.find "disabled_plugin_ids" settings
+                       with
+                      | Some (J.Array items) ->
+                          thread.disabled_plugin_ids <-
+                            List.filter_map
+                              (function
+                                | J.String id -> Some id | _ -> None)
+                              items
                       | _ -> ());
                       (* owned settings snapshot: cwd + roots
                          restore together; a snapshot without

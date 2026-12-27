@@ -44,6 +44,8 @@ module Turn_roots_wiring =
   Codex_appserver_unit_turn_roots_override_semantics
 module Permissions_profile_wiring =
   Codex_appserver_unit_permissions_profile_gate_semantics
+module Disabled_plugins_wiring =
+  Codex_appserver_unit_disabled_plugin_ids_semantics
 
 type config = {
   codex_home : string;
@@ -368,7 +370,9 @@ let thread_response_tail session (thread : thread_state) =
     ("model", J.String (Option.value thread.Store.model ~default:""));
     ("modelProvider", J.String thread.Store.model_provider);
     ("serviceTier", J.Null);
-    ("disabledPluginIds", J.Array []);
+    ( "disabledPluginIds",
+      Disabled_plugins_wiring.to_json thread.Store.disabled_plugin_ids
+    );
     ("cwd", J.String thread.Store.cwd);
     ( "runtimeWorkspaceRoots",
       J.Array
@@ -2680,6 +2684,13 @@ let handle_turn_start_decoded session id params =
               | Some reviewer ->
                   thread.Store.approvals_reviewer <- reviewer
               | None -> ());
+              (* disabledPluginIds sticky override (unit round
+                 23): present replaces (empty clears),
+                 absent/null preserves; malformed values never
+                 reach here (typed decode rejects first). *)
+              thread.Store.disabled_plugin_ids <-
+                Disabled_plugins_wiring.apply_patch
+                  ~current:thread.Store.disabled_plugin_ids raw;
               (match Settings_value_wiring.sandbox_policy_core raw with
               | Ok (Some policy) ->
                   thread.Store.sandbox_policy <- policy;

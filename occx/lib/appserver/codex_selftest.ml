@@ -41127,6 +41127,235 @@ for line in sys.stdin:
      && List.length session_pp.S.store.Store.order
         = order_before_history_pp);
 
+  (* unit round 23: disabledPluginIds saved-list sticky arms
+     (settings/update + turn/start replace/preserve/clear;
+     start/resume/fork tails and the settings snapshot echo
+     the saved list, never a silent []). *)
+  let module DP =
+    Codex_appserver
+    .Codex_appserver_unit_disabled_plugin_ids_semantics
+  in
+  check
+    "unit disabled-plugin-ids blocked registry unchanged 14 = 13 \
+     windows + 1 macos"
+    (DP.blocked_count = 14 && DP.blocked_windows_count = 13
+     && DP.blocked_macos_count = 1
+     && DP.blocked_converted_this_round = 0
+     && List.length DP.transcribed_modules = 5);
+  check "unit disabled-plugin-ids patch decision pure arms"
+    (DP.patch_of_params (parse_exn {|{}|}) = DP.Preserve
+     && DP.patch_of_params
+          (parse_exn {|{"disabledPluginIds":null}|})
+        = DP.Preserve
+     && DP.patch_of_params
+          (parse_exn {|{"disabledPluginIds":[]}|})
+        = DP.Replace []
+     && DP.patch_of_params
+          (parse_exn {|{"disabledPluginIds":["a","a","b"]}|})
+        = DP.Replace [ "a"; "a"; "b" ]
+     && DP.apply_patch ~current:[ "keep" ]
+          (parse_exn {|{"disabledPluginIds":null}|})
+        = [ "keep" ]
+     && DP.apply_patch ~current:[ "keep" ]
+          (parse_exn {|{"disabledPluginIds":[]}|})
+        = []
+     && DP.at_fork ~current:[ "keep" ] = [ "keep" ]);
+  let home_dp = Filename.concat test_home "disabled-plugins23-home" in
+  (try Unix.mkdir home_dp 0o755 with Unix.Unix_error _ -> ());
+  let session_dp =
+    S.create_session { test_config with codex_home = home_dp }
+  in
+  session_dp.S.store.Store.core <- S.mock_core_hook ();
+  ignore
+    (feed session_dp
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-dp","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session_dp {|{"method":"initialized"}|});
+  let any_dp needle lines =
+    List.exists
+      (fun line ->
+        let lh = String.length line and ln = String.length needle in
+        let rec go i =
+          i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+        in
+        ln = 0 || go 0)
+      lines
+  in
+  let tid_of_dp lines =
+    List.fold_left
+      (fun found line ->
+        match found with
+        | Some _ -> found
+        | None -> (
+            match J.parse line with
+            | Ok json -> (
+                match J.find "result" json with
+                | Some result -> (
+                    match J.find "thread" result with
+                    | Some thread -> J.string_field "id" thread
+                    | None -> None)
+                | None -> None)
+            | Error _ -> None))
+      None lines
+    |> Option.value ~default:""
+  in
+  let started_dp =
+    feed session_dp
+      {|{"id":2,"method":"thread/start","params":{"cwd":"/tmp","approvalPolicy":"untrusted"}}|}
+  in
+  let tid_dp = tid_of_dp started_dp in
+  let rpc_dp id method_ params =
+    feed session_dp
+      (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+         method_ params)
+  in
+  let resume_dp id =
+    rpc_dp id "thread/resume"
+      (Printf.sprintf {|{"threadId":"%s","excludeTurns":true}|} tid_dp)
+  in
+  ignore
+    (rpc_dp 9 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"hi"}]}|}
+          tid_dp));
+  let set_dp =
+    rpc_dp 10 "thread/settings/update"
+      (Printf.sprintf
+         {|{"threadId":"%s","disabledPluginIds":["alpha","beta"]}|}
+         tid_dp)
+  in
+  let resume_set_dp = resume_dp 11 in
+  check
+    "thread/settings/update disabledPluginIds echoes in snapshot \
+     and running resume tail"
+    (tid_dp <> ""
+     && any_dp {|"disabledPluginIds":[]|} started_dp
+     && any_dp {|"disabledPluginIds":["alpha","beta"]|} set_dp
+     && any_dp {|"disabledPluginIds":["alpha","beta"]|}
+          resume_set_dp);
+  let null_dp =
+    rpc_dp 12 "thread/settings/update"
+      (Printf.sprintf
+         {|{"threadId":"%s","disabledPluginIds":null,"model":"m23"}|}
+         tid_dp)
+  in
+  let empty_dp =
+    rpc_dp 13 "thread/settings/update"
+      (Printf.sprintf {|{"threadId":"%s"}|} tid_dp)
+  in
+  check
+    "thread/settings/update null disabledPluginIds preserves, \
+     empty update notifies nothing"
+    (any_dp {|"disabledPluginIds":["alpha","beta"]|} null_dp
+     && not (any_dp "thread/settings/updated" empty_dp));
+  let bad_settings_dp =
+    rpc_dp 14 "thread/settings/update"
+      (Printf.sprintf
+         {|{"threadId":"%s","disabledPluginIds":[42]}|} tid_dp)
+  in
+  check
+    "negative probe malformed settings disabledPluginIds rejects, \
+     no notification, saved list intact"
+    (any_dp "error" bad_settings_dp
+     && not (any_dp "thread/settings/updated" bad_settings_dp)
+     && any_dp {|"disabledPluginIds":["alpha","beta"]|}
+          (resume_dp 15));
+  let turn_set_dp =
+    rpc_dp 16 "turn/start"
+      (Printf.sprintf
+         {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"disabledPluginIds":["gamma"]}|}
+         tid_dp)
+  in
+  let after_turn_dp =
+    rpc_dp 17 "thread/settings/update"
+      (Printf.sprintf {|{"threadId":"%s","model":"m23b"}|} tid_dp)
+  in
+  check
+    "turn/start disabledPluginIds replaces sticky saved list"
+    (any_dp {|"method":"turn/started"|} turn_set_dp
+     && any_dp {|"disabledPluginIds":["gamma"]|} after_turn_dp
+     && any_dp {|"disabledPluginIds":["gamma"]|} (resume_dp 18));
+  ignore
+    (rpc_dp 19 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"disabledPluginIds":null}|}
+          tid_dp));
+  ignore
+    (rpc_dp 20 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"hi"}]}|}
+          tid_dp));
+  check "turn/start null/absent disabledPluginIds preserves"
+    (any_dp {|"disabledPluginIds":["gamma"]|} (resume_dp 21));
+  let thread_dp () =
+    Hashtbl.find session_dp.S.store.Store.threads tid_dp
+  in
+  let bad_turn_dp =
+    rpc_dp 22 "turn/start"
+      (Printf.sprintf
+         {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"disabledPluginIds":[42],"approvalPolicy":"never","cwd":"/var"}|}
+         tid_dp)
+  in
+  let bad_turn2_dp =
+    rpc_dp 23 "turn/start"
+      (Printf.sprintf
+         {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"disabledPluginIds":"gamma"}|}
+         tid_dp)
+  in
+  check
+    "negative probe malformed turn/start disabledPluginIds \
+     rejects, no turn or sticky change, saved list intact"
+    (any_dp "Invalid request" bad_turn_dp
+     && any_dp "Invalid request" bad_turn2_dp
+     && not (any_dp {|"method":"turn/started"|} bad_turn_dp)
+     && not (any_dp {|"method":"turn/started"|} bad_turn2_dp)
+     && (thread_dp ()).Store.cwd = "/tmp"
+     && (thread_dp ()).Store.approval_policy = J.String "untrusted"
+     && any_dp {|"disabledPluginIds":["gamma"]|} (resume_dp 24));
+  ignore
+    (rpc_dp 25 "turn/start"
+       (Printf.sprintf
+          {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"disabledPluginIds":[]}|}
+          tid_dp));
+  let after_clear_dp =
+    rpc_dp 26 "thread/settings/update"
+      (Printf.sprintf {|{"threadId":"%s","model":"m23c"}|} tid_dp)
+  in
+  check "turn/start empty disabledPluginIds clears saved list"
+    (any_dp {|"disabledPluginIds":[]|} after_clear_dp
+     && any_dp {|"disabledPluginIds":[]|} (resume_dp 27));
+  ignore
+    (rpc_dp 28 "thread/settings/update"
+       (Printf.sprintf
+          {|{"threadId":"%s","disabledPluginIds":["fork-a","fork-b"]}|}
+          tid_dp));
+  let fork_dp =
+    rpc_dp 29 "thread/fork"
+      (Printf.sprintf {|{"threadId":"%s"}|} tid_dp)
+  in
+  let fork_tid_dp = tid_of_dp fork_dp in
+  let fork_clear_dp =
+    rpc_dp 30 "thread/settings/update"
+      (Printf.sprintf
+         {|{"threadId":"%s","disabledPluginIds":[]}|} fork_tid_dp)
+  in
+  check
+    "thread/fork inherits disabledPluginIds, child clear does \
+     not reach back to source"
+    (fork_tid_dp <> "" && fork_tid_dp <> tid_dp
+     && any_dp {|"disabledPluginIds":["fork-a","fork-b"]|} fork_dp
+     && any_dp {|"disabledPluginIds":[]|} fork_clear_dp
+     && any_dp {|"disabledPluginIds":["fork-a","fork-b"]|}
+          (resume_dp 31));
+  ignore
+    (rpc_dp 32 "thread/archive"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_dp));
+  ignore
+    (rpc_dp 33 "thread/unarchive"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_dp));
+  check "cold thread/resume preserves disabledPluginIds tail"
+    (any_dp {|"disabledPluginIds":["fork-a","fork-b"]|}
+       (resume_dp 34));
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

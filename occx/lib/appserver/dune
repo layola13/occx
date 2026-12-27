@@ -179,6 +179,7 @@
   codex_appserver_unit_duplicate_envelope_field_semantics
   codex_appserver_unit_turn_roots_override_semantics
   codex_appserver_unit_permissions_profile_gate_semantics
+  codex_appserver_unit_disabled_plugin_ids_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

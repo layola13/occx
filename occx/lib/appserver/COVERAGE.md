@@ -10076,3 +10076,60 @@ one unrelated sigterm check flaked once and passed on rerun);
   frozen run showed the 6 frozen failures plus the known
   update-loop socket flake, which passed on the post-fix
   run).
+
+## Unit-test transcription round 23 (disabledPluginIds saved-list arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host.  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  app-server-protocol/src/protocol/v2/thread.rs
+  (ThreadSettingsUpdateParams/ThreadSettings
+  disabled_plugin_ids replace/preserve/clear contract,
+  start/resume/fork response tails from the config
+  snapshot), v2/turn.rs (TurnStartParams
+  disabled_plugin_ids sticky), request_processors/
+  turn_processor.rs (build_thread_settings_overrides
+  has_any_overrides arm) and thread_lifecycle.rs /
+  thread_processor.rs (resume/fork snapshot tails, fork
+  inheritance), into
+  `codex_appserver_unit_disabled_plugin_ids_semantics.ml`.
+  Lion four-class: pure semantic = patch decision and wire
+  projection; mock IO = in-process dispatch probes
+  (settings/update, turn/start, running/cold resume,
+  fork); blocked = live plugin-capability filtering
+  (upstream itself: saved list does not yet filter),
+  fork-boundary settings-snapshot restore, rollout
+  persistence across process restart beyond the
+  thread_settings snapshot read, and the 14 native census
+  arms; implementation detail = duplicate/unknown ids kept
+  verbatim.  ococ overlap: none, registered.
+- Frozen first: 11 new checks, 3 passed pre-fix (blocked
+  registry, pure patch arms, settings null-preserve via
+  the settings blob), 8 production failures clustered
+  fail-open (plus the known update-loop socket flake):
+  the saved list lived only in the settings blob, so
+  thread/start|resume|fork tails always reported
+  disabledPluginIds [] and turn/start disabledPluginIds
+  was dropped entirely -- a client disabling plugins was
+  told none were disabled and the next settings snapshot
+  reverted to the stale blob.  Fixed fail-closed: the
+  list is a thread-record field
+  (Store.disabled_plugin_ids), replaced by
+  thread/settings/update and turn/start (absent/null
+  preserves, [] clears, malformed rejects at typed decode
+  with no turn/notification/sticky change), inherited by
+  forks (child clear does not reach back), restored from
+  a thread_settings snapshot on rollout load, and echoed
+  from the field in the settings snapshot and every
+  start/resume/fork tail.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions;
+  registration 421 + 3,419 = 3,840).
+- Selftest: 1823 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut23-appserver;
+  frozen run showed the 8 frozen failures plus the known
+  update-loop socket flake, which passed on rerun).

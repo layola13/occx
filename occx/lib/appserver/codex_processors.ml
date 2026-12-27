@@ -84,6 +84,8 @@ module Fork_boundary_wiring =
   Codex_appserver_unit_thread_fork_boundary_semantics
 module Permissions_profile_wiring =
   Codex_appserver_unit_permissions_profile_gate_semantics
+module Disabled_plugins_wiring =
+  Codex_appserver_unit_disabled_plugin_ids_semantics
 module Command_policy_wiring =
   Codex_appserver_unit_command_exec_policy_semantics
 module List_cursor_wiring =
@@ -3628,6 +3630,12 @@ let dispatch ctx id wire raw_params =
           fork.Store.name <- thread.Store.name;
           fork.Store.environment_selection <-
             thread.Store.environment_selection;
+          (* fork inherits the source disabled-plugin selection
+             (unit round 23); clearing the child never reaches
+             back to the source record *)
+          fork.Store.disabled_plugin_ids <-
+            Disabled_plugins_wiring.at_fork
+              ~current:thread.Store.disabled_plugin_ids;
           (* goal snapshot inherits only on deferGoalContinuation
              (thread_fork_goal inherit_thread_goal_snapshot:
              verbatim copy retargeted at the fork) *)
@@ -3685,7 +3693,9 @@ let dispatch ctx id wire raw_params =
                         (Option.value fork.Store.model ~default:"") );
                     ("modelProvider", J.String fork.Store.model_provider);
                     ("serviceTier", J.Null);
-                    ("disabledPluginIds", J.Array []);
+                    ( "disabledPluginIds",
+                      Disabled_plugins_wiring.to_json
+                        fork.Store.disabled_plugin_ids );
                     ("cwd", J.String fork.Store.cwd);
                     ( "runtimeWorkspaceRoots",
                       J.Array
@@ -5202,6 +5212,14 @@ let dispatch ctx id wire raw_params =
                     in
                     if not has_overrides then empty id
                     else begin
+                      (* disabledPluginIds saved list (unit round
+                         23): present replaces (empty clears),
+                         absent/null preserves, shared with the
+                         turn/start sticky arm *)
+                      thread.Store.disabled_plugin_ids <-
+                        Disabled_plugins_wiring.apply_patch
+                          ~current:thread.Store.disabled_plugin_ids
+                          params;
                       (match str_field params "model" with
                       | Some model -> thread.Store.model <- Some model
                       | None -> ());
@@ -5343,7 +5361,8 @@ let dispatch ctx id wire raw_params =
                         J.Object
                           [
                             ( "disabledPluginIds",
-                              prev_or "disabledPluginIds" (J.Array []) );
+                              Disabled_plugins_wiring.to_json
+                                thread.Store.disabled_plugin_ids );
                             ("cwd", J.String thread.Store.cwd);
                             ( "environments",
                               prev_or "environments" J.Null );
