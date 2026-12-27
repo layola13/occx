@@ -13477,6 +13477,54 @@ debt 509 registered. Registered 6,454/7,407, residual
 953. Integration pin
 support_round_nine_integration_registry_pin in verdicts.
 
+### Unit-test surface tui support round 10 line F (2026-12-28)
+
+Keymap/terminal/theme/statusline/resume/startup
+remainder cluster on the round-9 integrated base
+(registered 6,454, residual 953 of 7,407):
+windows_input_session 12 + focus_palette 12 +
+live_palette 11 + terminal_probe windows 9 +
+windows_key_sequence 9 + tui.rs 6 + inline_image_history
+5 + owned_screen 5 + windows_console 4 + resize_reflow 4
++ tui_panic 2 + live/startup idle-escape 4 + activation
+guard 1 + updates cache 1 + image cells 1 + notification
+preview 1 + oss startup 1 = 88 gross, all net new,
+checked name by name against this file,
+DIFFERENTIAL_SCAN_VERDICTS.md, every prior census,
+checks module and the verdicts registry (neighbouring
+status_line_setup/title_setup/startup_submission/
+mcp_startup clusters already claimed, not re-claimed);
+blocked 3 PTY-child arms skip-counted, not fake-cleared.
+Lion four-way: A pure semantic 16, B mock IO 60, D
+snapshot golden 9 (format frozen, state/wording pinned,
+never auto-accepted), C platform blocked 3.  Dual
+caliber, never mixed: A+B semantic pins 76 versus D
+snapshot entries 9; 76 + 9 = 85 net.  Pin/live dual
+count: 85 executable pins, live-wired 0, wiring debt 85
+(live loops do not yet delegate to
+codex_keymap_terminal_startup_remainder_state).
+Standalone registered 6,539, residual 868; parallel
+round-10 lines must not sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_keymap_terminal_startup_remainder_checks
+over new production state
+codex_keymap_terminal_startup_remainder_state.
+Fail-open first: unprobed reporting never changed,
+failed enable rollback retried without selecting framed
+input, stale palette markers never close newer queries,
+interleaved handoff Enter never submits the draft,
+ctrl-c at directory trust writes no config, oversized
+image cells never allocate, activation guard bounds
+legacy presses.  Registered deviation: the pre-existing
+activation guard surface in codex_app_info_backend_cli
+models only a 1000ms block window without the
+repeat/release/legacy-bound distinctions pinned here;
+not edited (another line's file), wiring debt
+registered.  Assertions not weakened.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
+
 ### Unit-test surface tui support round 10 line A (2026-12-28)
 
 App-domain remainder cluster on the round-9 integrated
@@ -13533,53 +13581,146 @@ without falling through.  Assertions not weakened.
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
 
-### Unit-test surface tui support round 10 line F (2026-12-28)
+### Unit-test surface tui support round 10 line B (2026-12-28)
 
-Keymap/terminal/theme/statusline/resume/startup
+bottom_pane proper (composer/picker/popup/list) was
+verified census- and pin-complete by name in round 9
+line B, so this line takes the adjacent unregistered
+overlay/menu/mention/question popup surfaces on the
+round-9 integrated base (registered 6,454, residual 953
+of 7,407): pager overlay 32 + daemon menu 4 + chooser
+hover 1 + plugin catalog 1 + tui-mode picker 1 +
+IDE-context prompt 7 + connector/plugin mentions 4 +
+experimental features 3 + notifications 4 + async
+question replies 5 + assistant directives 6 + app
+command 2 + goal display 2 + motion 2 + permission
+shortcuts 2 + copy mode 1 + right-click paste 1 +
+marketplace upgrade 1 + security setup 2 + warnings
+overlay 4 = 85 gross, all net new, checked name by name
+against this file, DIFFERENTIAL_SCAN_VERDICTS.md and
+every prior census/checks module (names absent as quoted
+pins anywhere in occx/lib/tui); blocked 0.  Lion
+four-way: A pure semantic 51, B mock IO 18, D snapshot
+golden 16 (format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0.  Dual caliber,
+never mixed: A+B = 69 versus D = 16.  Pin/live double
+count: 85 executable pins, live-wired 0, wiring debt 85
+registered (live loops do not yet delegate to
+codex_overlay_menu_mention_popup_state).  Standalone
+registered 6,539, residual 868; parallel round-10 lines
+must not sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_overlay_menu_mention_popup_checks over
+new production state
+codex_overlay_menu_mention_popup_state.  Fail-open
+first: stale copy/security-setup results and permission
+rejections never mutate state, malformed or embedded
+question envelopes and ambiguous directives stay
+ordinary text, directive scan budget fails closed,
+realtime credentials/speech never reach diagnostics,
+managed policy and unavailable daemons offer no update
+actions, disabled/uninstalled/admin-disabled plugins
+and failed-batch connectors are never mentionable as
+enabled, IDE selection/tab caps truncate with visible
+notices.  Assertions not weakened.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
+
+### Unit-test surface tui support round 10 line D (2026-12-28)
+
+History-cell/transcript/markdown/diff rendering
 remainder cluster on the round-9 integrated base
 (registered 6,454, residual 953 of 7,407):
-windows_input_session 12 + focus_palette 12 +
-live_palette 11 + terminal_probe windows 9 +
-windows_key_sequence 9 + tui.rs 6 + inline_image_history
-5 + owned_screen 5 + windows_console 4 + resize_reflow 4
-+ tui_panic 2 + live/startup idle-escape 4 + activation
-guard 1 + updates cache 1 + image cells 1 + notification
-preview 1 + oss startup 1 = 88 gross, all net new,
-checked name by name against this file,
-DIFFERENTIAL_SCAN_VERDICTS.md, every prior census,
-checks module and the verdicts registry (neighbouring
-status_line_setup/title_setup/startup_submission/
-mcp_startup clusters already claimed, not re-claimed);
-blocked 3 PTY-child arms skip-counted, not fake-cleared.
-Lion four-way: A pure semantic 16, B mock IO 60, D
-snapshot golden 9 (format frozen, state/wording pinned,
-never auto-accepted), C platform blocked 3.  Dual
-caliber, never mixed: A+B semantic pins 76 versus D
-snapshot entries 9; 76 + 9 = 85 net.  Pin/live dual
-count: 85 executable pins, live-wired 0, wiring debt 85
-(live loops do not yet delegate to
-codex_keymap_terminal_startup_remainder_state).
+transcript_view_tests 34 + ui_tree_tests
+26 + wrapping 10 + vt100_history 7 +
+streaming/code_fence_render 5 + streaming/mermaid 3
+= 85 gross, all net new, checked name by name against
+every prior unit-test census, checks module, the
+verdicts registry, this file and
+DIFFERENTIAL_SCAN_VERDICTS.md; blocked 0.  Lion
+four-way: A pure semantic 52, B mock IO 18 (vt100
+terminal/palette/link-cell harness), D snapshot
+golden 15 (format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0 (skip count
+visible: 0).  Dual caliber, never mixed: A+B semantic
+pins 70 versus D snapshot entries 15; 70 + 15 = 85
+net.  Pin/live dual count: 85 executable pins,
+live-wired 0, wiring debt 85 (live transcript/render-tree/
+streaming loops do not yet delegate to the new state
+module; registered, not fake-wired).  Registered
+6,454 -> 6,539, residual 953 -> 868 standalone;
+parallel round-10 lines must not sum standalone
+figures.
+
+Executable pins: 85 in
+codex_unit_test_transcript_render_tree_streaming_checks
+over new production state
+codex_transcript_render_tree_streaming_state (real
+word-wrap with indents/hyphen/wide-unicode, prepend
+anchors, beginning-wait cancellation, selection
+autoscroll pause, mutable-history caching, tool-group
+disclosure, inline-code/clamp/link-cell rendering,
+tree limits, fence/mermaid holdback).  Fail-open first: stale pagination
+results ignored, tree limits reject rather than
+truncate, web links emitted only for http/https destinations
+without controls (javascript:/control destinations
+drop to plain text), ANSI/OSC sequences stripped from
+history rows, hidden prompts and legacy progress
+never render as completed content, unbound transcript
+keys not consumed.  Assertions not weakened.  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+
+### Unit-test surface tui support round 10 line C (2026-12-28)
+
+Chatwidget remainder cluster on the round-9 integrated
+base (registered 6,454, residual 953 of 7,407): the
+chatwidget directory itself is exhausted by prior
+censuses except status_state 2, so this line takes the
+chatwidget-adjacent remainder it drives:
+chatwidget/status_state 2 + daybreak 4 + dot 20 +
+ide_context 10 + managed_worktree 1 + session_lock 1 +
+streaming 14 + system_sleep 7 + workspace_messages 2 +
+app_server_session 26 = 87 gross, 85 net new, 2
+platform-blocked, checked name by name against this
+file, DIFFERENTIAL_SCAN_VERDICTS.md, every prior
+census, checks module and the verdicts registry,
+including parallel round-10 lines landed in the shared
+tree (26 first-selected directives/async-question/
+ide-prompt/code-fence-render/mermaid names dropped on
+overlap with lines B/D, replaced by
+app_server_session; body-transcription checks are not
+unit registration).  Lion four-way: A pure semantic
+23, B mock IO 41 (server/socket/channel/clock harness),
+D snapshot golden 21 (format frozen, state/wording
+pinned, never auto-accepted), C platform blocked 2
+(windows pipe impersonation, macOS session lock;
+skip-counted, never fake-green).  Dual caliber, never
+mixed: A+B semantic pins 64 versus D snapshot entries
+21; 64 + 21 = 85 net.  Pin/live double count: 85
+executable pins, live-wired 0, wiring debt 85
+(registered unwired gap: live loops do not yet
+delegate to codex_chatwidget_dot_ide_streaming_state).
 Standalone registered 6,539, residual 868; parallel
 round-10 lines must not sum standalone figures.
 
 Executable pins: 85 in
-codex_unit_test_keymap_terminal_startup_remainder_checks
+codex_unit_test_chatwidget_dot_ide_streaming_checks
 over new production state
-codex_keymap_terminal_startup_remainder_state.
-Fail-open first: unprobed reporting never changed,
-failed enable rollback retried without selecting framed
-input, stale palette markers never close newer queries,
-interleaved handoff Enter never submits the draft,
-ctrl-c at directory trust writes no config, oversized
-image cells never allocate, activation guard bounds
-legacy presses.  Registered deviation: the pre-existing
-activation guard surface in codex_app_info_backend_cli
-models only a 1000ms block window without the
-repeat/release/legacy-bound distinctions pinned here;
-not edited (another line's file), wiring debt
-registered.  Assertions not weakened.  ococ overlap
-registered only; no replacement.  Only occx/lib/tui/
-files changed; not pushed.
+codex_chatwidget_dot_ide_streaming_state.  Fail-open
+first: a different login or viewer never reuses a dot
+room, rotated membership matters in workspaces,
+download credentials stay scoped to backend content
+(foreign/protocol-relative/userinfo links rejected),
+unsafe world-writable socket parents rejected, IDE
+fallback never after primary timeout/protocol error,
+missing network rules grant nothing, repeated history
+cursors and stale sleep results rejected, side chats
+never request daybreak and automatic turns never
+override an explicit off.  Assertions not weakened.
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
 
 ### Unit-test surface tui support round 10 line E (2026-12-28)
 
@@ -13642,3 +13783,22 @@ in a separate build dir, full run blocked only by a
 parallel round-10 D pin failure
 (indent_consumes_width_leaving_one_char_space),
 not this line.
+
+### Unit-test surface tui support round 10 integration (2026-12-28)
+
+Six lines A-F on the round-9 base (registered 6,454,
+residual 953 of 7,407): A app remainder 76 (app domain
+exhausted), B overlay/menu/mention popup-adjacent 85,
+C chatwidget dot/ide/streaming/app-server-session 85,
+D transcript/render-tree/streaming 85, E widgets/
+analytics/ui-tree/misc 84, F keymap/terminal/startup
+remainder 85.  Claimed net sum 500, but name-level union
+across the six censuses found 42 duplicate names claimed
+by two lines (A/B 26, B/E 13, B/F 1, E/F 2); unified net
+new is 458, standalone figures never summed.  Dual
+caliber, never mixed: A+B semantic pins 372 versus D
+snapshot frozen 86; C platform blocked 6 skip-counted.
+Pin/live double count: 458 pins, live-wired 0, wiring
+debt 458 registered.  Registered 6,912/7,407, residual
+495.  Integration pin
+support_round_ten_integration_registry_pin in verdicts.

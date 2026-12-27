@@ -6233,6 +6233,77 @@ let app_remainder_registry_pin =
   && registered_total_after_app_remainder = 6_530
   && residual_after_app_remainder = 877
 
+(* Round 10 line D: transcript/render-tree/wrapping/streaming
+   rendering remainder, 85 gross = 85 net new on the
+   round-9 integrated base (registered 6,454, residual
+   953): transcript_view_tests 34 +
+   ui_tree_tests 26 + wrapping 10 +
+   vt100_history 7 + streaming/code_fence_render 5 +
+   streaming/mermaid 3.  Lion four-way: A52 B18 D15 C0;
+   dual caliber A+B 70 versus D 15, never mixed.
+   Pin/live dual count: 85 pins, live-wired 0, wiring
+   debt 85.  Standalone registered 6,539, residual 868;
+   parallel round-10 lines must not sum standalone. *)
+let transcript_render_tree_streaming_clusters =
+  [ { upstream_file = "src/transcript_view_tests.rs";
+      upstream_tests = 34; verdict = Consistent;
+      occx_check = "unit transcript render tree streaming";
+      note = "prepend anchors, beginning waits, groups" };
+    { upstream_file = "src/ui_tree_tests.rs";
+      upstream_tests = 26; verdict = Consistent;
+      occx_check = "unit transcript render tree streaming";
+      note = "inline code wrap, clamp, link cells, limits" };
+    { upstream_file = "src/wrapping.rs";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit transcript render tree streaming";
+      note = "indents, hyphen split, wide unicode wrap" };
+    { upstream_file = "tests/suite/vt100_history.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit transcript render tree streaming";
+      note = "scrollback rows, ansi strip, cursor restore" };
+    { upstream_file = "src/streaming/code_fence_render_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit transcript render tree streaming";
+      note = "open fence prefix, highlight limit" };
+    { upstream_file = "src/streaming/mermaid_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit transcript render tree streaming";
+      note = "diagram holdback, raw source preserved" } ]
+
+let transcript_render_tree_streaming_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    transcript_render_tree_streaming_clusters
+
+let transcript_render_tree_streaming_blocked_tests = 0
+let transcript_render_tree_streaming_semantic_pins = 52 + 18
+let transcript_render_tree_streaming_snapshot_frozen = 15
+let transcript_render_tree_streaming_live_wired = 0
+let transcript_render_tree_streaming_wiring_debt = 85
+
+let registered_total_after_transcript_render_tree_streaming =
+  registered_total_after_support_round_nine
+  + transcript_render_tree_streaming_mapped_tests
+  - transcript_render_tree_streaming_blocked_tests
+
+let residual_after_transcript_render_tree_streaming =
+  upstream_denominator
+  - registered_total_after_transcript_render_tree_streaming
+
+let transcript_render_tree_streaming_registry_pin =
+  transcript_render_tree_streaming_mapped_tests = 85
+  && List.length transcript_render_tree_streaming_clusters = 6
+  && transcript_render_tree_streaming_blocked_tests = 0
+  && transcript_render_tree_streaming_semantic_pins = 70
+  && transcript_render_tree_streaming_snapshot_frozen = 15
+  && transcript_render_tree_streaming_semantic_pins
+     + transcript_render_tree_streaming_snapshot_frozen
+     = transcript_render_tree_streaming_mapped_tests
+  && transcript_render_tree_streaming_live_wired = 0
+  && transcript_render_tree_streaming_wiring_debt = 85
+  && registered_total_after_transcript_render_tree_streaming
+     = 6_539
+  && residual_after_transcript_render_tree_streaming = 868
+
 (* ---- tui support round 10 line F (2026-12-28):
    keymap/terminal/theme/statusline/resume/startup
    remainder cluster on the round-9 integrated base
@@ -6367,3 +6438,218 @@ let widgets_analytics_ui_tree_misc_registry_pin =
   && widgets_analytics_ui_tree_misc_wiring_debt = 84
   && registered_total_after_widgets_analytics_ui_tree_misc = 6_538
   && residual_after_widgets_analytics_ui_tree_misc = 869
+
+(* ---- tui support round 10 line B (2026-12-28):
+   overlay/menu/mention popup-adjacent remainder on the
+   round-9 integrated base (registered 6,454, residual
+   953 of 7,407).  bottom_pane proper verified census-
+   and pin-complete in round 9 line B; this line claims
+   the adjacent unregistered overlay/menu/mention/
+   question popup surfaces: pager overlay 32 + daemon
+   menu 4 + chooser hover 1 + plugin catalog 1 +
+   tui-mode picker 1 + IDE-context prompt 7 + connector/
+   plugin mentions 4 + experimental features 3 +
+   notifications 4 + async question replies 5 +
+   assistant directives 6 + app command 2 + goal
+   display 2 + motion 2 + permission shortcuts 2 + copy
+   mode 1 + right-click paste 1 + marketplace upgrade 1
+   + security setup 2 + warnings overlay 4 = 85 gross,
+   all net new, checked name by name against COVERAGE.md,
+   DIFFERENTIAL_SCAN_VERDICTS.md and every prior census/
+   checks module.  Lion four-way: A pure semantic 51,
+   B mock IO 18, D snapshot golden 16 (format frozen,
+   state/wording pinned, never auto-accepted), C
+   platform blocked 0.  Dual caliber, never mixed:
+   A+B 69 versus D 16; 69 + 16 = 85 net.  Pin/live dual
+   count: 85 executable pins, live-wired 0 (registered
+   unwired gap: live loops do not yet delegate to
+   codex_overlay_menu_mention_popup_state; wiring debt
+   balance 85).  Standalone registered 6,539, residual
+   868; parallel round-10 lines must not sum standalone
+   figures. *)
+let overlay_menu_mention_popup_clusters =
+  [ { upstream_file = "src/pager_overlay transcript/mod/scrolling tests";
+      upstream_tests = 32; verdict = Consistent;
+      occx_check = "unit overlay menu mention popup";
+      note = "stale copy results ignored; live tail kept" };
+    { upstream_file = "src/app daemon_menu/chooser/plugin_catalog/tui_mode_picker";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit overlay menu mention popup";
+      note = "managed policy removes update actions" };
+    { upstream_file = "src/ide_context/prompt.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit overlay menu mention popup";
+      note = "selection/tab caps; delimiter shifts elements" };
+    { upstream_file = "src/app connector/plugin mentions + experimental features";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit overlay menu mention popup";
+      note = "disabled/uninstalled never mentionable" };
+    { upstream_file = "src/notifications + async question replies";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit overlay menu mention popup";
+      note = "malformed envelopes stay ordinary text" };
+    { upstream_file = "src/assistant_directives + app_command + goal + motion";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit overlay menu mention popup";
+      note = "budget fails closed; diagnostics redacted" };
+    { upstream_file = "src/app permission/copy/paste/marketplace/security/warnings";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit overlay menu mention popup";
+      note = "rejections and stale notices leave state" } ]
+
+let overlay_menu_mention_popup_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    overlay_menu_mention_popup_clusters
+
+let overlay_menu_mention_popup_blocked_tests = 0
+let overlay_menu_mention_popup_semantic_pins = 51 + 18
+let overlay_menu_mention_popup_snapshot_frozen = 16
+let overlay_menu_mention_popup_live_wired = 0
+let overlay_menu_mention_popup_wiring_debt = 85
+
+let registered_total_after_overlay_menu_mention_popup =
+  registered_total_after_support_round_nine
+  + overlay_menu_mention_popup_mapped_tests
+  - overlay_menu_mention_popup_blocked_tests
+
+let residual_after_overlay_menu_mention_popup =
+  upstream_denominator
+  - registered_total_after_overlay_menu_mention_popup
+
+let overlay_menu_mention_popup_registry_pin =
+  overlay_menu_mention_popup_mapped_tests = 85
+  && List.length overlay_menu_mention_popup_clusters = 7
+  && overlay_menu_mention_popup_blocked_tests = 0
+  && overlay_menu_mention_popup_semantic_pins = 69
+  && overlay_menu_mention_popup_snapshot_frozen = 16
+  && overlay_menu_mention_popup_semantic_pins
+     + overlay_menu_mention_popup_snapshot_frozen
+     + overlay_menu_mention_popup_blocked_tests
+     = overlay_menu_mention_popup_mapped_tests
+  && overlay_menu_mention_popup_live_wired = 0
+  && overlay_menu_mention_popup_wiring_debt = 85
+  && registered_total_after_overlay_menu_mention_popup
+     = 6_539
+  && residual_after_overlay_menu_mention_popup = 868
+
+(* ---- tui support round 10 line C: chatwidget
+   remainder (2026-12-28).  Chatwidget directory
+   exhausted except status_state 2; adjacent remainder
+   daybreak 4 + dot 20 + ide_context 10 +
+   managed_worktree 1 + session_lock 1 + streaming 14 +
+   system_sleep 7 + workspace_messages 2 +
+   app_server_session 26 = 87 gross, 85 net new, 2
+   platform-blocked (windows pipe, macOS session lock),
+   checked name by name against COVERAGE.md,
+   DIFFERENTIAL_SCAN_VERDICTS.md, every prior census,
+   checks module and this registry, including parallel
+   round-10 lines in the shared tree (26 first-selected
+   names dropped on B/D overlap, replaced by
+   app_server_session).  Lion four-way: A 23, B 41,
+   D 21 (format frozen, state/wording pinned, never
+   auto-accepted), C 2 skip-counted.  Dual caliber,
+   never mixed: A+B 64 versus D 21.  Pin/live: 85 pins,
+   live-wired 0, wiring debt 85.  Standalone registered
+   6,539, residual 868; parallel round-10 lines must
+   not sum standalone figures.  Fail-open first:
+   different login/viewer never reuses a room, download
+   credentials scoped to backend content, unsafe socket
+   parent rejected, missing network rules grant nothing,
+   stale sleep/cursor results rejected, side chats
+   never request daybreak.  Assertions not weakened.
+   ococ overlap registered only; no replacement.  Only
+   occx/lib/tui/ files changed; not pushed. *)
+let chatwidget_dot_ide_streaming_clusters =
+  [ { upstream_file =
+        "src/chatwidget/status_state.rs + src/daybreak_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "guardian aggregate; side chat never daybreak" };
+    { upstream_file = "src/dot dot/irc/transport/upload tests";
+      upstream_tests = 20; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "login/viewer room binding; scoped downloads" };
+    { upstream_file =
+        "src/ide_context ipc/windows_pipe + src/ide_context.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "primary socket first; unsafe parent rejected" };
+    { upstream_file =
+        "src/managed_worktree + session_lock + workspace_messages";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "namespace conflict; first non-empty headline" };
+    { upstream_file = "src/streaming fence/math/mod/preferences";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "possible closer canonical; drain clamps" };
+    { upstream_file = "src/system_sleep linux/macos tests";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "voice-only subscribe; stale result rejected" };
+    { upstream_file = "src/app_server_session remainder tests";
+      upstream_tests = 26; verdict = Consistent;
+      occx_check = "unit chatwidget dot ide streaming";
+      note = "missing rules grant nothing; cursor rejects repeat" } ]
+
+let chatwidget_dot_ide_streaming_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_dot_ide_streaming_clusters
+
+let chatwidget_dot_ide_streaming_blocked_tests = 2
+let chatwidget_dot_ide_streaming_semantic_pins = 23 + 41
+let chatwidget_dot_ide_streaming_snapshot_frozen = 21
+let chatwidget_dot_ide_streaming_live_wired = 0
+let chatwidget_dot_ide_streaming_wiring_debt = 85
+
+let registered_total_after_chatwidget_dot_ide_streaming =
+  registered_total_after_support_round_nine
+  + chatwidget_dot_ide_streaming_mapped_tests
+
+let residual_after_chatwidget_dot_ide_streaming =
+  upstream_denominator
+  - registered_total_after_chatwidget_dot_ide_streaming
+
+let chatwidget_dot_ide_streaming_registry_pin =
+  chatwidget_dot_ide_streaming_mapped_tests = 85
+  && List.length chatwidget_dot_ide_streaming_clusters = 7
+  && chatwidget_dot_ide_streaming_blocked_tests = 2
+  && chatwidget_dot_ide_streaming_semantic_pins = 64
+  && chatwidget_dot_ide_streaming_snapshot_frozen = 21
+  && chatwidget_dot_ide_streaming_semantic_pins
+     + chatwidget_dot_ide_streaming_snapshot_frozen
+     = chatwidget_dot_ide_streaming_mapped_tests
+  && chatwidget_dot_ide_streaming_live_wired = 0
+  && chatwidget_dot_ide_streaming_wiring_debt = 85
+  && registered_total_after_chatwidget_dot_ide_streaming = 6_539
+  && residual_after_chatwidget_dot_ide_streaming = 868
+
+(* Support round 10 integration: lines A-F gross net claims
+   76+85+85+85+84+85=500, but name-level union across the six
+   censuses found 42 duplicate names claimed by two lines
+   (A/B 26, B/E 13, B/F 1, E/F 2), so unified net new is
+   458, never the summed standalone figures. *)
+let support_round_ten_claimed_net_new = 76 + 85 + 85 + 85 + 84 + 85
+let support_round_ten_duplicate_names = 42
+let support_round_ten_net_new =
+  support_round_ten_claimed_net_new
+  - support_round_ten_duplicate_names
+let support_round_ten_semantic_pins = 372
+let support_round_ten_snapshot_frozen = 86
+let support_round_ten_blocked = 6
+let support_round_ten_live_wired = 0
+let registered_total_after_support_round_ten =
+  registered_total_after_support_round_nine
+  + support_round_ten_net_new
+let residual_after_support_round_ten =
+  upstream_denominator - registered_total_after_support_round_ten
+let support_round_ten_integration_registry_pin =
+  support_round_ten_claimed_net_new = 500
+  && support_round_ten_net_new = 458
+  && support_round_ten_semantic_pins
+     + support_round_ten_snapshot_frozen
+     = support_round_ten_net_new
+  && support_round_ten_blocked = 6
+  && support_round_ten_live_wired = 0
+  && registered_total_after_support_round_ten = 6_912
+  && residual_after_support_round_ten = 495

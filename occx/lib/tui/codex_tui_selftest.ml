@@ -5900,6 +5900,18 @@ let () =
     Codex_unit_test_app_remainder_checks.all_pins;
   check "unit test verdicts app remainder registry"
     Codex_unit_test_verdicts.app_remainder_registry_pin;
+  check "unit transcript render tree streaming census registry"
+    Codex_unit_test_transcript_render_tree_streaming_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcript render tree streaming " ^ name) ok)
+    Codex_unit_test_transcript_render_tree_streaming_checks
+    .all_pins;
+  check
+    "unit test verdicts transcript render tree streaming registry"
+    Codex_unit_test_verdicts
+    .transcript_render_tree_streaming_registry_pin;
   check "unit keymap terminal startup remainder census registry"
     Codex_unit_test_keymap_terminal_startup_remainder_census
     .census_pin;
@@ -5920,4 +5932,27 @@ let () =
   check "unit test verdicts widgets analytics ui tree misc registry"
     Codex_unit_test_verdicts
     .widgets_analytics_ui_tree_misc_registry_pin;
+  check "unit overlay menu mention popup census registry"
+    Codex_unit_test_overlay_menu_mention_popup_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit overlay menu mention popup " ^ name) ok)
+    Codex_unit_test_overlay_menu_mention_popup_checks
+    .all_pins;
+  check "unit test verdicts overlay menu mention popup registry"
+    Codex_unit_test_verdicts
+    .overlay_menu_mention_popup_registry_pin;
+  check "unit chatwidget dot ide streaming census registry"
+    Codex_unit_test_chatwidget_dot_ide_streaming_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget dot ide streaming " ^ name) ok)
+    Codex_unit_test_chatwidget_dot_ide_streaming_checks.all_pins;
+  check "unit test verdicts chatwidget dot ide streaming registry"
+    Codex_unit_test_verdicts
+    .chatwidget_dot_ide_streaming_registry_pin;
+  check "support round ten integration registry"
+    Codex_unit_test_verdicts
+    .support_round_ten_integration_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
