@@ -41356,6 +41356,183 @@ for line in sys.stdin:
     (any_dp {|"disabledPluginIds":["fork-a","fork-b"]|}
        (resume_dp 34));
 
+  (* unit round 24: thread/list filter value arms (filter-id
+     cap/parse, relation conflicts and id parses,
+     includeAttached/searchTerm, projectId, originators;
+     normalized id spellings match the stored thread). *)
+  let module LF =
+    Codex_appserver
+    .Codex_appserver_unit_thread_list_filter_value_semantics
+  in
+  check
+    "unit thread-list-filter blocked registry unchanged 14 = 13 \
+     windows + 1 macos"
+    (LF.blocked_count = 14 && LF.blocked_windows_count = 13
+     && LF.blocked_macos_count = 1
+     && LF.blocked_converted_this_round = 0
+     && List.length LF.transcribed_modules = 2);
+  check "unit thread-list-filter pure guard arms"
+    (LF.parse_filter_ids ~kind:"included"
+       (List.init 101 (fun _ -> tid_dp))
+     = Error
+         (-32602, "includedThreadIds accepts at most 100 entries")
+     && (match
+           LF.validate ~project_exists:(fun _ -> false)
+             ~project_selector:(Some (Some ""))
+             (parse_exn {|{}|})
+         with
+        | Error (-32602, "projectId must not be empty") -> true
+        | _ -> false)
+     && (match
+           LF.validate ~project_exists:(fun _ -> true)
+             ~project_selector:None
+             (parse_exn
+                {|{"parentThreadId":"x","ancestorThreadId":"y"}|})
+         with
+        | Error
+            ( -32600,
+              "parentThreadId and ancestorThreadId are mutually \
+               exclusive" ) ->
+            true
+        | _ -> false));
+  let ids101_lf =
+    String.concat ","
+      (List.init 101 (fun _ -> Printf.sprintf {|"%s"|} tid_dp))
+  in
+  let list_lf id params = rpc_dp id "thread/list" params in
+  check
+    "negative probe thread/list includedThreadIds over cap \
+     rejects -32602, no page"
+    (let lines =
+       list_lf 40
+         (Printf.sprintf {|{"includedThreadIds":[%s]}|} ids101_lf)
+     in
+     any_dp {|"code":-32602|} lines
+     && any_dp "includedThreadIds accepts at most 100 entries" lines
+     && not (any_dp {|"data":|} lines));
+  check
+    "negative probe thread/list excludedThreadIds over cap \
+     rejects -32602, no page"
+    (let lines =
+       list_lf 41
+         (Printf.sprintf {|{"excludedThreadIds":[%s]}|} ids101_lf)
+     in
+     any_dp {|"code":-32602|} lines
+     && any_dp "excludedThreadIds accepts at most 100 entries" lines
+     && not (any_dp {|"data":|} lines));
+  check
+    "negative probe thread/list malformed filter ids reject \
+     -32602 instead of matching/excluding nothing"
+    (let included =
+       list_lf 42 {|{"includedThreadIds":["not-a-thread"]}|}
+     in
+     let excluded =
+       list_lf 43 {|{"excludedThreadIds":["not-a-thread"]}|}
+     in
+     any_dp {|"code":-32602|} included
+     && any_dp "invalid included thread id:" included
+     && any_dp {|"code":-32602|} excluded
+     && any_dp "invalid excluded thread id:" excluded);
+  check
+    "negative probe thread/list relation conflicts reject -32600"
+    (let both =
+       list_lf 44
+         (Printf.sprintf
+            {|{"parentThreadId":"%s","ancestorThreadId":"%s"}|}
+            tid_dp tid_dp)
+     in
+     let attached =
+       list_lf 45
+         (Printf.sprintf
+            {|{"attachedToThreadId":"%s","parentThreadId":"%s"}|}
+            tid_dp tid_dp)
+     in
+     any_dp {|"code":-32600|} both
+     && any_dp
+          "parentThreadId and ancestorThreadId are mutually \
+           exclusive"
+          both
+     && any_dp {|"code":-32600|} attached
+     && any_dp
+          "attachedToThreadId cannot be combined with \
+           parentThreadId or ancestorThreadId"
+          attached);
+  check
+    "negative probe thread/list malformed relation ids reject \
+     -32600 with upstream wording"
+    (let parent = list_lf 46 {|{"parentThreadId":"nope"}|} in
+     let ancestor = list_lf 47 {|{"ancestorThreadId":"nope"}|} in
+     let attached = list_lf 48 {|{"attachedToThreadId":"nope"}|} in
+     any_dp {|"code":-32600|} parent
+     && any_dp "invalid parent thread id:" parent
+     && any_dp "invalid ancestor thread id:" ancestor
+     && any_dp "invalid attached thread parent id:" attached);
+  check
+    "negative probe thread/list includeAttachedThreads without \
+     searchTerm rejects, with searchTerm lists"
+    (let missing =
+       list_lf 49 {|{"includeAttachedThreads":true}|}
+     in
+     let blank =
+       list_lf 50
+         {|{"includeAttachedThreads":true,"searchTerm":"  "}|}
+     in
+     let present =
+       list_lf 51
+         {|{"includeAttachedThreads":true,"searchTerm":"hi"}|}
+     in
+     any_dp {|"code":-32600|} missing
+     && any_dp
+          "includeAttachedThreads requires a non-empty searchTerm"
+          missing
+     && any_dp
+          "includeAttachedThreads requires a non-empty searchTerm"
+          blank
+     && any_dp tid_dp present);
+  check
+    "negative probe thread/list empty/unknown projectId and \
+     originators reject -32602"
+    (let empty = list_lf 52 {|{"projectId":""}|} in
+     let unknown = list_lf 53 {|{"projectId":"bogus-xyz"}|} in
+     let originators = list_lf 54 {|{"originators":["cli"]}|} in
+     any_dp {|"code":-32602|} empty
+     && any_dp "projectId must not be empty" empty
+     && any_dp {|"code":-32602|} unknown
+     && any_dp "project not found: bogus-xyz" unknown
+     && any_dp {|"code":-32602|} originators
+     && any_dp
+          "originator filtering is not supported by the local \
+           app-server"
+          originators);
+  check
+    "thread/list normalized filter id spellings match stored \
+     thread (uppercase included, braced excluded)"
+    (let upper = String.uppercase_ascii tid_dp in
+     let included =
+       list_lf 55
+         (Printf.sprintf {|{"includedThreadIds":["%s"]}|} upper)
+     in
+     let excluded =
+       list_lf 56
+         (Printf.sprintf {|{"excludedThreadIds":["{%s}"]}|} tid_dp)
+     in
+     tid_dp <> ""
+     && any_dp (Printf.sprintf {|"id":"%s"|} tid_dp) included
+     && not (any_dp (Printf.sprintf {|"id":"%s"|} tid_dp) excluded));
+  check
+    "thread/list included empty matches nothing, excluded self \
+     empties page, plain list still lists"
+    (let included_empty = list_lf 57 {|{"includedThreadIds":[]}|} in
+     let excluded_self =
+       list_lf 58
+         (Printf.sprintf {|{"excludedThreadIds":["%s"]}|} tid_dp)
+     in
+     let plain = list_lf 59 {|{}|} in
+     not (any_dp (Printf.sprintf {|"id":"%s"|} tid_dp) included_empty)
+     && not
+          (any_dp (Printf.sprintf {|"id":"%s"|} tid_dp) excluded_self)
+     && any_dp (Printf.sprintf {|"id":"%s"|} tid_dp) plain);
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

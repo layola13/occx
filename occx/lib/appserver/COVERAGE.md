@@ -10133,3 +10133,45 @@ one unrelated sigterm check flaked once and passed on rerun);
   TMPDIR/build-dir under ~/workspace/.tmp-cache/ut23-appserver;
   frozen run showed the 8 frozen failures plus the known
   update-loop socket flake, which passed on rerun).
+
+## Unit-test round 24 (tui-support second round): thread/list filter value arms
+
+- Transcribed thread_list_response_inner guard order +
+  parse_thread_list_ids (thread_processor.rs) and
+  ThreadListParams filter fields (v2/thread.rs) into
+  `codex_appserver_unit_thread_list_filter_value_semantics.ml`,
+  wired fail-closed in codex_processors.ml thread/list.
+  Lion four-class: pure semantic = guard decisions +
+  normalized filter projection; mock IO = in-process
+  dispatch probes; blocked = attached-threads store
+  relation (no attached-parent field in the store; valid
+  attachedToThreadId validated/conflict-checked, page
+  filter registered not faked), currentAccountOnly
+  scoping, useStateDbOnly selection, and the 14 native
+  census arms; implementation detail = uuid parse error
+  wording.  ococ overlap: none, registered.
+- Frozen first: 11 new checks, 2 passed pre-fix (blocked
+  registry, pure guard arms), 9 production failures
+  clustered fail-open: the decision cores existed but
+  the production arm never called them -- >100
+  included/excluded ids accepted, malformed filter ids
+  matched/excluded nothing (excluded widened the page),
+  parent+ancestor intersected, malformed relation ids
+  listed, includeAttachedThreads listed without a
+  searchTerm, empty/unknown projectId returned an empty
+  page, originators rejected with -32600 instead of
+  -32602, and filter ids compared verbatim so
+  uppercase/braced ThreadId spellings missed.  Fixed:
+  upstream guard order with -32602 (filter-id cap/parse,
+  originators, projectId empty/not-found) and -32600
+  (includeAttached/searchTerm, relation conflicts and
+  id parses) wording, normalized id matching, and
+  includedThreadIds sees empty-preview threads.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1834 checks (dune -j 2, TMPDIR/build-dir
+  under ~/workspace/.tmp-cache/s2-appserver; frozen run
+  showed the 9 frozen failures; the known update-loop
+  socket flake appeared on one rerun and passed on
+  others).

@@ -86,6 +86,8 @@ module Permissions_profile_wiring =
   Codex_appserver_unit_permissions_profile_gate_semantics
 module Disabled_plugins_wiring =
   Codex_appserver_unit_disabled_plugin_ids_semantics
+module List_filter_wiring =
+  Codex_appserver_unit_thread_list_filter_value_semantics
 module Command_policy_wiring =
   Codex_appserver_unit_command_exec_policy_semantics
 module List_cursor_wiring =
@@ -5708,7 +5710,22 @@ let dispatch ctx id wire raw_params =
          unsectioned/unassigned only *)
       match Lifecycle_wiring.list_of_params params with
       | Error message -> invalid id message
-      | Ok (section_selector, project_selector) ->
+      | Ok (section_selector, project_selector) -> (
+      (* unit round 24: thread_list_response_inner filter
+         guards in upstream order (filter-id cap/parse,
+         originators, projectId, includeAttached/searchTerm,
+         relation conflicts/id parses) reject fail-closed
+         instead of widening the page; ids are normalized
+         for matching. *)
+      match
+        List_filter_wiring.validate
+          ~project_exists:(fun pid ->
+            Hashtbl.mem ctx.store.Store.projects pid)
+          ~project_selector params
+      with
+      | Error (code, message) ->
+          [ respond_error id (R.make_error code message) ]
+      | Ok list_filters ->
       (* thread_list_response_inner: stored threads only (a
          fresh thread has no rollout until its first turn;
          ephemeral threads are never stored), then the
@@ -5717,11 +5734,6 @@ let dispatch ctx id wire raw_params =
          sortKey/sortDirection ordering (created_at desc
          default).  originators filtering is unsupported
          locally, verbatim. *)
-      let originators =
-        match J.find "originators" params with
-        | Some (J.Array (_ :: _)) -> true
-        | _ -> false
-      in
       (* unit round 16: strict cursor decode (rollout
          parse_cursor / list_section_threads).  A malformed
          cursor rejects "invalid cursor: {cursor}" instead of
@@ -5745,23 +5757,7 @@ let dispatch ctx id wire raw_params =
               ~section_id:section_selector
               (str_field params "cursor")
       in
-      if
-        (* attachedToThreadId conflicts with the relation
-           filters (thread_list_response_inner; upstream
-           saved_attached_thread_rejects_conflicting_fork_and
-           _discovery_filters) *)
-        str_field params "attachedToThreadId" <> None
-        && (str_field params "parentThreadId" <> None
-           || str_field params "ancestorThreadId" <> None)
-      then
-        invalid id
-          "attachedToThreadId cannot be combined with \
-           parentThreadId or ancestorThreadId"
-      else if originators then
-        invalid id
-          "originator filtering is not supported by the local \
-           app-server"
-      else if Result.is_error cursor_anchor then
+      if Result.is_error cursor_anchor then
         invalid id
           (match cursor_anchor with
            | Error message -> message
@@ -5795,6 +5791,8 @@ let dispatch ctx id wire raw_params =
                   || str_field params "ancestorThreadId" <> None
                   || section_selector <> None
                   || project_selector <> None
+                  || list_filters.List_filter_wiring.included
+                     <> None
                   || thread.Store.preview <> ""))
         |> List.filter (fun thread ->
                match string_list "modelProviders" with
@@ -5809,8 +5807,9 @@ let dispatch ctx id wire raw_params =
                   kinds match source_kind_matches (appServer =
                   mcp, subAgent = any subagent variant) *)
                let parent_scoped =
-                 str_field params "parentThreadId" <> None
-                 || str_field params "ancestorThreadId" <> None
+                 list_filters.List_filter_wiring.parent <> None
+                 || list_filters.List_filter_wiring.ancestor
+                    <> None
                in
                match string_list "sourceKinds" with
                | None | Some [] ->
@@ -5844,21 +5843,21 @@ let dispatch ctx id wire raw_params =
                      items
                | _ -> true)
         |> List.filter (fun thread ->
-               match string_list "includedThreadIds" with
+               match list_filters.List_filter_wiring.included with
                | None -> true
                | Some ids -> List.mem thread.Store.id ids)
         |> List.filter (fun thread ->
-               match string_list "excludedThreadIds" with
-               | None -> true
-               | Some ids -> not (List.mem thread.Store.id ids))
+               not
+                 (List.mem thread.Store.id
+                    list_filters.List_filter_wiring.excluded))
         |> List.filter (fun thread ->
-               match str_field params "parentThreadId" with
+               match list_filters.List_filter_wiring.parent with
                | None -> true
                | Some parent ->
                    thread.Store.parent_thread_id = Some parent
                    || thread.Store.forked_from_id = Some parent)
         |> List.filter (fun (thread : Store.thread) ->
-               match str_field params "ancestorThreadId" with
+               match list_filters.List_filter_wiring.ancestor with
                | None -> true
                | Some ancestor ->
                    let rec is_descendant (current : Store.thread) depth
@@ -6013,7 +6012,7 @@ let dispatch ctx id wire raw_params =
                     threads) );
              ("nextCursor", J.opt_string next);
              ("backwardsCursor", backwards_cursor);
-           ]))
+           ])))
   | "thread/loaded/list" -> (
       (* thread_loaded_list (deepening73): sorted loaded ids,
          exclusive cursor pagination, nextCursor is the last
