@@ -16,9 +16,12 @@
    falls back conservatively on unknown tmux/WSL detection,
    custom OTEL resources suppress builtin statusline
    reporting, and a failed provider write preserves both the
-   file and the live selection.  Registered unwired gap: the
-   live TUI loops do not yet delegate to this module; pins
-   cover decision surfaces, not PTY frames. *)
+   file and the live selection.  Live wiring (closing
+   round F): leader chord dispatch, single-key capture
+   gate and keyboard-enhancement push/reset delegate to
+   this module via
+   codex_keymap_terminal_theme_statusline_wiring;
+   remaining registered debt is in that module header. *)
 
 (* ---------- key primitives (key_hint.rs) ---------- *)
 

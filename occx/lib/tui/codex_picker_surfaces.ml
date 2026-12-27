@@ -38,7 +38,7 @@ let theme_filter filter =
    selection, down-arrow (or blank), blank, 4 preview
    rows, hint. Window keeps the selection visible with
    the initial current theme at the bottom row. *)
-let theme_lines ?start ~filter ~selected ~current () =
+let theme_lines ?start ?width ?home ?codex_home ~filter ~selected ~current () =
   let names = theme_filter filter in
   let count = List.length names in
   let selected = max 0 (min selected (max 0 (count - 1))) in
@@ -70,18 +70,24 @@ let theme_lines ?start ~filter ~selected ~current () =
     if rows = [] then [ "no matches" ] else rows
   in
   [ ""; "  Select Syntax Theme";
-    "  Move up/down to live preview themes"; "";
+    "  "
+    ^ (match width with
+       | Some width ->
+           Codex_keymap_terminal_theme_statusline_wiring
+           .theme_picker_subtitle ~home ~codex_home ~width
+       | None ->
+           Codex_terminal_theme_statusline_render_state
+           .preview_fallback_subtitle);
+    "";
     (if filter = "" then "  Type to filter themes..."
      else "  " ^ filter);
     (if start > 0 then "\xe2\x86\x91" else "") ]
   @ rows
   @ [ (if start + window < count then "\xe2\x86\x93" else "");
-      "";
-      "  12  fn greet(name: &str) -> String {";
-      "  13 -    format!(\"Hello, {}!\", name)";
-      "  13 +    format!(\"Hello, {name}!\")";
-      "  14  }";
-      "  enter select \xc2\xb7 esc back" ]
+      "" ]
+  @ Codex_keymap_terminal_theme_statusline_wiring
+    .theme_preview_lines ()
+  @ [ "  enter select \xc2\xb7 esc back" ]
 
 (* ---- /keymap ---- *)
 

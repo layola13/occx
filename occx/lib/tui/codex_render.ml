@@ -553,6 +553,10 @@ let status_screen_line ~model_label ~cwd_display (app : Codex_app.t) =
   in
   if parts = [] then ""
   else "  " ^ String.concat " \xc2\xb7 " parts
+  "  "
+  ^ Codex_keymap_terminal_theme_statusline_wiring
+    .statusline_line ~model_label ~cwd_display
+      ~thread_name:app.chat.thread_name
 
 let status_styled_line ~model_label ~cwd_display (app : Codex_app.t)
     : styled_line =
@@ -579,6 +583,17 @@ let status_styled_line ~model_label ~cwd_display (app : Codex_app.t)
                | Some n -> n
                | None -> ""),
               default_style ) ]
+  let style_of_id = function
+    | "model-with-reasoning" -> status_model_style
+    | "current-dir" -> status_path_style
+    | _ -> default_style
+  in
+  let segments =
+    List.map
+      (fun (id, text) -> span ~style:(style_of_id id) text)
+      (Codex_keymap_terminal_theme_statusline_wiring
+       .statusline_segments ~model_label ~cwd_display
+         ~thread_name:app.chat.thread_name)
   in
   if segments = [] then pair_of_plain ""
   else

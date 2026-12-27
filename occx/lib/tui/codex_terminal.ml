@@ -313,10 +313,20 @@ let enter ?(alternate_screen = true) ?(mouse = true) fd_in fd_out =
       Some orig
     else None
   in
+  (* Keyboard enhancement flags are the pinned
+     keymap/terminal decision (iTerm/Ghostty/tmux
+     suppress REPORT_EVENT_TYPES; disable env var
+     suppresses the push entirely), wired live here. *)
+  let enhancement_push =
+    Codex_keymap_terminal_theme_statusline_wiring
+    .keyboard_enhancement_push
+      (Codex_keymap_terminal_theme_statusline_wiring
+       .terminal_env ())
+  in
   let buf = Buffer.create 256 in
   Buffer.add_string buf enable_bracketed_paste;
   Buffer.add_string buf modify_other_keys_reset;
-  Buffer.add_string buf push_kitty_keyboard;
+  Option.iter (Buffer.add_string buf) enhancement_push;
   Buffer.add_string buf enable_focus_tracking;
   Buffer.add_string buf cursor_position_query;
   Buffer.add_string buf default_color_query;
@@ -327,7 +337,7 @@ let enter ?(alternate_screen = true) ?(mouse = true) fd_in fd_out =
     Buffer.add_string buf hide_cursor;
     Buffer.add_string buf enter_alternate_screen;
     Buffer.add_string buf modify_other_keys_reset;
-    Buffer.add_string buf push_kitty_keyboard;
+    Option.iter (Buffer.add_string buf) enhancement_push;
     Buffer.add_string buf disable_alternate_scroll;
     if mouse then Buffer.add_string buf enable_mouse_capture;
     Buffer.add_string buf hide_cursor)
@@ -350,7 +360,9 @@ let restore ?(alternate_screen = true) tty =
   Buffer.add_string buf disable_mouse_capture;
   Buffer.add_string buf disable_alternate_scroll;
   Buffer.add_string buf "\x1b[?1015l";
-  Buffer.add_string buf pop_kitty_keyboard;
+  Buffer.add_string buf
+    Codex_keymap_terminal_theme_statusline_wiring
+    .keyboard_enhancement_reset;
   Buffer.add_string buf disable_focus_tracking;
   Buffer.add_string buf disable_bracketed_paste;
   (try

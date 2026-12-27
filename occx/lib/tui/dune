@@ -880,6 +880,8 @@
   codex_unit_test_top_misc_pets_ui_tree_census
   codex_unit_test_top_misc_pets_ui_tree_checks
   codex_bottom_pane_live_dispatch_checks))
+  codex_keymap_terminal_theme_statusline_wiring
+  codex_keymap_terminal_theme_statusline_wiring_checks))
 
 (executable
  (name codex_tui_selftest)

@@ -13866,3 +13866,33 @@ under 2,000 lines except pre-existing
 codex_interactive_session (2,172 -> 2,181) and the
 selftest.  dune build -j 2 selftest exe ok, selftest
 7,987 checks ok (TMPDIR inside worktree).  Not pushed.
+### Closing round F wiring debt: keymap/terminal/theme/statusline (2026-12-28)
+
+Live callers now delegate to the pinned decision
+surfaces via
+codex_keymap_terminal_theme_statusline_wiring:
+leader chord dispatch (ctrl-x pending, p completes
+presets, unknown passes through) and the /keymap
+single-key capture gate (esc cancels, formatting /
+F25+ / unmappable keys rejected fail-closed, ordinary
+keys accepted with existing spec spelling) in
+codex_interactive_session; terminal enter/restore
+keyboard-enhancement push/reset in codex_terminal
+(plain env flags 7 byte-identical, iTerm/Ghostty/tmux
+flags 5, CODEX_TUI_DISABLE_KEYBOARD_ENHANCEMENT
+suppresses the push); theme picker subtitle (tilde
+custom-theme path vs fallback by width) and narrow
+preview rows in codex_picker_surfaces fed by
+codex_session_state bottom_override; statusline
+default items (model-with-reasoning, current-dir,
+thread-name) plain + styled in codex_render.
+Representative transitions pinned in
+codex_keymap_terminal_theme_statusline_wiring_checks
+(23 pins) plus PTY harness drive of the real session
+entry.  Pin/live: 23 live-wired transition pins;
+registered remaining debt: tmux modifyOtherKeys
+format probe (unknown format conservative flags 5),
+statusline MCP reader lifecycle (no live provider
+IO), keymap chord/leader capture modes beyond
+single-key, theme side-by-side wide preview geometry.
+Assertions not weakened; not pushed.

@@ -1462,14 +1462,28 @@ let handle_surface_key session ev =
                  { tab; filter; selected = list_selected });
         repaint ())
       else `Continue
-  | Some (Keymap_capture { row; tab; filter; list_selected }) ->
-      if ev.code = Esc then (
-        session.surface <-
-          Some
-            (Keymap_surface
-               { tab; filter; selected = list_selected });
-        repaint ())
-      else
+  | Some (Keymap_capture { row; tab; filter; list_selected }) -> (
+      match
+        Codex_keymap_terminal_theme_statusline_wiring
+        .capture_decision ~context:row.context
+          ~action:row.action ~label:row.label
+          ~current:row.bindings ev
+      with
+      | Codex_keymap_terminal_theme_statusline_wiring
+        .Capture_cancelled ->
+          session.surface <-
+            Some
+              (Keymap_surface
+                 { tab; filter; selected = list_selected });
+          repaint ()
+      | Codex_keymap_terminal_theme_statusline_wiring
+        .Capture_rejected error ->
+          (* pinned capture gate: formatting/unsupported
+             keys stay in capture, never bound *)
+          commit_notice session error;
+          repaint ()
+      | Codex_keymap_terminal_theme_statusline_wiring
+        .Capture_accepted ->
         let spec = key_spec_of_event ev in
         (* conflict detection against the catalog *)
         let conflict =
@@ -1501,7 +1515,7 @@ let handle_surface_key session ev =
                (Printf.sprintf
                   "Shortcut for %s set to `%s`."
                   row.label spec));
-        repaint ()
+        repaint ())
   | Some (Resume_surface state) ->
       let open Codex_picker_surfaces in
       let rows =
@@ -1797,7 +1811,12 @@ let rec handle_input session event =
             paint session;
             `Continue
         | Char 'p'
-          when session.surface = None && session.picker = None
+          when Codex_keymap_terminal_theme_statusline_wiring
+               .leader_decision ~pending:true ev
+               = Codex_keymap_terminal_theme_statusline_wiring
+                 .Leader_completed
+               && session.surface = None
+               && session.picker = None
                && session.copy_mode = None ->
             (match
                Codex_dispatch_surfaces.panel_of_command "presets"
@@ -1813,7 +1832,12 @@ let rec handle_input session event =
         | _ ->
             (* fall through: re-dispatch as a normal key *)
             handle_input session (Codex_terminal.Key ev))
-      else if ev = with_ctrl (Char 'x') then (
+      else if
+        Codex_keymap_terminal_theme_statusline_wiring
+        .leader_decision ~pending:false ev
+        = Codex_keymap_terminal_theme_statusline_wiring
+          .Leader_pending
+      then (
         session.leader_pending <- true;
         paint session;
         `Continue)

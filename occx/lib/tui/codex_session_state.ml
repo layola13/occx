@@ -381,8 +381,12 @@ let bottom_override session =
   match session.surface with
   | Some (Theme_surface { filter; selected; start }) ->
       Some
-        (Codex_picker_surfaces.theme_lines ~start ~filter
-           ~selected ~current:session.current_theme ())
+        (Codex_picker_surfaces.theme_lines ~start
+           ~width:session.width
+           ?home:(Sys.getenv_opt "HOME")
+           ~codex_home:(Codex_session_supply.codex_home ())
+           ~filter ~selected
+           ~current:session.current_theme ())
   | Some (Warnings_surface { index }) ->
       Some
         (if visible_warnings session = [] then

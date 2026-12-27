@@ -6152,4 +6152,8 @@ let () =
           (Codex_chatwidget.stream_repaint_due w ~elapsed:1.0
              ~interval:0.1));
 
+    (fun (name, ok) ->
+      check ("close f wiring " ^ name) ok)
+    Codex_keymap_terminal_theme_statusline_wiring_checks
+    .all_pins;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
