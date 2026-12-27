@@ -4025,3 +4025,94 @@ dune -j 2 (own build dir _build-ut20-tools, TMPDIR
 the round report.  ococ overlap: opencode task tool
 differs (registered in codex_multi_agents.ml header);
 registered only, no replacement.
+
+## Unit-test surface twenty-first round (tools, 2026-12-27)
+
+Denominator expands into the patch-safety and apply_patch
+handler tests: core/src/safety_tests.rs (10 of 11 named
+cases) and core/src/tools/handlers/apply_patch_tests.rs
+(all 11 named cases) truly run in the new
+codex_patch_safety_upstream_unit_test_selftest (70/70:
+upstream assertions verbatim plus resident probes).  The
+tools unit-test registry rises 793 -> 814 named cases,
+pinned 814/814 in this denominator.  Still unregistered:
+spec_plan (84), runtimes/apply_patch_tests.rs (7),
+multi_agents handler files, codex-mcp remainder and other
+crates.  Occurrence caliber unchanged (frozen,
+equivalent-deduction residual about 14,714; long tail
+registered, not cleared per family).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| windows URI-native patch matching (inside auto-approve under Never, outside unconstrained) | 1 | pure semantic, fail-open priority | 一致 after fixes |
+| full-disk write executor convention (posix SlashTmp deny narrows, windows does not; alias read override, deny never overridden) | 1 | pure semantic, fail-open priority | 一致 after fixes |
+| writable-roots constraint (inside/outside/parent root) | 1 | B mock IO (temp dirs) | 一致 after fixes |
+| external sandbox auto-approve; granular all-flags = OnRequest; granular sandbox_approval=false rejects | 3 | pure semantic, fail-open priority | 一致 after fixes |
+| read-only rejection reason; explicit deny / read-only subpath / missing .codex block auto-approval | 4 | pure semantic, fail-open priority | 一致 after fixes |
+| pre/post hook payloads (freeform command input, output response) | 2 | pure semantic | 一致 after fixes |
+| argument diff consumer streaming, environment header, buffer interval | 3 | B mock IO (injected clock/env resolution) | 一致 after fixes |
+| approval keys include move destination (real verified action) | 1 | B mock IO (temp fs) | 一致 after fixes |
+| write_permissions_for_paths (skip writable, keep outside parent, no widen, no regrant, windows executor URIs) | 5 | pure semantic + B, fail-open priority | 一致 after fixes |
+
+Blocked this round: 1 named frozen --
+local_system_aliases_do_not_change_remote_patch_
+permissions is cfg(target_os = "macos"); the macOS arms
+behind it (prepare_local_matching system-alias
+normalization, metadata case-alias second view in
+local_aliases.rs) are platform-blocked on this Linux
+host, skip count visible, not fake-pinned.  Opaque
+fallback PathUris (non-UTF8 native bytes) are not modeled
+and fail closed through convention/depth checks,
+registered as a residual, not a pinned case.
+
+Fixes (tools partition only), root cluster: the whole
+patch-safety surface had no production body -- no
+assess_patch_safety, no PatchPolicyMatcher, no
+write_permissions_for_paths, no argument diff consumer,
+and no protocol filesystem-policy matcher for them to
+call, so patch approval derivation existed only as
+registry text.  New codex_patch_safety_permissions.ml
+transcribes safety.rs, the handlers/apply_patch.rs
+helpers, permissions.rs policy constructors /
+resolved_entries / full-disk narrowing, path_access.rs
+matching (most-specific entry wins, deny > write > read
+at equal specificity, protected .git/.agents/.codex/.aws
+metadata denial unless an explicit writable root reopens
+it, encoded-separator and convention-mismatch paths
+denied), models.rs PermissionProfile constructors and
+legacy read/write roots, and get_platform_sandbox (Linux
+always LinuxSeccomp).  Wiring gap registered, not
+fake-connected: the assembly apply_patch handler still
+uses its own patch_sandbox_violation check plus the
+approve_patch host callback; assess / write-permission
+derivation / diff streaming are not yet threaded into
+prepare_verified_patch or the streaming-event path
+(fail-closed meanwhile).
+
+Resident negative probes added: empty patch rejected
+before the approval policy; UnlessTrusted asks even
+inside writable roots; Never outside rejects with the
+outside-project reason, Never inside auto-approves; move
+destination outside is unconstrained; bare project-roots
+write grant does not reopen .codex but an explicit .codex
+writable root does; deny beats write and write beats read
+at the same target; foreign-convention and
+encoded-separator paths denied; glob deny narrows
+full-disk write; configured-writable-roots
+read-only/workspace/full-disk; write-permission dedup of
+a shared parent; executor convention mismatch grants
+nothing; root target grant never exceeds the target;
+non-custom hook payloads and missing post response yield
+no payload; diff consumer feature gate does not feed the
+parser, buffer boundary at interval-1 stays pending,
+finish error wording, delete/update protocol conversion
+keyed by source path.  Prior probes unchanged.
+
+Selftest: codex_patch_safety_upstream_unit_test_selftest
+70/70 plus the full tools selftest set (codex_tools_
+selftest 2204/2204 and every upstream-unit-test suite),
+all dune -j 2 (own build dir _build-ut21-tools, TMPDIR
+~/workspace/.tmp-cache/ut21-tools).  ococ overlap: ococ
+lib/permission.ml is the opencode approval interaction,
+not codex filesystem-policy matching; registered only, no
+replacement.

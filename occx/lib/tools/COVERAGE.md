@@ -21,6 +21,49 @@ inner occurrences inside bodied verbatim spans
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
 
+Unit-test surface round 21 (2026-12-27, tools line):
+core/src/safety_tests.rs 10 of 11 named cases plus
+core/src/tools/handlers/apply_patch_tests.rs all 11 named
+cases truly run in
+codex_patch_safety_upstream_unit_test_selftest 70/70
+(upstream assertions + resident probes); tools unit-test
+registry 793 -> 814 named, pinned 814/814 in this
+denominator.  Blocked 1 named frozen (cfg-macos
+local_system_aliases_do_not_change_remote_patch_
+permissions; the macOS system-alias / case-alias matching
+arms in local_aliases.rs stay platform-blocked, not
+fake-pinned).  New production module
+codex_patch_safety_permissions.ml: safety.rs
+(PatchSandboxRoute / PatchPolicyMatcher /
+assess_patch_safety / writable-paths constraint /
+rejection reasons), handlers/apply_patch.rs
+(file_paths_for_action incl. move destination,
+write_permissions_for_paths, argument diff consumer with
+500ms buffering, hunk-to-protocol conversion, pre/post
+hook payloads) and the protocol filesystem-policy matcher
+behind them (workspace_write/read_only/external policies,
+resolved entries, PathAccessMatcher resolve_access with
+deny > write > read equal-specificity precedence,
+protected-metadata write denial, full-disk-write narrowing
+with same-target write override, configured writable
+roots), none of which had a production body before -- the
+patch approval path had no assess/write-permission
+derivation to call.  Fail-open surface now pinned:
+already-writable targets never widen to their parent,
+read-only subpaths and missing .codex block
+auto-approval, granular sandbox_approval=false rejects
+out-of-root patches, executor convention mismatches grant
+nothing.  Wiring gaps registered: the assembly
+apply_patch handler still runs its own sandbox-violation
+check and approve_patch host callback; assess_patch_
+safety / write_permissions_for_paths / the diff consumer
+are not yet threaded into prepare_verified_patch /
+streaming events there (fail-closed: the existing check
+denies outside/protected writes pending approval).
+Occurrence long tail frozen (equivalent-deduction
+residual about 14,714).  Detail in
+DIFFERENTIAL_SCAN_VERDICTS.md round 21.
+
 Unit-test surface round 20 (2026-12-27, tools line):
 handlers/multi_agents_spec_tests.rs all 10 named cases
 (11 expansions) truly run in
