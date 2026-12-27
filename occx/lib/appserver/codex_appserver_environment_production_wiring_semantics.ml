@@ -136,114 +136,13 @@ let normalize_exec_server_url url =
   | trimmed when lowercase trimmed = "none" -> (None, true)
   | trimmed -> (Some trimmed, false)
 
-let find_substring needle text =
-  let ln = String.length needle and lt = String.length text in
-  let rec go i =
-    if i + ln > lt then None
-    else if String.sub text i ln = needle then Some i
-    else go (i + 1)
-  in
-  go 0
-
-let is_scheme_char c =
-  (c >= 'a' && c <= 'z')
-  || (c >= 'A' && c <= 'Z')
-  || (c >= '0' && c <= '9')
-  || c = '+' || c = '-' || c = '.'
-
-(* Minimal url::Url::parse surface for the header gate:
-   scheme "://" authority with a non-empty host and a
-   numeric port when present.  Error wording mirrors the
-   url crate for the covered classes. *)
-let parse_url url =
-  match find_substring "://" url with
-  | None -> Error "relative URL without a base"
-  | Some scheme_end ->
-      let scheme = String.sub url 0 scheme_end in
-      if
-        scheme = ""
-        || not
-             ((scheme.[0] >= 'a' && scheme.[0] <= 'z')
-             || (scheme.[0] >= 'A' && scheme.[0] <= 'Z'))
-        || not (String.for_all is_scheme_char scheme)
-      then Error "relative URL without a base"
-      else
-        let rest =
-          String.sub url (scheme_end + 3)
-            (String.length url - scheme_end - 3)
-        in
-        let authority_end =
-          let rec scan i =
-            if i >= String.length rest then i
-            else
-              match rest.[i] with
-              | '/' | '?' | '#' -> i
-              | _ -> scan (i + 1)
-          in
-          scan 0
-        in
-        let authority = String.sub rest 0 authority_end in
-        let host_port =
-          match String.rindex_opt authority '@' with
-          | Some at ->
-              String.sub authority (at + 1)
-                (String.length authority - at - 1)
-          | None -> authority
-        in
-        let host, port =
-          if String.length host_port > 0 && host_port.[0] = '['
-          then
-            match String.index_opt host_port ']' with
-            | Some close ->
-                let host = String.sub host_port 1 (close - 1) in
-                let tail =
-                  String.sub host_port (close + 1)
-                    (String.length host_port - close - 1)
-                in
-                if tail = "" then (host, None)
-                else if tail.[0] = ':' then
-                  ( host,
-                    Some
-                      (String.sub tail 1 (String.length tail - 1))
-                  )
-                else (host, Some tail)
-            | None -> (host_port, None)
-          else
-            match String.rindex_opt host_port ':' with
-            | Some colon ->
-                ( String.sub host_port 0 colon,
-                  Some
-                    (String.sub host_port (colon + 1)
-                       (String.length host_port - colon - 1)) )
-            | None -> (host_port, None)
-        in
-        if host = "" then Error "empty host"
-        else
-          match port with
-          | Some digits
-            when digits = ""
-                 || not
-                      (String.for_all
-                         (fun c -> c >= '0' && c <= '9')
-                         digits)
-                 || (match int_of_string_opt digits with
-                    | Some value -> value > 65535
-                    | None -> true) ->
-              Error "invalid port number"
-          | _ -> Ok (lowercase scheme, host)
-
-let is_loopback_host host =
-  let host = lowercase host in
-  if host = "localhost" || host = "::1" then true
-  else
-    match String.split_on_char '.' host with
-    | [ "127"; _; _; _ ] ->
-        List.for_all
-          (fun part ->
-            part <> ""
-            && String.for_all (fun c -> c >= '0' && c <= '9') part)
-          (String.split_on_char '.' host)
-    | _ -> false
+(* URL parse + loopback classification for the header
+   gate (unit-test round 31): WHATWG host forms via the
+   shared decision surface; dotted-decimal spelling
+   alone both over-accepted 127.999.1.1 and rejected
+   the short/hex/octal 127 forms and expanded ::1. *)
+module Url_loopback =
+  Codex_appserver_unit_environment_url_loopback_value_semantics
 
 (* http::HeaderValue::from_str validity: HTAB, visible
    ASCII and obs-text; CR/LF and other controls reject. *)
@@ -264,16 +163,23 @@ let header_value_valid value =
    wire-relevant. *)
 let validate_add ~environment_id ~exec_server_url
     ~auth_bearer_token ~websocket_request_id =
+  (* Every rejection here is ExecServerError::Protocol
+     upstream, whose Display carries the prefix; the
+     header gate already returns full wire wording. *)
+  let protocol_error message =
+    Error (Url_loopback.protocol_error_prefix ^ message)
+  in
   match validate_environment_id environment_id with
-  | Error _ as error -> error
+  | Error message -> protocol_error message
   | Ok () -> (
       match normalize_exec_server_url exec_server_url with
       | _, true ->
-          Error
+          protocol_error
             "remote environment cannot use disabled exec-server \
              url"
       | None, false ->
-          Error "remote environment requires an exec-server url"
+          protocol_error
+            "remote environment requires an exec-server url"
       | Some url, false ->
           let headers =
             (match auth_bearer_token with
@@ -286,31 +192,22 @@ let validate_add ~environment_id ~exec_server_url
           in
           if headers = [] then Ok (url, headers)
           else
-            match parse_url url with
-            | Error message ->
-                Error
-                  (Printf.sprintf
-                     "invalid exec-server WebSocket URL: %s" message)
-            | Ok (scheme, host) ->
-                if scheme <> "wss" && not (is_loopback_host host)
-                then
-                  Error
-                    "exec-server WebSocket headers require wss:// \
-                     or a loopback destination"
-                else
-                  match
-                    List.find_opt
-                      (fun (_, value) ->
-                        not (header_value_valid value))
-                      headers
-                  with
-                  | Some (name, _) ->
-                      Error
-                        (Printf.sprintf
-                           "invalid value for exec-server \
-                            WebSocket header `%s`"
-                           name)
-                  | None -> Ok (url, headers))
+            match Url_loopback.header_gate_error url with
+            | Some message -> Error message
+            | None -> (
+                match
+                  List.find_opt
+                    (fun (_, value) ->
+                      not (header_value_valid value))
+                    headers
+                with
+                | Some (name, _) ->
+                    protocol_error
+                      (Printf.sprintf
+                         "invalid value for exec-server \
+                          WebSocket header `%s`"
+                         name)
+                | None -> Ok (url, headers)))
 
 (* connectTimeoutMs is Option<u64>: a JSON number token
    that is not a non-negative integer within u64 rejects

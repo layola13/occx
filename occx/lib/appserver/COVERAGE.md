@@ -10441,3 +10441,57 @@ one unrelated sigterm check flaked once and passed on rerun);
   failures; fixed reruns hit the known update-loop
   sigterm and attachment/list id-order flakes before
   the green run with TMPDIR in /tmp).
+
+## Unit-test round 31 (tui-support ninth round): environment/add header-gate URL/loopback value arms
+
+- Transcribed exec-server/src/environment/
+  connect_options.rs into_transport_params header gate
+  over url::Url::parse + Host is_loopback (domain
+  localhost case-insensitive, IPv4 127/8, IPv6 ::1
+  only) into
+  `codex_appserver_unit_environment_url_loopback_value_semantics.ml`,
+  wired fail-closed in the environment production
+  wiring validate_add (WHATWG IPv4 number forms:
+  short/hex/octal/single-number/trailing-dot 127
+  spellings are loopback, ends-in-number out-of-range
+  hosts are invalid IPv4 not domains, expanded ::1 is
+  loopback, ::ffff:127.0.0.1 and localhost. are not,
+  bracketed garbage is invalid IPv6, empty port
+  parses), and every environment/add protocol
+  rejection now carries the ExecServerError::Protocol
+  Display prefix "exec-server protocol error: " on the
+  wire (deepening71 pure pins strengthened to the
+  prefixed wording, not weakened).  Lion four-class:
+  pure semantic = host classification + gate wording;
+  mock IO = in-process dispatch probes (rejections
+  register nothing, accepted loopback forms register
+  pending); blocked = the 14 native census arms, plus
+  registered-not-faked IDNA/punycode, percent-encoded
+  hosts and special-scheme missing-slashes forms;
+  implementation detail = none beyond pinned wording.
+  ococ overlap: none, registered.
+- Frozen first: 11 new checks, 4 passed pre-fix
+  (blocked registry, both pure decisions, userinfo/
+  http-loopback dispatch), 7 production failures
+  clustered fail-open/fail-closed/wrong-wording (plus
+  one known flake): 127.999.1.1 with a bearer token was
+  accepted as loopback and registered where upstream
+  rejects invalid IPv4 before registration; short/
+  hex/octal/single-number/trailing-dot 127 forms and
+  expanded ::1 with headers were rejected; bracketed
+  garbage reported the headers gate instead of invalid
+  IPv6; empty port reported invalid port; and all
+  environment/add protocol rejections lacked the
+  "exec-server protocol error: " prefix.  Fixed:
+  shared WHATWG host classifier in the production
+  gate, prefix on every validate_add rejection.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1912 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/support9-appserver; frozen run
+  1912 checks with the 7 production failures plus a
+  known flake; first fixed rerun hit the known
+  update-loop sigterm flake and one missed prefixed
+  pin, corrected before the green run).

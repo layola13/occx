@@ -31930,18 +31930,22 @@ for line in sys.stdin:
    in
    check "environment add id and url validation order"
      (add71 ~environment_id:"" ~exec_server_url:"none" ()
-      = Error "environment id cannot be empty"
+      = Error
+          "exec-server protocol error: environment id cannot \
+           be empty"
       && add71 ~environment_id:"local"
            ~exec_server_url:"ws://127.0.0.1:9" ()
          = Error
-             "environment id `local` is reserved for \
-              EnvironmentManager"
+             "exec-server protocol error: environment id `local` is \
+              reserved for EnvironmentManager"
       && add71 ~environment_id:"remote" ~exec_server_url:"  " ()
-         = Error "remote environment requires an exec-server url"
+         = Error
+             "exec-server protocol error: remote environment \
+              requires an exec-server url"
       && add71 ~environment_id:"remote" ~exec_server_url:" NoNe " ()
          = Error
-             "remote environment cannot use disabled exec-server \
-              url"
+             "exec-server protocol error: remote environment cannot \
+              use disabled exec-server url"
       && add71 ~environment_id:"remote"
            ~exec_server_url:"  ws://127.0.0.1:9  " ()
          = Ok ("ws://127.0.0.1:9", [])
@@ -31952,14 +31956,14 @@ for line in sys.stdin:
      (add71 ~environment_id:"remote"
         ~exec_server_url:"ws://example.com:9" ~token:"secret" ()
       = Error
-          "exec-server WebSocket headers require wss:// or a \
-           loopback destination"
+          "exec-server protocol error: exec-server WebSocket \
+           headers require wss:// or a loopback destination"
       && add71 ~environment_id:"remote"
            ~exec_server_url:"ws://example.com:9"
            ~request_id:"req-1" ()
          = Error
-             "exec-server WebSocket headers require wss:// or a \
-              loopback destination"
+             "exec-server protocol error: exec-server WebSocket \
+              headers require wss:// or a loopback destination"
       && add71 ~environment_id:"remote"
            ~exec_server_url:"wss://example.com:9" ~token:"secret"
            ~request_id:"req-1" ()
@@ -31984,20 +31988,20 @@ for line in sys.stdin:
       && add71 ~environment_id:"remote" ~exec_server_url:"garbage"
            ~token:"secret" ()
          = Error
-             "invalid exec-server WebSocket URL: relative URL \
-              without a base"
+             "exec-server protocol error: invalid exec-server \
+              WebSocket URL: relative URL without a base"
       && add71 ~environment_id:"remote"
            ~exec_server_url:"wss://example.com:notaport"
            ~token:"secret" ()
          = Error
-             "invalid exec-server WebSocket URL: invalid port \
-              number"
+             "exec-server protocol error: invalid exec-server \
+              WebSocket URL: invalid port number"
       && add71 ~environment_id:"remote"
            ~exec_server_url:"wss://example.com" ~token:"bad\ntoken"
            ()
          = Error
-             "invalid value for exec-server WebSocket header \
-              `authorization`");
+             "exec-server protocol error: invalid value for \
+              exec-server WebSocket header `authorization`");
    check "environment timeout, status and attach decisions fail closed"
      (M.validate_connect_timeout_ms None = Ok None
       && M.validate_connect_timeout_ms (Some "1000")
@@ -42854,6 +42858,217 @@ for line in sys.stdin:
      && not (any_dp "no active" resize_zero)
      && any_dp {|"code":-32600|} resize_unknown
      && any_dp "no active command/exec" resize_unknown);
+  (* unit-test round 31 (tui-support ninth round):
+     environment/add trusted-header gate URL/loopback
+     value arms (connect_options.rs into_transport_params
+     over url::Url::parse + is_loopback).  Frozen first:
+     short/hex/octal/single-number 127 forms and expanded
+     ::1 rejected, 127.999.1.1 accepted as loopback and
+     registered with the header, bracketed garbage and
+     empty port misworded, protocol-error prefix missing
+     on every environment/add rejection. *)
+  let module EU =
+    Codex_appserver
+    .Codex_appserver_unit_environment_url_loopback_value_semantics
+  in
+  check "round31 blocked registry unchanged 14 = 13 windows + 1 macos"
+    (EU.blocked_count = 14 && EU.blocked_windows_count = 13
+     && EU.blocked_macos_count = 1
+     && EU.blocked_converted_this_round = 0
+     && List.length EU.transcribed_modules = 3);
+  check "round31 pure loopback host forms classify loopback"
+    (List.for_all
+       (fun url -> EU.header_gate_error url = None)
+       [
+         "ws://127.0.0.1:9";
+         "ws://127.1:9";
+         "ws://127.0.1:9";
+         "ws://2130706433:9";
+         "ws://0x7f000001:9";
+         "ws://0177.0.0.1:9";
+         "ws://127.0.0.1.:9";
+         "ws://LOCALHOST:9";
+         "ws://[::1]:9";
+         "ws://[0:0:0:0:0:0:0:1]:9";
+         "http://127.0.0.1:9";
+         "ws://127.0.0.1:/";
+         "wss://example.com:9";
+       ]);
+  check "round31 pure non-loopback and invalid hosts gate or reject"
+    (EU.header_gate_error "ws://example.com:9"
+     = Some EU.headers_gate_message
+     && EU.header_gate_error "ws://localhost.:9"
+        = Some EU.headers_gate_message
+     && EU.header_gate_error "ws://[::ffff:127.0.0.1]:9"
+        = Some EU.headers_gate_message
+     && EU.header_gate_error "ws://127.0.0.1@example.com:9"
+        = Some EU.headers_gate_message
+     && EU.header_gate_error "ws://127.999.1.1:9"
+        = Some
+            "exec-server protocol error: invalid exec-server \
+             WebSocket URL: invalid IPv4 address"
+     && EU.header_gate_error "ws://127.0.0.256:9"
+        = Some
+            "exec-server protocol error: invalid exec-server \
+             WebSocket URL: invalid IPv4 address"
+     && EU.header_gate_error "ws://[garbage]:9"
+        = Some
+            "exec-server protocol error: invalid exec-server \
+             WebSocket URL: invalid IPv6 address"
+     && EU.header_gate_error "ws://127.0.0.1:65536"
+        = Some
+            "exec-server protocol error: invalid exec-server \
+             WebSocket URL: invalid port number");
+  check
+    "negative probe environment/add short 127 form with token \
+     registers pending"
+    (let added =
+       rpc_dp 255 "environment/add"
+         {|{"environmentId":"env31-short","execServerUrl":"ws://127.1:9","authBearerToken":"tok31"}|}
+     in
+     let status =
+       rpc_dp 256 "environment/status"
+         {|{"environmentId":"env31-short"}|}
+     in
+     any_dp {|"result":{}|} added
+     && any_dp {|"status":"pending"|} status);
+  check
+    "negative probe environment/add hex octal single-number \
+     trailing-dot 127 forms with token register"
+    (let hex =
+       rpc_dp 257 "environment/add"
+         {|{"environmentId":"env31-hex","execServerUrl":"ws://0x7f000001:9","authBearerToken":"tok31"}|}
+     in
+     let octal =
+       rpc_dp 258 "environment/add"
+         {|{"environmentId":"env31-octal","execServerUrl":"ws://0177.0.0.1:9","websocketRequestId":"req31"}|}
+     in
+     let single =
+       rpc_dp 259 "environment/add"
+         {|{"environmentId":"env31-single","execServerUrl":"ws://2130706433:9","authBearerToken":"tok31"}|}
+     in
+     let dotted =
+       rpc_dp 260 "environment/add"
+         {|{"environmentId":"env31-dotted","execServerUrl":"ws://127.0.0.1.:9","authBearerToken":"tok31"}|}
+     in
+     any_dp {|"result":{}|} hex && any_dp {|"result":{}|} octal
+     && any_dp {|"result":{}|} single
+     && any_dp {|"result":{}|} dotted);
+  check
+    "negative probe environment/add out-of-range 127 host with \
+     token rejects invalid IPv4 and registers nothing"
+    (let reply =
+       rpc_dp 261 "environment/add"
+         {|{"environmentId":"env31-badip","execServerUrl":"ws://127.999.1.1:9","authBearerToken":"tok31"}|}
+     in
+     let status =
+       rpc_dp 262 "environment/status"
+         {|{"environmentId":"env31-badip"}|}
+     in
+     any_dp {|"code":-32600|} reply
+     && any_dp
+          "exec-server protocol error: invalid exec-server \
+           WebSocket URL: invalid IPv4 address"
+          reply
+     && any_dp {|"status":"unknown"|} status);
+  check
+    "negative probe environment/add expanded ::1 registers, \
+     ipv4-mapped rejects gate"
+    (let added =
+       rpc_dp 263 "environment/add"
+         {|{"environmentId":"env31-v6","execServerUrl":"ws://[0:0:0:0:0:0:0:1]:9","authBearerToken":"tok31"}|}
+     in
+     let mapped =
+       rpc_dp 264 "environment/add"
+         {|{"environmentId":"env31-mapped","execServerUrl":"ws://[::ffff:127.0.0.1]:9","authBearerToken":"tok31"}|}
+     in
+     let status =
+       rpc_dp 265 "environment/status"
+         {|{"environmentId":"env31-mapped"}|}
+     in
+     any_dp {|"result":{}|} added
+     && any_dp {|"code":-32600|} mapped
+     && any_dp "headers require wss:// or a loopback" mapped
+     && any_dp {|"status":"unknown"|} status);
+  check
+    "negative probe environment/add bracketed garbage invalid \
+     IPv6, localhost. gate rejects"
+    (let garbage =
+       rpc_dp 266 "environment/add"
+         {|{"environmentId":"env31-garbage","execServerUrl":"ws://[garbage]:9","authBearerToken":"tok31"}|}
+     in
+     let dotted =
+       rpc_dp 267 "environment/add"
+         {|{"environmentId":"env31-localdot","execServerUrl":"ws://localhost.:9","authBearerToken":"tok31"}|}
+     in
+     any_dp
+       "exec-server protocol error: invalid exec-server \
+        WebSocket URL: invalid IPv6 address"
+       garbage
+     && any_dp {|"code":-32600|} dotted
+     && any_dp "headers require wss:// or a loopback" dotted);
+  check
+    "negative probe environment/add empty port registers, \
+     port 65536 invalid"
+    (let added =
+       rpc_dp 268 "environment/add"
+         {|{"environmentId":"env31-emptyport","execServerUrl":"ws://127.0.0.1:/","authBearerToken":"tok31"}|}
+     in
+     let bad_port =
+       rpc_dp 269 "environment/add"
+         {|{"environmentId":"env31-badport","execServerUrl":"ws://127.0.0.1:65536","authBearerToken":"tok31"}|}
+     in
+     any_dp {|"result":{}|} added
+     && any_dp
+          "exec-server protocol error: invalid exec-server \
+           WebSocket URL: invalid port number"
+          bad_port);
+  check
+    "negative probe environment/add protocol rejections carry \
+     exec-server protocol error prefix"
+    (let empty_id =
+       rpc_dp 270 "environment/add"
+         {|{"environmentId":"","execServerUrl":"ws://127.0.0.1:9"}|}
+     in
+     let none_url =
+       rpc_dp 271 "environment/add"
+         {|{"environmentId":"env31-none","execServerUrl":"none"}|}
+     in
+     let gate =
+       rpc_dp 272 "environment/add"
+         {|{"environmentId":"env31-gate","execServerUrl":"ws://example.com:9","authBearerToken":"tok31"}|}
+     in
+     any_dp
+       "exec-server protocol error: environment id cannot be \
+        empty"
+       empty_id
+     && any_dp
+          "exec-server protocol error: remote environment \
+           cannot use disabled exec-server url"
+          none_url
+     && any_dp
+          "exec-server protocol error: exec-server WebSocket \
+           headers require wss:// or a loopback destination"
+          gate);
+  check
+    "negative probe environment/add userinfo host trick gate \
+     rejects, http loopback token registers"
+    (let trick =
+       rpc_dp 273 "environment/add"
+         {|{"environmentId":"env31-trick","execServerUrl":"ws://127.0.0.1@example.com:9","authBearerToken":"tok31"}|}
+     in
+     let status =
+       rpc_dp 274 "environment/status"
+         {|{"environmentId":"env31-trick"}|}
+     in
+     let http_loop =
+       rpc_dp 275 "environment/add"
+         {|{"environmentId":"env31-http","execServerUrl":"http://127.0.0.1:9","authBearerToken":"tok31"}|}
+     in
+     any_dp {|"code":-32600|} trick
+     && any_dp "headers require wss:// or a loopback" trick
+     && any_dp {|"status":"unknown"|} status
+     && any_dp {|"result":{}|} http_loop);
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
