@@ -240,6 +240,24 @@ let extract_colon_location_suffix path_text =
     else if path_text.[i] = ':' then
       let suffix = String.sub path_text i (n - i) in
       if parse_source_location suffix <> None
+         || (let body =
+               String.sub suffix 1 (String.length suffix - 1)
+             in
+             (* A full range-shaped suffix that fails
+                validation (reversed/zero/overflow) is
+                still the location suffix: scanning to a
+                later colon would resurrect it as a
+                different valid range. *)
+             match split_on_chars body [ '-' ] with
+             | [ p1; p2 ] ->
+                 let point_ok p =
+                   match String.split_on_char ':' p with
+                   | [ l ] -> all_digits l
+                   | [ l; c ] -> all_digits l && all_digits c
+                   | _ -> false
+                 in
+                 point_ok p1 && point_ok p2
+             | _ -> false)
          || (let body = String.sub suffix 1 (String.length suffix - 1) in
              (* single point incl. zero line still matches regex *)
              match split_on_chars body [ '-' ] with

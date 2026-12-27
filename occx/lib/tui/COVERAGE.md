@@ -12053,3 +12053,54 @@ meter/flap drop off-by-one, flap retention in rendered
 glyphs not byte offsets, split bold opener waits,
 cloud alias trailing bracket dash, image insert point
 fixed at paste point.
+### Unit-test surface tui support round 5 line E (2026-12-27)
+
+Widgets/markdown/text-render adjacent cluster on the
+round-4 integrated base (registered 3,972, residual
+3,435 of 7,407; worktree fast-forwarded to a8465e07
+before starting): markdown_render subclusters 74
+(file citations 11, followups 6, list spacing 2,
+local links 5, math display 16, math 8, mermaid 9,
+preferences 4, task list 2, web links 11) + markdown
+copy 5 + renderable flex 3 + highlight streaming 4
+= 86 gross, all net new, checked by name against
+every prior census and the verdicts registry;
+round-3 E widgets/markdown/text avoided, blocked 0.
+Lion four-way: A pure semantic 30, B mock IO 22
+(cwd/terminal/theme/stream/native-renderer harness),
+D snapshot golden 34, C platform blocked 0. Dual
+caliber, never mixed: A+B = 52 versus D = 34 (golden
+format frozen, state/wording pinned, never
+auto-accepted). Registered 4,058, residual 3,349.
+
+Executable pins: 86 in
+codex_unit_test_markdown_text_render_adjacent_checks
+over new production state
+codex_markdown_text_render_adjacent_state, reusing
+the exact local_links body. Fail-open first:
+malformed/nested/escaped/code-span/HTML/existing-link
+directives stay literal and never expand, sandbox
+links are documents only in the cloud reader (host,
+query, encoded slash/backslash and NUL reject),
+unknown/ambiguous/oversized math and unsupported or
+unclosed mermaid stay source, destinations hide only
+behind a visible label on a supporting direct
+terminal (multiplexer/unknown keep destinations),
+malformed/reversed/overflowing file ranges reject.
+Pin-freeze root fixes in production, assertions not
+weakened: a full range-shaped but invalid location
+suffix (e.g. :42:8-42:3) no longer resurrects as a
+different valid range via a later colon in
+codex_markdown_links_surface. Registered unwired
+gap: live paint loop does not yet delegate to the
+new state module; pins cover decision surfaces, not
+end-to-end PTY frames. Journey criteria: empty/error
+states via empty labels, malformed directives, empty
+and unknown-language fences and oversized math pins;
+overlay gate via label-only versus fallback link
+presentation pins. ococ overlap registered only; no
+replacement. Only occx/lib/tui/ files changed; not
+pushed.
+selftest 4707 checks ok (4619 baseline + 86 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir, isolated worktree).

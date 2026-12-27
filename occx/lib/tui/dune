@@ -765,6 +765,9 @@
   codex_chatwidget_remainder_state
   codex_unit_test_chatwidget_remainder_census
   codex_unit_test_chatwidget_remainder_checks))
+  codex_markdown_text_render_adjacent_state
+  codex_unit_test_markdown_text_render_adjacent_census
+  codex_unit_test_markdown_text_render_adjacent_checks))
 
 (executable
  (name codex_tui_selftest)

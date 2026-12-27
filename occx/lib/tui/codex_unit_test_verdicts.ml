@@ -4198,3 +4198,67 @@ let chatwidget_remainder_registry_pin =
   && chatwidget_remainder_blocked_tests = 0
   && registered_total_after_chatwidget_remainder = 4_057
   && residual_after_chatwidget_remainder = 3_350
+(* ---- tui support round 5 line E: widgets/markdown/
+   text-render adjacent (2026-12-27) ----
+   Markdown render subclusters 74 (file citations 11,
+   followups 6, list spacing 2, local links 5, math
+   display 16, math 8, mermaid 9, preferences 4, task
+   list 2, web links 11) + markdown copy 5 +
+   renderable flex 3 + highlight streaming 4 = 86
+   gross, all net new against every prior census and
+   this registry on the round-4 integrated base
+   (registered 3,972, residual 3,435), blocked 0.
+   Dual caliber, never mixed: A+B semantic 52
+   (A 30 + B 22) versus D snapshot 34, golden frozen,
+   state/wording pinned, never auto-accepted.
+   Fail-open first: malformed/nested/escaped/code/HTML
+   directives stay literal, sandbox links are documents
+   only in the cloud reader, unknown math and
+   unsupported mermaid stay source, destinations hide
+   only behind a visible label on a supporting direct
+   terminal, malformed file ranges reject.  New
+   production state
+   codex_markdown_text_render_adjacent_state, reusing
+   the exact local_links body.  Registered unwired gap:
+   live paint loop does not yet delegate to the new
+   state module.  ococ overlap registered only. *)
+
+let markdown_text_render_adjacent_clusters =
+  [ { upstream_file = "src/markdown_render/*_tests.rs";
+      upstream_tests = 74; verdict = Consistent;
+      occx_check = "unit markdown text render adjacent";
+      note = "directives literal when malformed/nested; sandbox cloud only" };
+    { upstream_file = "src/markdown_copy_tests.rs + table";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit markdown text render adjacent";
+      note = "copy depth bounded 64; cell fragments kept" };
+    { upstream_file = "src/render/renderable_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit markdown text render adjacent";
+      note = "flex redistributes; height cached per width" };
+    { upstream_file = "src/render/highlight_streaming_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit markdown text render adjacent";
+      note = "limits/theme/incomplete line discard state" } ]
+
+let markdown_text_render_adjacent_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    markdown_text_render_adjacent_clusters
+
+let markdown_text_render_adjacent_blocked_tests = 0
+
+let registered_total_after_markdown_text_render_adjacent =
+  3_972 + markdown_text_render_adjacent_mapped_tests
+  - markdown_text_render_adjacent_blocked_tests
+
+let residual_after_markdown_text_render_adjacent =
+  upstream_denominator
+  - registered_total_after_markdown_text_render_adjacent
+
+let markdown_text_render_adjacent_registry_pin =
+  markdown_text_render_adjacent_mapped_tests = 86
+  && List.length markdown_text_render_adjacent_clusters = 4
+  && markdown_text_render_adjacent_blocked_tests = 0
+  && registered_total_after_markdown_text_render_adjacent
+     = 4_058
+  && residual_after_markdown_text_render_adjacent = 3_349

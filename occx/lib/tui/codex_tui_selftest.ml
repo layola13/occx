@@ -5629,4 +5629,15 @@ let () =
     Codex_unit_test_chatwidget_remainder_checks.all_pins;
   check "unit test verdicts chatwidget remainder registry"
     Codex_unit_test_verdicts.chatwidget_remainder_registry_pin;
+  check "unit markdown text render adjacent census registry"
+    Codex_unit_test_markdown_text_render_adjacent_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit markdown text render adjacent " ^ name) ok)
+    Codex_unit_test_markdown_text_render_adjacent_checks
+    .all_pins;
+  check "unit test verdicts markdown text render adjacent registry"
+    Codex_unit_test_verdicts
+    .markdown_text_render_adjacent_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
