@@ -882,6 +882,7 @@
   codex_bottom_pane_live_dispatch_checks))
   codex_keymap_terminal_theme_statusline_wiring
   codex_keymap_terminal_theme_statusline_wiring_checks))
+  codex_live_paint_wiring_ledger))
 
 (executable
  (name codex_tui_selftest)

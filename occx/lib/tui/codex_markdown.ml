@@ -1053,7 +1053,53 @@ let rec render_block ~width = function
               in
               if remaining > 0 then None else Some shrunk
         in
+        (* Live wiring (closing round G): the pinned
+           table_key_value record renderer is the upstream
+           fallback when the grid no longer scans
+           (should_render_records) or no grid fits at all;
+           header-only tables keep the pipe fallback. *)
+        let kv_cell text : Codex_markdown_table_key_value.table_cell =
+          { lines =
+              [ { Codex_markdown_table_key_value.line =
+                    [ span text ];
+                  hyperlinks = []; record_row = None } ] }
+        in
+        let kv_headers =
+          List.init cols (fun i -> kv_cell (cell header i))
+        in
+        let kv_rows =
+          List.map
+            (fun row -> List.init cols (fun i -> kv_cell (cell row i)))
+            rows
+        in
+        let kv_metrics =
+          List.map
+            (fun (_, _, _, kind) ->
+              { Codex_markdown_table_key_value.kind =
+                  (match kind with
+                   | `Compact ->
+                       Codex_markdown_table_key_value.Compact
+                   | `Token_heavy ->
+                       Codex_markdown_table_key_value.Token_heavy
+                   | `Narrative ->
+                       Codex_markdown_table_key_value.Narrative) })
+            metrics
+        in
+        let render_records () =
+          Codex_markdown_table_key_value.render_records kv_headers
+            kv_rows kv_metrics (Some width)
+            (bold (fg (Rgb (108, 184, 230)) default_style))
+            (dim default_style)
+          |> List.map
+               (fun (l : Codex_markdown_table_key_value.hyperlink_line) ->
+                 l.line)
+        in
         (match widths with
+         | None when rows <> [] -> render_records ()
+         | Some column_widths
+           when Codex_markdown_table_key_value.should_render_records
+                  kv_rows column_widths kv_metrics ->
+             render_records ()
          | None ->
              (* pipe fallback (header-only / too narrow) *)
              let pipe row =

@@ -6156,4 +6156,7 @@ let () =
       check ("close f wiring " ^ name) ok)
     Codex_keymap_terminal_theme_statusline_wiring_checks
     .all_pins;
+    (fun (name, ok) ->
+      check ("live paint wiring " ^ name) ok)
+    Codex_live_paint_wiring_ledger.all_pins;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

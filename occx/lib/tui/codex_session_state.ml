@@ -672,6 +672,24 @@ let register_completed_activity session ~label ~result =
           (Codex_chatwidget.on_activity_started chat ~id ~turn
              ~label)
           ~id ~result }
+(* Live wiring (closing round G): the Working head line
+   is the pinned status-indicator widget surface
+   (compact elapsed 1m 05s / 1h 02m 03s, narrow-width
+   hint compaction), not a local sprintf.  The animated
+   activity glyph stays the motion.rs blink prefix;
+   reduced motion passes elapsed 0 and no glyph. *)
+let working_line ~width ~animations ~elapsed_s ~glyph =
+  let module W = Codex_widgets_markdown_text_state in
+  let widget =
+    W.status_new ~animations ~shimmer:false ~progress:false 0
+  in
+  let timer = W.timer_new 0 in
+  W.timer_reset timer 0 (max 0 elapsed_s * 1000);
+  let prefix = if animations then glyph ^ " " else "" in
+  let avail = max 0 (width - Codex_text.display_width prefix) in
+  match W.status_lines widget timer 0 avail with
+  | head :: _ -> prefix ^ head
+  | [] -> prefix ^ "Working"
 
 let paint session =
   match session.surface with
@@ -816,17 +834,13 @@ let paint session =
                              session.app.chat))
                  in
                  let working =
-                   if animations then
-                     (* motion.rs animated_activity_indicator:
-                        600ms blink phases, \xe2\x80\xa2 on / \xe2\x97\xa6 dim off *)
-                     let glyph =
-                       let phase =
-                         int_of_float
-                           ((Unix.gettimeofday () -. started) *. 1000.0)
-                         / 600
-                       in
-                       if phase mod 2 = 0 then "\xe2\x80\xa2"
-                       else "\xe2\x97\xa6"
+                   (* motion.rs animated_activity_indicator:
+                      600ms blink phases, \xe2\x80\xa2 on / \xe2\x97\xa6 dim off *)
+                   let glyph =
+                     let phase =
+                       int_of_float
+                         ((Unix.gettimeofday () -. started) *. 1000.0)
+                       / 600
                      in
                      Printf.sprintf
                        "%s %s (%ds \xe2\x80\xa2 esc to interrupt)"
@@ -835,6 +849,11 @@ let paint session =
                      Printf.sprintf
                        "%s (%ds \xe2\x80\xa2 esc to interrupt)"
                        working_label elapsed
+                     if phase mod 2 = 0 then "\xe2\x80\xa2"
+                     else "\xe2\x97\xa6"
+                   in
+                   working_line ~width:session.width ~animations
+                     ~elapsed_s:elapsed ~glyph
                  in
                  let queued =
                    match session.queued_messages with
