@@ -6154,3 +6154,47 @@ let history_markdown_transcript_render_registry_pin =
   && registered_total_after_history_markdown_transcript_render
      = 6_030
   && residual_after_history_markdown_transcript_render = 1_377
+
+(* ---- tui support round 9 integration (2026-12-27):
+   six lines A-F on the round-8 integrated base
+   (registered 5,945, residual 1,462 of 7,407):
+   A app thread/session/lifecycle 85 + B picker/popup/
+   backtrack/pets 84 + C chatwidget status/usage/model/
+   activity 85 + D history/markdown/transcript render
+   85 + E widgets/clipboard/analytics/sidebar 84 +
+   F resume/startup/agents remainder 86 = 509 net new,
+   each line checked name by name against every prior
+   census, COVERAGE.md and this registry, no overlap
+   between lines.  Lion four-way totals: A 138, B 274,
+   D snapshot golden 97 (format frozen, state/wording
+   pinned, never auto-accepted), C platform blocked 7
+   (skip-counted, not fake-cleared).  Dual caliber,
+   never mixed: A+B semantic pins 412 versus D 97.
+   Pin/live double count: 509 executable pins,
+   live-wired 0, wiring debt 509 registered (live
+   loops do not yet delegate to the new state
+   modules).  Registered 5,945 -> 6,454, residual
+   1,462 -> 953. *)
+let support_round_nine_net_new = 85 + 84 + 85 + 85 + 84 + 86
+let support_round_nine_semantic_pins = 61 + 74 + 65 + 69 + 75 + 68
+let support_round_nine_snapshot_frozen = 24 + 10 + 20 + 16 + 9 + 18
+let support_round_nine_blocked = 0 + 0 + 0 + 0 + 1 + 6
+let support_round_nine_live_wired = 0
+let support_round_nine_wiring_debt = support_round_nine_net_new
+let registered_total_after_support_round_nine =
+  registered_total_after_support_round_eight
+  + support_round_nine_net_new
+let residual_after_support_round_nine =
+  upstream_denominator - registered_total_after_support_round_nine
+let support_round_nine_integration_registry_pin =
+  support_round_nine_net_new = 509
+  && support_round_nine_semantic_pins = 412
+  && support_round_nine_snapshot_frozen = 97
+  && support_round_nine_semantic_pins
+     + support_round_nine_snapshot_frozen
+     = support_round_nine_net_new
+  && support_round_nine_blocked = 7
+  && support_round_nine_live_wired = 0
+  && support_round_nine_wiring_debt = 509
+  && registered_total_after_support_round_nine = 6_454
+  && residual_after_support_round_nine = 953

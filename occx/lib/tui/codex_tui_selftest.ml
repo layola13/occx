@@ -5713,6 +5713,9 @@ let () =
   check "unit test verdicts support round eight integration registry"
     Codex_unit_test_verdicts
     .support_round_eight_integration_registry_pin;
+  check "unit test verdicts support round nine integration registry"
+    Codex_unit_test_verdicts
+    .support_round_nine_integration_registry_pin;
   check "unit bottom pane request input census registry"
     Codex_unit_test_bottom_pane_request_input_census.census_pin;
   List.iter

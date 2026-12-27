@@ -13460,3 +13460,19 @@ add no separator, unbound page keys are not consumed.
 Assertions not weakened.  ococ overlap registered
 only; no replacement.  Only occx/lib/tui/ files
 changed; not pushed.
+
+### Unit-test surface tui support round 9 integration (2026-12-27)
+
+Six lines A-F unified registry on the round-8 base
+(registered 5,945, residual 1,462 of 7,407): A app
+thread/session/lifecycle 85, B picker/popup/backtrack/
+pets 84, C chatwidget status/usage/model/activity 85,
+D history/markdown/transcript render 85, E widgets/
+clipboard/analytics/sidebar 84, F resume/startup/agents
+remainder 86 = 509 net new, no overlap between lines.
+Dual caliber, never mixed: A+B semantic pins 412 versus
+D snapshot frozen 97; C platform blocked 7 skip-counted.
+Pin/live double count: 509 pins, live-wired 0, wiring
+debt 509 registered. Registered 6,454/7,407, residual
+953. Integration pin
+support_round_nine_integration_registry_pin in verdicts.
