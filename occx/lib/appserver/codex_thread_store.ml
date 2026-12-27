@@ -187,6 +187,15 @@ type thread = {
      report it; unloaded reads report null and cold resume
      reselects defaults. *)
   mutable environment_selection : J.t option;
+  (* Saved side-chat provenance (unit round 34):
+     attached_to_thread_id is set by thread/fork
+     attachToSource (session_meta attached_thread +
+     forked_from_id), thread_source by the fork
+     threadSource param (session_meta thread_source);
+     thread/delete verifies both plus forked_from_id
+     before deleting a saved side chat with its root. *)
+  mutable attached_to_thread_id : string option;
+  mutable thread_source : string option;
 }
 
 type section = {
@@ -576,6 +585,8 @@ let create_thread store ~model ~model_provider ~cwd ~ephemeral
       runtime_workspace_roots = None;
       saved_roots_cwd = None;
       environment_selection = None;
+      attached_to_thread_id = None;
+      thread_source = None;
     }
 
 (* ThreadId equality is on the parsed uuid (unit-test round
@@ -810,7 +821,7 @@ let thread_json ~cli_version ?(include_turns = true)
       ("extra", J.Null);
       ("sessionId", J.String thread.session_id);
       ("forkedFromId", J.opt_string thread.forked_from_id);
-      ("attachedToThreadId", J.Null);
+      ("attachedToThreadId", J.opt_string thread.attached_to_thread_id);
       ("parentThreadId", J.opt_string thread.parent_thread_id);
       ("preview", J.String thread.preview);
       ("ephemeral", J.Bool thread.ephemeral);
@@ -860,7 +871,7 @@ let thread_json ~cli_version ?(include_turns = true)
                && (thread.multi_agent_version = Some "v2"
                   || thread.multi_agent_version = Some "v3")))
         else J.Null );
-      ("threadSource", J.Null);
+      ("threadSource", J.opt_string thread.thread_source);
       ("agentNickname", J.Null);
       ("agentRole", J.Null);
       ("gitInfo", thread.git_info);
@@ -1160,6 +1171,16 @@ let session_meta_payload ~thread ~cli_version ~originator =
   let fields =
     match thread.forked_from_id with
     | Some id -> fields @ [ ("forked_from_id", J.String id) ]
+    | None -> fields
+  in
+  let fields =
+    match thread.attached_to_thread_id with
+    | Some _ -> fields @ [ ("attached_thread", J.Bool true) ]
+    | None -> fields
+  in
+  let fields =
+    match thread.thread_source with
+    | Some source -> fields @ [ ("thread_source", J.String source) ]
     | None -> fields
   in
   let fields =
@@ -1533,6 +1554,42 @@ let delete_thread_projection ~codex_home thread =
          (sql_quote thread.id) (sql_quote thread.id))
   end
 
+(* thread/delete removes the rollout file(s) with the
+   projection (unit round 34): leaving the file behind let
+   thread/read resurrect a deleted thread from disk.
+   find_rollout_path is defined below, so scan the two
+   rollout roots by the same suffix rule here. *)
+let delete_rollout_files ~codex_home thread =
+  let remove path =
+    try Sys.remove path with Sys_error _ -> ()
+  in
+  (match thread.rollout_path with
+  | Some path -> remove path
+  | None -> ());
+  let suffix = "-" ^ thread.id ^ ".jsonl" in
+  let has_suffix name =
+    let n = String.length name and m = String.length suffix in
+    n >= m && String.sub name (n - m) m = suffix
+    && String.length name > 8
+    && String.sub name 0 8 = "rollout-"
+  in
+  let rec walk dir depth =
+    if depth <= 4 then
+      match Sys.readdir dir with
+      | exception Sys_error _ -> ()
+      | names ->
+          Array.iter
+            (fun name ->
+              let full = Filename.concat dir name in
+              if has_suffix name then remove full
+              else if
+                try Sys.is_directory full with Sys_error _ -> false
+              then walk full (depth + 1))
+            names
+  in
+  walk (Filename.concat codex_home sessions_subdir) 0;
+  walk (Filename.concat codex_home archived_sessions_subdir) 0
+
 (* Persist finished turns incrementally: session_meta first
    (ordinal 0), then per turn turn_started (its HistoryCursor
    ordinal) + response_item lines + terminal event_msg.
@@ -1816,6 +1873,12 @@ let thread_of_rollout_lines lines : (thread, string) result =
                 | Some (J.Array _) -> J.string_field "cwd" payload
                 | _ -> None);
               environment_selection = None;
+              attached_to_thread_id =
+                (if J.bool_field "attached_thread" payload = Some true
+                 then J.string_field "forked_from_id" payload
+                 else None);
+              thread_source =
+                J.string_field "thread_source" payload;
             }
           in
           let current = ref None in

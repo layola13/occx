@@ -98,6 +98,8 @@ module Git_origin_wiring =
   Codex_appserver_unit_git_origin_url_value_semantics
 module Shell_command_wiring =
   Codex_appserver_unit_shell_command_value_semantics
+module Thread_delete_wiring =
+  Codex_appserver_unit_thread_delete_saved_side_chat_value_semantics
 
 
 type command_session = {
@@ -3264,7 +3266,8 @@ let dispatch ctx id wire raw_params =
     | "thread/increment_elicitation" | "thread/decrement_elicitation"
     | "thread/memory/read" ->
         Lifecycle_wiring.thread_id_only_of_params params
-    | "thread/delete" -> Lifecycle_wiring.delete_of_params params
+    (* thread/delete decodes the raw params in its handler
+       (unit round 34: seq form + savedSideChatIds guard) *)
     | "thread/metadata/update" ->
         Lifecycle_wiring.metadata_update_of_params params
     | "thread/section/move" ->
@@ -3638,6 +3641,14 @@ let dispatch ctx id wire raw_params =
               ~history_mode:thread.Store.history_mode
               ?originator:thread.Store.originator ()
           in
+          (* saved side-chat provenance (unit round 34):
+             attachToSource attaches the fork to its source,
+             threadSource records the feature source;
+             thread/delete verifies both before deleting a
+             saved side chat with its root *)
+          if bool_field params "attachToSource" = Some true then
+            fork.Store.attached_to_thread_id <- Some thread.Store.id;
+          fork.Store.thread_source <- str_field params "threadSource";
           fork.Store.turns <-
             List.map
               (fun (turn : Store.turn) -> { turn with items = turn.Store.items })
@@ -3963,50 +3974,130 @@ let dispatch ctx id wire raw_params =
                        [ ("threadId", J.String restored_id) ]))
                 restored_ids
           end)
-  | "thread/delete" ->
-      with_thread_missing ctx id params
-        (fun thread_id ->
-          Printf.sprintf "no rollout found for thread id %s" thread_id)
-        (fun thread ->
-          (* validate_root_thread_delete + preflight_delete_threads
-             (thread_delete.rs): ephemeral threads are not
-             persisted; a fork whose history references the
-             thread blocks deletion *)
-          if thread.Store.ephemeral then
-            invalid id
-              (Printf.sprintf
-                 "thread is not persisted and cannot be deleted: %s"
-                 thread.Store.id)
-          else if
-            Store.list_threads ctx.store ~archived:false
-            @ Store.list_threads ctx.store ~archived:true
-            |> List.exists (fun other ->
-                   other.Store.forked_from_id = Some thread.Store.id)
-          then
-            invalid id
-              (Printf.sprintf
-                 "cannot delete thread %s: forked history still \
-                  references it"
-                 thread.Store.id)
-          else begin
-            (* delete unloads first: status/changed (notLoaded)
-               precedes the response, thread/deleted follows *)
-            thread.Store.loaded <- false;
-            let status_message =
-              ctx.notify "thread/status/changed"
-                (J.Object
-                   [
-                     ("threadId", J.String thread.Store.id);
-                     ("status", Store.thread_status_json thread);
-                   ])
-            in
-            Store.delete_thread_projection ~codex_home:ctx.codex_home
-              thread;
-            ignore (Store.remove ctx.store thread.Store.id);
-            status_message @ empty id
-            @ ctx.notify "thread/deleted"
-                (J.Object [ ("threadId", J.String thread.Store.id) ])
-          end)
+  | "thread/delete" -> (
+      (* thread_delete_response (unit round 34): strict-decode
+         the buffered raw params map or seq form, parse the
+         root id, then parse/read/verify every saved side
+         chat (attached + forked from root + tui_side_chat
+         source) before root validation or any deletion;
+         verified children delete before the root and
+         thread/deleted notifications follow the response *)
+      match Thread_delete_wiring.decode raw_params with
+      | Error message -> invalid id message
+      | Ok decoded -> (
+          match Thread_delete_wiring.root_id_of decoded with
+          | Error message -> invalid id message
+          | Ok root_id ->
+              let saved_ids =
+                Option.value decoded.saved_side_chat_ids ~default:[]
+              in
+              let rec verify acc = function
+                | [] -> Ok (List.rev acc)
+                | raw :: rest -> (
+                    match Thread_delete_wiring.child_id_of raw with
+                    | Error message -> Error message
+                    | Ok child_id -> (
+                        match Store.find ctx.store child_id with
+                        | None ->
+                            Error
+                              (Thread_delete_wiring.child_not_found
+                                 child_id)
+                        | Some child -> (
+                            match
+                              Thread_delete_wiring.verify_child
+                                ~root_id ~child_id
+                                ~attached_to_thread_id:
+                                  child.Store.attached_to_thread_id
+                                ~forked_from_id:
+                                  child.Store.forked_from_id
+                                ~thread_source:child.Store.thread_source
+                            with
+                            | Error message -> Error message
+                            | Ok () ->
+                                if List.mem child_id acc then
+                                  verify acc rest
+                                else verify (child_id :: acc) rest)))
+              in
+              match verify [] saved_ids with
+              | Error message -> invalid id message
+              | Ok verified_ids -> (
+                  let root = Store.find ctx.store root_id in
+                  match root with
+                  | Some thread when thread.Store.ephemeral ->
+                      invalid id
+                        (Printf.sprintf
+                           "thread is not persisted and cannot be \
+                            deleted: %s"
+                           root_id)
+                  | None when verified_ids = [] ->
+                      invalid id
+                        (Printf.sprintf
+                           "no rollout found for thread id %s"
+                           root_id)
+                  | _ ->
+                      (* preflight: a fork whose history references
+                         the root blocks deletion, unless it is a
+                         verified saved side chat in this delete *)
+                      let blocking_fork =
+                        Store.list_threads ctx.store ~archived:false
+                        @ Store.list_threads ctx.store ~archived:true
+                        |> List.exists (fun other ->
+                               other.Store.forked_from_id
+                               = Some root_id
+                               && not
+                                    (List.mem other.Store.id
+                                       verified_ids))
+                      in
+                      if blocking_fork then
+                        invalid id
+                          (Printf.sprintf
+                             "cannot delete thread %s: forked \
+                              history still references it"
+                             root_id)
+                      else begin
+                        let delete_order =
+                          List.rev verified_ids @ [ root_id ]
+                        in
+                        let status_messages =
+                          List.concat_map
+                            (fun tid ->
+                              match Store.find ctx.store tid with
+                              | None -> []
+                              | Some thread ->
+                                  let was_loaded = thread.Store.loaded in
+                                  thread.Store.loaded <- false;
+                                  if was_loaded || tid = root_id then
+                                    ctx.notify
+                                      "thread/status/changed"
+                                      (J.Object
+                                         [
+                                           ("threadId", J.String tid);
+                                           ( "status",
+                                             Store.thread_status_json
+                                               thread );
+                                         ])
+                                  else [])
+                            delete_order
+                        in
+                        List.iter
+                          (fun tid ->
+                            match Store.find ctx.store tid with
+                            | None -> ()
+                            | Some thread ->
+                                Store.delete_thread_projection
+                                  ~codex_home:ctx.codex_home thread;
+                                Store.delete_rollout_files
+                                  ~codex_home:ctx.codex_home thread;
+                                ignore (Store.remove ctx.store tid))
+                          delete_order;
+                        status_messages @ empty id
+                        @ List.concat_map
+                            (fun tid ->
+                              ctx.notify "thread/deleted"
+                                (J.Object
+                                   [ ("threadId", J.String tid) ]))
+                            delete_order
+                      end)))
   | "thread/unsubscribe" -> (
       (* thread_unsubscribe_response_inner: id parses first; a
          thread that is not loaded reports notLoaded (not an

@@ -190,6 +190,7 @@
   codex_appserver_unit_command_exec_guard_value_semantics
   codex_appserver_unit_initialize_decode_value_semantics
   codex_appserver_unit_shell_command_value_semantics
+  codex_appserver_unit_thread_delete_saved_side_chat_value_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

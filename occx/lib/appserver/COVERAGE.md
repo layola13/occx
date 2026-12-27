@@ -10589,3 +10589,63 @@ one unrelated sigterm check flaked once and passed on rerun);
   1937 checks with the 5 production failures plus a known
   flake; fixed runs hit the known update-loop sigterm and
   attachment/list id-order flakes before the green run).
+
+## Unit-test round 34 (closing round H): thread/delete savedSideChatIds strict-decode + verified side-chat guard value arms
+
+- Transcribed app-server-protocol/src/protocol/v2/thread.rs
+  ThreadDeleteParams serde derive (threadId required string,
+  savedSideChatIds Option<Vec<String>> absent/null,
+  experimental field gate on any present non-null value
+  including [], unknown fields ignored, duplicate object
+  keys last-wins through the Value buffer, seq form
+  [threadId, savedSideChatIds] positional with
+  invalid-length short arm and ignored trailing elements)
+  plus thread_delete.rs thread_delete_response guard order
+  (root id parse, then per-child parse with the
+  invalid-saved-side-chat-id wording, read including
+  archived with thread-not-found mapping, verify attached
+  + forked-from root + tui_side_chat thread source else
+  the TUI-sidebar rejection, then root validation,
+  verified children delete before the root, thread/deleted
+  notifications after the response, duplicate child ids
+  delete once) into
+  `codex_appserver_unit_thread_delete_saved_side_chat_value_semantics.ml`,
+  wired in the codex_processors thread/delete handler over
+  the buffered raw params.  The store now records
+  attached_to_thread_id / thread_source from thread/fork
+  attachToSource + threadSource (persisted as session_meta
+  attached_thread / thread_source, echoed in thread_json
+  instead of null), the fork-reference preflight exempts
+  verified children in the same delete, and delete removes
+  the rollout files with the projection.  Lion four-class:
+  pure semantic = decode + verify decisions; mock IO =
+  in-process dispatch probes (rejected arms delete nothing,
+  attach-only/source-only forks are not verified,
+  verified/archived/duplicate children delete with the
+  root, guard order, experimental gate, seq form);
+  blocked = the 14 native census arms; implementation
+  detail = none beyond pinned wording.  ococ overlap:
+  none, registered.  Spawn-subtree expansion of the delete
+  set and the missing-root retry with a surviving verified
+  child stay registered behind these decisions (the
+  handler admits the retry shape; no in-process fixture
+  removes only the root).
+- Checks written before wiring: 13 new checks.  First
+  full runs clustered fail-open (invalid/nonexistent/
+  unrelated child ids deleted the root pre-fix by code
+  inspection; verified children never deleted) plus three
+  fixture corrections, not weakened assertions: the
+  alive probe must require a result (the not-found error
+  echoes the id), fork sources must be materialized
+  (read includeTurns) before forking, and the verified
+  delete uses a fresh root (unrelated forks of the first
+  root correctly block its deletion).  Known flakes seen
+  once each on intermediate runs: update-loop sigterm and
+  attachment/list id-order.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1950 checks, 0 failures (dune -j 2,
+  TMPDIR in the worktree, build-dir under
+  ~/workspace/.tmp-cache/close-h-appserver after the
+  worktree build dir hit disk quota).

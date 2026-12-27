@@ -43575,6 +43575,401 @@ for line in sys.stdin:
        blank
      && any_dp "invalid thread id" bad_id
      && not (any_dp "non-empty searchTerm" bad_id));
+  (* unit-test round 34 (closing round H): thread/delete
+     savedSideChatIds strict-decode + verified side-chat
+     guard value arms (v2/thread.rs ThreadDeleteParams
+     serde derive + experimental field,
+     thread_delete_response root-parse / child-parse /
+     read / verify / root-validate / delete order).
+     Frozen first: production type-checked
+     savedSideChatIds then ignored its value, so invalid,
+     nonexistent and unrelated child ids still deleted
+     the root, a verified side chat never deleted with
+     its root, and seq-form params were rejected by the
+     object-only lifecycle decode. *)
+  let module TD =
+    Codex_appserver
+    .Codex_appserver_unit_thread_delete_saved_side_chat_value_semantics
+  in
+  check "round34 blocked registry unchanged 14 = 13 windows + 1 macos"
+    (TD.blocked_count = 14 && TD.blocked_windows_count = 13
+     && TD.blocked_macos_count = 1
+     && TD.blocked_converted_this_round = 0
+     && List.length TD.transcribed_modules = 2);
+  check "round34 pure decode null absent unknown duplicate seq extra"
+    (match
+       ( TD.decode
+           (Some
+              (parse_exn
+                 {|{"threadId":"a","threadId":"b","savedSideChatIds":null,"extra":1}|})),
+         TD.decode (Some (parse_exn {|["t",["c"],"extra"]|})) )
+     with
+    | Ok a, Ok b ->
+        a.TD.thread_id = "b" && a.TD.saved_side_chat_ids = None
+        && b.TD.saved_side_chat_ids = Some [ "c" ]
+    | _ -> false);
+  check "round34 pure decode missing short-seq type wording"
+    (TD.decode (Some (parse_exn {|{"savedSideChatIds":[]}|}))
+     = Error "missing field `threadId`"
+     && TD.decode (Some (parse_exn {|["t"]|}))
+        = Error
+            "invalid length 1, expected struct \
+             ThreadDeleteParams with 2 elements"
+     && TD.decode
+          (Some
+             (parse_exn {|{"threadId":"t","savedSideChatIds":[42]}|}))
+        = Error "invalid type: integer `42`, expected a string"
+     && TD.decode
+          (Some
+             (parse_exn {|{"threadId":"t","savedSideChatIds":"c"}|}))
+        = Error "invalid type: string \"c\", expected a sequence"
+     && TD.decode (Some (parse_exn {|"x"|}))
+        = Error
+            "invalid type: string \"x\", expected struct \
+             ThreadDeleteParams");
+  check "round34 pure verify arms and child parse wording"
+    (let root = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee" in
+     let child = "11111111-2222-3333-4444-555555555555" in
+     let verify attached forked source =
+       TD.verify_child ~root_id:root ~child_id:child
+         ~attached_to_thread_id:attached ~forked_from_id:forked
+         ~thread_source:source
+     in
+     verify (Some root) (Some root) (Some "tui_side_chat") = Ok ()
+     && (match verify None (Some root) (Some "tui_side_chat") with
+        | Error message ->
+            message
+            = Printf.sprintf
+                "Thread %s is an attachment outside the TUI \
+                 sidebar for %s. Remove it before deleting the \
+                 conversation."
+                child root
+        | Ok () -> false)
+     && verify (Some root) None (Some "tui_side_chat") <> Ok ()
+     && verify (Some root) (Some root) (Some "user") <> Ok ()
+     && verify (Some root) (Some root) None <> Ok ()
+     && (match TD.child_id_of "nope" with
+        | Error message ->
+            String.length message > 29
+            && String.sub message 0 29
+               = "invalid saved side chat id: i"
+        | Ok _ -> false));
+  let home34 = Filename.concat test_home "thread-delete34-home" in
+  (try Unix.mkdir home34 0o755 with Unix.Unix_error _ -> ());
+  let session34 =
+    S.create_session { test_config with codex_home = home34 }
+  in
+  ignore
+    (feed session34
+       {|{"id":3400,"method":"initialize","params":{"clientInfo":{"name":"selftest34","version":"0.1"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["thread/started"]}}}|});
+  ignore (feed session34 {|{"method":"initialized"}|});
+  let id34_of lines =
+    List.fold_left
+      (fun found line ->
+        match found with
+        | Some _ -> found
+        | None -> (
+            match J.parse line with
+            | Ok json -> (
+                match J.find "result" json with
+                | Some result -> (
+                    match J.find "thread" result with
+                    | Some thread -> J.string_field "id" thread
+                    | None -> None)
+                | None -> None)
+            | Error _ -> None))
+      None lines
+    |> Option.value ~default:""
+  in
+  let rpc34 id method_ params =
+    feed session34
+      (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+         method_ params)
+  in
+  let start34 id =
+    id34_of (rpc34 id "thread/start" {|{"cwd":"/tmp"}|})
+  in
+  let fork34 id root extra =
+    rpc34 id "thread/fork"
+      (Printf.sprintf {|{"threadId":"%s"%s}|} root extra)
+  in
+  let read34 id tid =
+    rpc34 id "thread/read"
+      (Printf.sprintf {|{"threadId":"%s"}|} tid)
+  in
+  let alive34 id tid =
+    let reply = read34 id tid in
+    any_dp {|"result"|} reply && any_dp tid reply
+  in
+  (* fork source must be materialized: read includeTurns
+     persists the session_meta rollout *)
+  let materialize34 id tid =
+    ignore
+      (rpc34 id "thread/read"
+         (Printf.sprintf {|{"threadId":"%s","includeTurns":true}|}
+            tid))
+  in
+  let root34 = start34 3401 in
+  materialize34 34015 root34;
+  check
+    "negative probe thread/delete invalid saved side chat id \
+     rejects, root survives"
+    (let reply =
+       rpc34 3402 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":["nope"]}|} root34)
+     in
+     root34 <> ""
+     && any_dp "invalid saved side chat id:" reply
+     && not (any_dp {|"result"|} reply)
+     && alive34 3403 root34);
+  let unrelated34 = start34 3404 in
+  check
+    "negative probe thread/delete nonexistent and unrelated \
+     saved side chats reject, nothing deleted"
+    (let missing =
+       rpc34 3405 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":["11111111-2222-3333-4444-555555555555"]}|}
+            root34)
+     in
+     let unrelated =
+       rpc34 3406 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":["%s"]}|} root34
+            unrelated34)
+     in
+     any_dp
+       "thread not found: 11111111-2222-3333-4444-555555555555"
+       missing
+     && any_dp "outside the TUI sidebar" unrelated
+     && alive34 3407 root34 && alive34 3408 unrelated34);
+  let attach_only34 =
+    id34_of (fork34 3409 root34 {|,"attachToSource":true|})
+  in
+  let source_only34 =
+    id34_of
+      (fork34 3410 root34 {|,"threadSource":"tui_side_chat"|})
+  in
+  check
+    "negative probe thread/delete attach-only and source-only \
+     forks are not verified side chats"
+    (let a =
+       rpc34 3411 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":["%s"]}|} root34
+            attach_only34)
+     in
+     let b =
+       rpc34 3412 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":["%s"]}|} root34
+            source_only34)
+     in
+     attach_only34 <> "" && source_only34 <> ""
+     && any_dp "outside the TUI sidebar" a
+     && any_dp "outside the TUI sidebar" b
+     && alive34 3413 root34);
+  let root34v = start34 34135 in
+  materialize34 34136 root34v;
+  let side34_reply =
+    fork34 3414 root34v
+      {|,"attachToSource":true,"threadSource":"tui_side_chat"|}
+  in
+  let side34 = id34_of side34_reply in
+  check
+    "negative probe thread/delete verified side chat deletes \
+     with root, child notification first"
+    (let reply =
+       rpc34 3415 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":["%s"]}|} root34v
+            side34)
+     in
+     let index_of needle =
+       let rec go i = function
+         | [] -> -1
+         | line :: rest ->
+             if any_dp needle [ line ] then i else go (i + 1) rest
+       in
+       go 0 reply
+     in
+     side34 <> ""
+     && any_dp
+          (Printf.sprintf {|"attachedToThreadId":"%s"|} root34v)
+          side34_reply
+     && any_dp {|"threadSource":"tui_side_chat"|} side34_reply
+     && any_dp {|"result":{}|} reply
+     && index_of {|"result":{}|} >= 0
+     && index_of {|"result":{}|}
+        < index_of
+            (Printf.sprintf
+               {|"method":"thread/deleted","params":{"threadId":"%s"}|}
+               side34)
+     && index_of
+          (Printf.sprintf
+             {|"method":"thread/deleted","params":{"threadId":"%s"}|}
+             side34)
+        < index_of
+            (Printf.sprintf
+               {|"method":"thread/deleted","params":{"threadId":"%s"}|}
+               root34v)
+     && not (alive34 3416 root34v)
+     && not (alive34 3417 side34));
+  let root34b = start34 3418 in
+  materialize34 34185 root34b;
+  let side34b =
+    id34_of
+      (fork34 3419 root34b
+         {|,"attachToSource":true,"threadSource":"tui_side_chat"|})
+  in
+  ignore
+    (rpc34 3420 "thread/archive"
+       (Printf.sprintf {|{"threadId":"%s"}|} side34b));
+  check
+    "negative probe thread/delete duplicate archived verified \
+     side chat deletes once with root"
+    (let reply =
+       rpc34 3421 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":["%s","%s"]}|}
+            root34b side34b side34b)
+     in
+     let deleted_child =
+       List.length
+         (List.filter
+            (fun line ->
+              any_dp "thread/deleted" [ line ]
+              && any_dp side34b [ line ])
+            reply)
+     in
+     side34b <> "" && any_dp {|"result":{}|} reply
+     && deleted_child = 1
+     && not (alive34 3422 root34b)
+     && not (alive34 3423 side34b));
+  let root34c = start34 3424 in
+  let root34d = start34 3425 in
+  check
+    "negative probe thread/delete seq-form deletes, short and \
+     wrong-typed seq reject"
+    (let seq =
+       rpc34 3426 "thread/delete"
+         (Printf.sprintf {|["%s",null,"extra"]|} root34c)
+     in
+     let short =
+       rpc34 3427 "thread/delete"
+         (Printf.sprintf {|["%s"]|} root34d)
+     in
+     let wrong =
+       rpc34 3428 "thread/delete"
+         (Printf.sprintf {|["%s","x"]|} root34d)
+     in
+     any_dp {|"result":{}|} seq
+     && not (alive34 3429 root34c)
+     && any_dp
+          "invalid length 1, expected struct ThreadDeleteParams \
+           with 2 elements"
+          short
+     && any_dp "expected a sequence" wrong
+     && alive34 3430 root34d);
+  check
+    "negative probe thread/delete guard order root parse, \
+     child parse and child read before root validate"
+    (let bad_root =
+       rpc34 3431 "thread/delete"
+         {|{"threadId":"nope","savedSideChatIds":["alsono"]}|}
+     in
+     let missing_root_bad_child =
+       rpc34 3432 "thread/delete"
+         {|{"threadId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","savedSideChatIds":["nope"]}|}
+     in
+     let missing_root_missing_child =
+       rpc34 3433 "thread/delete"
+         {|{"threadId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","savedSideChatIds":["11111111-2222-3333-4444-555555555555"]}|}
+     in
+     any_dp "invalid thread id:" bad_root
+     && not (any_dp "invalid saved side chat id:" bad_root)
+     && any_dp "invalid saved side chat id:"
+          missing_root_bad_child
+     && any_dp
+          "thread not found: 11111111-2222-3333-4444-555555555555"
+          missing_root_missing_child
+     && not
+          (any_dp "no rollout found" missing_root_missing_child));
+  let home34e =
+    Filename.concat test_home "thread-delete34-noexp-home"
+  in
+  (try Unix.mkdir home34e 0o755 with Unix.Unix_error _ -> ());
+  let session34e =
+    S.create_session { test_config with codex_home = home34e }
+  in
+  ignore
+    (feed session34e
+       {|{"id":3440,"method":"initialize","params":{"clientInfo":{"name":"selftest34e","version":"0.1"},"capabilities":{"optOutNotificationMethods":["thread/started"]}}}|});
+  ignore (feed session34e {|{"method":"initialized"}|});
+  let rpc34e id method_ params =
+    feed session34e
+      (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+         method_ params)
+  in
+  let root34e =
+    id34_of (rpc34e 3441 "thread/start" {|{"cwd":"/tmp"}|})
+  in
+  check
+    "negative probe thread/delete savedSideChatIds needs \
+     experimentalApi even empty, null is plain delete"
+    (let empty =
+       rpc34e 3442 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":[]}|} root34e)
+     in
+     let listed =
+       rpc34e 3443 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":["11111111-2222-3333-4444-555555555555"]}|}
+            root34e)
+     in
+     let alive =
+       let reply =
+         rpc34e 3444 "thread/read"
+           (Printf.sprintf {|{"threadId":"%s"}|} root34e)
+       in
+       any_dp {|"result"|} reply && any_dp root34e reply
+     in
+     let null_arm =
+       rpc34e 3445 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":null}|} root34e)
+     in
+     root34e <> ""
+     && any_dp "requires experimentalApi" empty
+     && any_dp "requires experimentalApi" listed
+     && alive && any_dp {|"result":{}|} null_arm);
+  let root34f = start34 3450 in
+  let root34g = start34 3451 in
+  check
+    "negative probe thread/delete wrong-typed ids no side \
+     effect, empty and absent are plain deletes"
+    (let wrong =
+       rpc34 3452 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":[42]}|} root34f)
+     in
+     let alive = alive34 3453 root34f in
+     let empty =
+       rpc34 3454 "thread/delete"
+         (Printf.sprintf
+            {|{"threadId":"%s","savedSideChatIds":[]}|} root34f)
+     in
+     let absent =
+       rpc34 3455 "thread/delete"
+         (Printf.sprintf {|{"threadId":"%s"}|} root34g)
+     in
+     any_dp "expected a string" wrong && alive
+     && any_dp {|"result":{}|} empty
+     && any_dp {|"result":{}|} absent
+     && not (alive34 3456 root34f)
+     && not (alive34 3457 root34g));
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
