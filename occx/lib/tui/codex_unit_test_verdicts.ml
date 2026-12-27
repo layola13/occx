@@ -2084,3 +2084,123 @@ let app_backend_reconnect_exit_registry_pin =
   && app_backend_reconnect_exit_blocked_tests = 1
   && registered_total_after_app_backend_reconnect_exit = 2_159
   && residual_after_app_backend_reconnect_exit = 5_248
+
+(* ---- tui support B expansion: bottom-pane list
+   selection / picker (config line supporting tui,
+   2026-12-27) ----
+   Census chunk = list_selection_view 43 +
+   multi_select_picker 7 + selection_popup_common 9 +
+   selection_picker_tests 6 + selection_tabs_tests 3 +
+   picker_usage_tests 5 + picker_hint_tests 2 +
+   selection_row_links_tests 1 + questions_tests 6 +
+   shortcut_overlay_tests 7 + skill_popup 7 +
+   skills_toggle_view 6 = 102, classified in
+   codex_unit_test_list_picker_selection_census:
+   pure semantic 56, mock IO 5 (tempdir/lock/channel
+   harness), snapshot golden 33, render frame 8,
+   platform blocked 0 (cfg(not(windows)) palette and
+   WSL paste arms are data branches; Linux arms run).
+   Dual caliber: A+B semantic pins 61, D snapshot
+   entries 33 and render-frame entries 8 reported
+   separately, never mixed; golden/frame format stays
+   frozen.  Census alone does not reduce the residual.
+   Executable pins: 102 in
+   codex_unit_test_list_picker_selection_checks,
+   fail-open first: disabled rows never accept or take
+   number shortcuts, secondary/toggle never fire while
+   search owns the key, configured cancel/move win
+   over toggle keys, unbound C0 never navigates or
+   types, no-matches enter cancels, contended usage
+   lock never blocks later selections.  Of the 102,
+   14 were already registered in the fourth expansion
+   (list_selection_view 11 + multi_select_picker 3)
+   and are not re-counted: net new mapped 88.
+   Registered executable 2,078 -> 2,166 (mapped 102,
+   prior 14, blocked 0), residual 5,329 -> 5,241; no
+   cross-track sums.  New production state machine
+   codex_list_picker_selection_state, reusing list
+   selection, multi-select reorder/rows and picker
+   usage history surfaces.  True difference caught and
+   fixed in the new state machine: C0 Ctrl-P/Ctrl-N
+   bytes were matched raw against binding names, so a
+   remapped ctrl-p move-down never fired; now
+   normalized to ctrl bindings before dispatch,
+   assertions not weakened.  ococ overlap registered
+   only. *)
+
+let list_picker_selection_clusters =
+  [ { upstream_file = "src/bottom_pane/list_selection_view.rs";
+      upstream_tests = 43; verdict = True_diff_fixed;
+      occx_check = "unit list picker selection";
+      note = "c0 ctrl normalized; disabled never accept" };
+    { upstream_file = "src/bottom_pane/multi_select_picker.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "non-orderable never crossed" };
+    { upstream_file = "src/bottom_pane/selection_popup_common.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "narrow desc hides; clusters never split" };
+    { upstream_file = "src/bottom_pane/selection_picker_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "tiny/shrinking keeps query and selection" };
+    { upstream_file = "src/bottom_pane/selection_tabs_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "active tab always visible" };
+    { upstream_file = "src/bottom_pane/picker_usage_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "lock contention never blocks later" };
+    { upstream_file = "src/bottom_pane/tests/picker_hint_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "noncancelable drops standard hint" };
+    { upstream_file =
+        "src/bottom_pane/selection_row_links_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "complete url destinations kept" };
+    { upstream_file = "src/bottom_pane/questions_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "draft kept; activity before spacing" };
+    { upstream_file = "src/bottom_pane/shortcut_overlay_tests.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "paste hint suppressed when rebound" };
+    { upstream_file = "src/bottom_pane/skill_popup.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "match tier before frequency/plugin rank" };
+    { upstream_file = "src/bottom_pane/skills_toggle_view.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit list picker selection";
+      note = "full names kept; filter preserves row" } ]
+
+let list_picker_selection_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    list_picker_selection_clusters
+
+let list_picker_selection_prior_tests = 14
+
+let list_picker_selection_blocked_tests = 0
+
+let registered_total_after_list_picker_selection =
+  registered_total_after_approval_elicitation_link
+  + list_picker_selection_mapped_tests
+  - list_picker_selection_prior_tests
+  - list_picker_selection_blocked_tests
+
+let residual_after_list_picker_selection =
+  upstream_denominator
+  - registered_total_after_list_picker_selection
+
+let list_picker_selection_registry_pin =
+  list_picker_selection_mapped_tests = 102
+  && List.length list_picker_selection_clusters = 12
+  && list_picker_selection_prior_tests = 14
+  && list_picker_selection_blocked_tests = 0
+  && registered_total_after_list_picker_selection = 2_166
+  && residual_after_list_picker_selection = 5_241

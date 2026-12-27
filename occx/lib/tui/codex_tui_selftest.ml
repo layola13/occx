@@ -5417,4 +5417,12 @@ let () =
   check "unit test verdicts app backend reconnect exit registry"
     Codex_unit_test_verdicts
     .app_backend_reconnect_exit_registry_pin;
+  check "unit list picker selection census registry"
+    Codex_unit_test_list_picker_selection_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit list picker selection " ^ name) ok)
+    Codex_unit_test_list_picker_selection_checks.all_pins;
+  check "unit test verdicts list picker selection registry"
+    Codex_unit_test_verdicts.list_picker_selection_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

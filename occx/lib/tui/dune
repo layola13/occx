@@ -689,7 +689,10 @@
   codex_unit_test_approval_elicitation_link_checks
   codex_app_backend_reconnect_exit_state
   codex_unit_test_app_backend_reconnect_exit_census
-  codex_unit_test_app_backend_reconnect_exit_checks))
+  codex_unit_test_app_backend_reconnect_exit_checks
+  codex_list_picker_selection_state
+  codex_unit_test_list_picker_selection_census
+  codex_unit_test_list_picker_selection_checks))
 
 (executable
  (name codex_tui_selftest)

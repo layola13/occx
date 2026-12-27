@@ -10713,3 +10713,64 @@ files changed; not pushed.
 selftest 2746 checks ok (2662 baseline + 82 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir).
+
+### Unit-test surface tui support B expansion (config line supporting tui, 2026-12-27)
+
+Bottom-pane list-selection / picker cluster after
+approval gate: list_selection_view 43 +
+multi_select_picker 7 + selection_popup_common 9 +
+selection_picker_tests 6 + selection_tabs_tests 3 +
+picker_usage_tests 5 + picker_hint_tests 2 +
+selection_row_links_tests 1 + questions_tests 6 +
+shortcut_overlay_tests 7 + skill_popup 7 +
+skills_toggle_view 6 = 102 of 7,407, classified in
+codex_unit_test_list_picker_selection_census: pure
+semantic 56, mock IO 5 (tempdir/lock/channel harness),
+snapshot golden 33, render frame 8, platform blocked 0
+(cfg(not(windows)) palette and WSL paste arms are data
+branches; Linux arms run, nothing skip-counted).  Dual
+caliber: A+B semantic pins 61, D snapshot entries 33
+and render-frame entries 8 reported separately, never
+mixed; snapshot/frame entries pinned on state/wording
+only (lion D), golden/frame format stays frozen, not
+fake-cleared.  Census alone does not reduce the
+residual.  Executable semantic pins this round: 102 in
+codex_unit_test_list_picker_selection_checks, fail-open
+first: disabled rows never accept or take number
+shortcuts, secondary/toggle actions never fire while
+search owns the key, configured cancel/move bindings
+win over toggle keys, unbound C0 Ctrl-P/N never
+navigate or type, enter with no matches cancels, and a
+contended picker-usage lock never blocks later
+selections.  Of the 102, 14 were already registered in
+the fourth expansion (list_selection_view 11 +
+multi_select_picker 3) and are not re-counted: net new
+mapped 88.  Registered executable 2,078 -> 2,166
+(mapped 102, prior 14, blocked 0), residual
+5,329 -> 5,241; no cross-track sums.  New production
+state machine codex_list_picker_selection_state,
+reusing list-selection, multi-select reorder/rows and
+picker-usage history surfaces.  True difference caught
+and fixed in the new state machine: C0 Ctrl-P/Ctrl-N
+bytes were matched raw against binding names, so a
+remapped ctrl-p move-down never fired; now normalized
+to ctrl bindings before dispatch, assertions not
+weakened.  First isolated pin runs froze 12 failures in
+sequence (theme subtitle threshold, wrap prefix
+retention, multi page-vs-horizontal precedence, popup
+truncation budget, emoji grapheme width, two-column
+sound-mark cell padding, tiny-viewport scroll
+mutation, short-browser chrome retention, tab-strip
+wording, question-preview table/code/ellipsis,
+short-pane queued bound, lowercase-expansion
+highlights), each root-fixed in production or pin
+wording, then green.  Journey criteria: empty/
+no-matches, tiny/shrinking viewports, narrow widths,
+overflow/clipping and lock-contention error states;
+PTY frame pins remain the first-expansion set, none
+re-counted.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 2766 checks ok (2662 baseline + 102 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir).
