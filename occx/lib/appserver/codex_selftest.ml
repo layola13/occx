@@ -42151,6 +42151,272 @@ for line in sys.stdin:
      && not (any_dp "does not exist" blank)
      && any_dp "invalid thread id" bad_id
      && not (any_dp "sectionId must not be empty" bad_id));
+  (* unit round 28: cloud-provider login gate + Bedrock
+     credential/region/profile unicode-trim value arms
+     (chatgpt-only policy and external auth reject before
+     any credential write; rejections leave auth.json
+     untouched, padded credentials stored trimmed). *)
+  let module CL =
+    Codex_appserver
+    .Codex_appserver_unit_cloud_login_gate_value_semantics
+  in
+  check
+    "unit cloud-login blocked registry unchanged 14 = 13 windows \
+     + 1 macos"
+    (CL.blocked_count = 14 && CL.blocked_windows_count = 13
+    && CL.blocked_macos_count = 1
+    && CL.blocked_converted_this_round = 0
+    && List.length CL.transcribed_modules = 3);
+  check "unit cloud-login pure gate order and value decisions"
+    (CL.provider_login_gate ~external_auth_active:true
+       ~api_allowed:false CL.bedrock_login_operation
+     = Error (-32600, CL.external_auth_active_message)
+    && CL.provider_login_gate ~external_auth_active:false
+         ~api_allowed:false CL.gcp_setup_operation
+       = Error
+           ( -32600,
+             "Google Cloud setup is disabled. Use ChatGPT login \
+              instead." )
+    && CL.provider_login_gate ~external_auth_active:false
+         ~api_allowed:true CL.bedrock_login_operation
+       = Ok ()
+    && CL.bedrock_api_key "\xc2\xa0"
+       = Error
+           (-32600, "Amazon Bedrock API key must not be empty.")
+    && CL.bedrock_api_key "\xe3\x80\x80key28\xc2\xa0" = Ok "key28"
+    && CL.bedrock_access_keys " id28 " "\xe2\x80\x83"
+       = Error
+           ( -32600,
+             "AWS access key ID and secret access key must not be \
+              empty." )
+    && CL.bedrock_session_token (Some "\xc2\xa0") = None
+    && CL.bedrock_session_token (Some "\xc2\xa0tok28\xe3\x80\x80")
+       = Some "tok28"
+    && CL.bedrock_region
+         ~is_supported:(fun r -> r = "us-west-2")
+         "\xc2\xa0us-west-2\xe3\x80\x80"
+       = Ok "us-west-2"
+    && CL.bedrock_region ~is_supported:(fun _ -> false) "\xc2\xa0"
+       = Error
+           (-32600, "Amazon Bedrock does not support region ``")
+    && CL.bedrock_profile "\xe2\x80\x83"
+       = Error (-32600, "AWS profile name must not be empty.")
+    && CL.non_empty_env_value (Some "\xc2\xa0") = None
+    && CL.non_empty_env_value (Some "\xc2\xa0us-east-1\xc2\xa0")
+       = Some "us-east-1");
+  let auth28_path = Filename.concat home_dp "auth.json" in
+  let auth28 () =
+    try
+      let ic = open_in_bin auth28_path in
+      let text = really_input_string ic (in_channel_length ic) in
+      close_in ic;
+      text
+    with _ -> ""
+  in
+  let contains28 needle text =
+    let lh = String.length text and ln = String.length needle in
+    let rec go i =
+      i + ln <= lh && (String.sub text i ln = needle || go (i + 1))
+    in
+    ln = 0 || go 0
+  in
+  check
+    "negative probe bedrock login unicode-blank api key rejects \
+     -32600, auth untouched, padded key/region stored trimmed"
+    (let before = auth28 () in
+     let blank =
+       rpc_dp 201 "account/login/start"
+         {|{"type":"amazonBedrock","apiKey":"\u00a0\u3000","region":"us-west-2"}|}
+     in
+     let untouched = auth28 () = before in
+     let padded =
+       rpc_dp 202 "account/login/start"
+         {|{"type":"amazonBedrock","apiKey":"\u3000key28\u00a0","region":"\u2003us-west-2\u00a0"}|}
+     in
+     let stored = auth28 () in
+     any_dp {|"code":-32600|} blank
+     && any_dp "Amazon Bedrock API key must not be empty." blank
+     && untouched
+     && any_dp {|"type":"amazonBedrock"|} padded
+     && contains28 {|"api_key":"key28"|} stored
+     && contains28 {|"region":"us-west-2"|} stored
+     && not (contains28 "\xc2\xa0" stored));
+  check
+    "negative probe bedrock access-keys unicode-blank secret \
+     rejects, blank session token dropped, padded stored trimmed"
+    (let before = auth28 () in
+     let blank =
+       rpc_dp 203 "account/login/start"
+         {|{"type":"amazonBedrockAccessKeys","accessKeyId":"id28","secretAccessKey":"\u2003","region":"us-west-2"}|}
+     in
+     let untouched = auth28 () = before in
+     let padded =
+       rpc_dp 204 "account/login/start"
+         {|{"type":"amazonBedrockAccessKeys","accessKeyId":"\u00a0id28\u3000","secretAccessKey":"\u2003secret28\u00a0","sessionToken":"\u00a0","region":"us-west-2"}|}
+     in
+     let stored = auth28 () in
+     let token =
+       rpc_dp 205 "account/login/start"
+         {|{"type":"amazonBedrockAccessKeys","accessKeyId":"id28","secretAccessKey":"secret28","sessionToken":"\u00a0tok28\u3000","region":"us-west-2"}|}
+     in
+     any_dp {|"code":-32600|} blank
+     && any_dp
+          "AWS access key ID and secret access key must not be empty."
+          blank
+     && untouched
+     && any_dp {|"type":"amazonBedrock"|} padded
+     && contains28 {|"access_key_id":"id28"|} stored
+     && contains28 {|"secret_access_key":"secret28"|} stored
+     && not (contains28 "session_token" stored)
+     && any_dp {|"type":"amazonBedrock"|} token
+     && contains28 {|"session_token":"tok28"|} (auth28 ()));
+  check
+    "negative probe bedrock login unicode region arms report \
+     trimmed region, auth untouched"
+    (let before = auth28 () in
+     let blank =
+       rpc_dp 206 "account/login/start"
+         {|{"type":"amazonBedrock","apiKey":"key28","region":"\u00a0\u3000"}|}
+     in
+     let padded_bad =
+       rpc_dp 207 "account/login/start"
+         {|{"type":"amazonBedrock","apiKey":"key28","region":"\u00a0xx-1\u3000"}|}
+     in
+     any_dp "Amazon Bedrock does not support region ``" blank
+     && any_dp "Amazon Bedrock does not support region `xx-1`"
+          padded_bad
+     && auth28 () = before);
+  check
+    "negative probe bedrock/setup unicode-blank profile rejects \
+     empty wording, padded profile/region trimmed in lookup"
+    (let blank =
+       rpc_dp 208 "account/bedrock/setup"
+         {|{"type":"profile","profile":"\u2003","region":"us-west-2"}|}
+     in
+     let padded =
+       rpc_dp 209 "account/bedrock/setup"
+         {|{"type":"profile","profile":"\u00a0no-such-profile28\u3000","region":"\u00a0us-west-2\u3000"}|}
+     in
+     any_dp {|"code":-32600|} blank
+     && any_dp "AWS profile name must not be empty." blank
+     && any_dp
+          "failed to load credentials for AWS profile \
+           `no-such-profile28`"
+          padded
+     && not (any_dp "does not support region" padded));
+  check
+    "negative probe bedrock discover/setup unicode-blank AWS env \
+     counts absent, padded env region trimmed"
+    (let saved =
+       List.map
+         (fun name -> (name, Sys.getenv_opt name))
+         [
+           "AWS_REGION";
+           "AWS_ACCESS_KEY_ID";
+           "AWS_SECRET_ACCESS_KEY";
+           "AWS_BEARER_TOKEN_BEDROCK";
+         ]
+     in
+     Unix.putenv "AWS_REGION" "\xc2\xa0us-east-1\xe3\x80\x80";
+     Unix.putenv "AWS_ACCESS_KEY_ID" "\xc2\xa0";
+     Unix.putenv "AWS_SECRET_ACCESS_KEY" "secret28";
+     Unix.putenv "AWS_BEARER_TOKEN_BEDROCK" "\xe3\x80\x80";
+     let discover = rpc_dp 210 "account/bedrock/discover" {|{}|} in
+     let setup =
+       rpc_dp 211 "account/bedrock/setup"
+         {|{"type":"environment","region":"us-west-2"}|}
+     in
+     List.iter
+       (fun (name, value) ->
+         Unix.putenv name (Option.value value ~default:""))
+       saved;
+     (not (any_dp "environmentCredentials\":[{" discover))
+     && any_dp "No AWS credentials found." setup);
+  let home28 = Filename.concat test_home "cloud-login28-home" in
+  (try Unix.mkdir home28 0o755 with Unix.Unix_error _ -> ());
+  let oc28 =
+    open_out_bin (Filename.concat home28 "requirements.toml")
+  in
+  output_string oc28 "allowed_login_methods = ['chatgpt']\n";
+  close_out oc28;
+  let session28 =
+    S.create_session { test_config with codex_home = home28 }
+  in
+  ignore
+    (feed session28
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-cl28","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session28 {|{"method":"initialized"}|});
+  let rpc28 id method_ params =
+    feed session28
+      (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+         method_ params)
+  in
+  check
+    "negative probe chatgpt-only policy rejects bedrock login \
+     before credential write"
+    (let login =
+       rpc28 212 "account/login/start"
+         {|{"type":"amazonBedrock","apiKey":"key28","region":"us-west-2"}|}
+     in
+     let keys =
+       rpc28 213 "account/login/start"
+         {|{"type":"amazonBedrockAccessKeys","accessKeyId":"id28","secretAccessKey":"secret28","region":"us-west-2"}|}
+     in
+     any_dp {|"code":-32600|} login
+     && any_dp
+          "Amazon Bedrock login is disabled. Use ChatGPT login \
+           instead."
+          login
+     && any_dp
+          "Amazon Bedrock login is disabled. Use ChatGPT login \
+           instead."
+          keys
+     && not (Sys.file_exists (Filename.concat home28 "auth.json")));
+  check
+    "negative probe chatgpt-only policy rejects bedrock \
+     discover/setup and gcp setup"
+    (let discover = rpc28 214 "account/bedrock/discover" {|{}|} in
+     let setup =
+       rpc28 215 "account/bedrock/setup"
+         {|{"type":"environment","region":"us-west-2"}|}
+     in
+     let gcp =
+       rpc28 216 "account/gcp/setup" {|{"projectId":"proj28"}|}
+     in
+     any_dp
+       "Amazon Bedrock login is disabled. Use ChatGPT login instead."
+       discover
+     && any_dp
+          "Amazon Bedrock login is disabled. Use ChatGPT login \
+           instead."
+          setup
+     && any_dp
+          "Google Cloud setup is disabled. Use ChatGPT login \
+           instead."
+          gcp);
+  check
+    "negative probe external auth rejects bedrock/gcp arms \
+     before the login policy"
+    (let started =
+       rpc28 217 "account/login/start"
+         {|{"type":"chatgptAuthTokens","accessToken":"tok28","chatgptAccountId":"acct28"}|}
+     in
+     let login =
+       rpc28 218 "account/login/start"
+         {|{"type":"amazonBedrock","apiKey":"key28","region":"us-west-2"}|}
+     in
+     let setup =
+       rpc28 219 "account/bedrock/setup"
+         {|{"type":"environment","region":"us-west-2"}|}
+     in
+     let gcp =
+       rpc28 220 "account/gcp/setup" {|{"projectId":"proj28"}|}
+     in
+     any_dp {|"type":"chatgptAuthTokens"|} started
+     && any_dp "External auth is active." login
+     && any_dp "External auth is active." setup
+     && any_dp "External auth is active." gcp
+     && not (Sys.file_exists (Filename.concat home28 "auth.json")));
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

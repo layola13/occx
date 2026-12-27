@@ -65,6 +65,8 @@ module Login_decode_wiring =
   Codex_appserver_account_login_decode_production_wiring_semantics
 module Feature_gate_wiring =
   Codex_appserver_unit_feature_disabled_gate_semantics
+module Cloud_login =
+  Codex_appserver_unit_cloud_login_gate_value_semantics
 
 (* ---------- shared helpers ---------- *)
 
@@ -1189,10 +1191,10 @@ let is_supported_bedrock_region region =
   List.mem region bedrock_mantle_supported_regions
   || is_bedrock_gov_cloud_region region
 
+(* non_empty_env_var (bedrock_setup.rs): Rust unicode trim,
+   blank is absent (unit round 28). *)
 let non_empty_env name =
-  match Sys.getenv_opt name with
-  | Some value when String.trim value <> "" -> Some (String.trim value)
-  | _ -> None
+  Cloud_login.non_empty_env_value (Sys.getenv_opt name)
 
 (* discover_aws_profiles: [profile NAME] / [default] sections of
    ~/.aws/config with their region keys (names only). *)
@@ -1569,6 +1571,20 @@ let login_external_auth_active_error =
     "External auth is active. Use account/login/start (chatgptAuthTokens) \
      to update it or account/logout to clear it."
 
+(* ensure_provider_login_allowed (unit round 28): external
+   auth before the Api login policy, naming the cloud
+   operation; workload-identity selection has no state
+   surface yet and stays registered. *)
+let cloud_login_gate state operation =
+  match
+    Cloud_login.provider_login_gate
+      ~external_auth_active:state.external_auth_active
+      ~api_allowed:(List.mem "api" state.allowed_login_methods)
+      operation
+  with
+  | Ok () -> None
+  | Error (_, message) -> Some (no_notify (invalid message))
+
 (* Upstream send_account_login_notifications: login/completed then
    account/updated (current auth mode/plan, reason null). *)
 let login_success_notifications ?auth_mode ?plan_type login_id =
@@ -1764,42 +1780,41 @@ let login_start env state params =
             (login_success_notifications ~auth_mode:"chatgptAuthTokens"
                ?plan_type:(str params "chatgptPlanType") None))
   | Some ("amazonBedrock" | "amazonBedrockAccessKeys" as kind) -> (
-      if state.external_auth_active then
-        no_notify login_external_auth_active_error
-      else
+      (* unit round 28: ensure_provider_login_allowed first
+         (external, then Api policy), then credential
+         blankness and the region gate on the unicode trim *)
+      match cloud_login_gate state Cloud_login.bedrock_login_operation with
+      | Some rejected -> rejected
+      | None ->
         let credential_error =
           if kind = "amazonBedrock" then
             match str params "apiKey" with
             | None -> Some (missing "apiKey")
-            | Some key when not (nonblank key) ->
-                Some (invalid "Amazon Bedrock API key must not be empty.")
-            | Some _ -> None
+            | Some key -> (
+                match Cloud_login.bedrock_api_key key with
+                | Ok _ -> None
+                | Error (_, message) -> Some (invalid message))
           else
             match (str params "accessKeyId", str params "secretAccessKey") with
             | None, _ -> Some (missing "accessKeyId")
             | _, None -> Some (missing "secretAccessKey")
-            | Some id, Some secret
-              when not (nonblank id) || not (nonblank secret) ->
-                Some
-                  (invalid
-                     "AWS access key ID and secret access key must not be \
-                      empty.")
-            | _ -> None
+            | Some id, Some secret -> (
+                match Cloud_login.bedrock_access_keys id secret with
+                | Ok _ -> None
+                | Error (_, message) -> Some (invalid message))
         in
         match credential_error with
         | Some error -> no_notify error
         | None -> (
             match str params "region" with
             | None -> no_notify (missing "region")
-            | Some region ->
-                let region = String.trim region in
-                if not (is_supported_bedrock_region region) then
-                  no_notify
-                    (invalid
-                       (Printf.sprintf
-                          "Amazon Bedrock does not support region `%s`"
-                          region))
-                else begin
+            | Some region_raw -> (
+                match
+                  Cloud_login.bedrock_region
+                    ~is_supported:is_supported_bedrock_region region_raw
+                with
+                | Error (_, message) -> no_notify (invalid message)
+                | Ok region -> begin
                   state.active_login_id <- None;
                   (* Persist bedrock auth replacing primary auth,
                      credentials trimmed, blank session token
@@ -1816,7 +1831,7 @@ let login_start env state params =
                                 [
                                   ( "api_key",
                                     J.String
-                                      (String.trim
+                                      (Cloud_login.trim
                                          (Option.value
                                             (str params "apiKey")
                                             ~default:"")) );
@@ -1826,10 +1841,10 @@ let login_start env state params =
                     else
                       let session_token =
                         match str params "sessionToken" with
-                        | Some token when nonblank token ->
+                        | Some token when not (Cloud_login.is_blank token) ->
                             [
                               ( "session_token",
-                                J.String (String.trim token) );
+                                J.String (Cloud_login.trim token) );
                             ]
                         | _ -> []
                       in
@@ -1843,13 +1858,13 @@ let login_start env state params =
                                 ([
                                    ( "access_key_id",
                                      J.String
-                                       (String.trim
+                                       (Cloud_login.trim
                                           (Option.value
                                              (str params "accessKeyId")
                                              ~default:"")) );
                                    ( "secret_access_key",
                                      J.String
-                                       (String.trim
+                                       (Cloud_login.trim
                                           (Option.value
                                              (str params
                                                 "secretAccessKey")
@@ -1871,7 +1886,7 @@ let login_start env state params =
                          (Printf.sprintf
                             "failed to save Amazon Bedrock auth: %s"
                             (Printexc.to_string exn)))
-                end))
+                end)))
   | Some other ->
       no_notify
         (invalid
@@ -2779,26 +2794,37 @@ let dispatch env state wire params : dispatch_result =
                   ] );
             ])
   (* ----- account: bedrock / gcp ----- *)
-  | "account/bedrock/discover" -> no_notify (ok (bedrock_discover_json ()))
+  | "account/bedrock/discover" -> (
+      (* unit round 28: ensure_provider_login_allowed first *)
+      match cloud_login_gate state Cloud_login.bedrock_login_operation with
+      | Some rejected -> rejected
+      | None -> no_notify (ok (bedrock_discover_json ())))
   | "account/bedrock/setup" -> (
-      (* strict tagged decode first (deepening80), then the
-         region support gate *)
+      (* strict tagged decode first (deepening80), then
+         ensure_provider_login_allowed (unit round 28), then
+         the region support gate on the unicode trim *)
       match Account_wiring.bedrock_setup_of_params params with
       | Error message -> no_notify (invalid message)
-      | Ok (kind, profile, region_raw, _provider_id) ->
-          let region = String.trim region_raw in
-          if not (is_supported_bedrock_region region) then
-            no_notify
-              (invalid
-                 (Printf.sprintf
-                    "Amazon Bedrock does not support region `%s`" region))
-          else if kind = "profile" then
+      | Ok (kind, profile, region_raw, _provider_id) -> (
+          match
+            cloud_login_gate state Cloud_login.bedrock_login_operation
+          with
+          | Some rejected -> rejected
+          | None -> (
+              match
+                Cloud_login.bedrock_region
+                  ~is_supported:is_supported_bedrock_region region_raw
+              with
+              | Error (_, message) -> no_notify (invalid message)
+              | Ok _region ->
+          if kind = "profile" then
             let profile = Option.value profile ~default:"" in
-            if String.trim profile = "" then
-              no_notify (invalid "AWS profile name must not be empty.")
-            else if
+            match Cloud_login.bedrock_profile profile with
+            | Error (_, message) -> no_notify (invalid message)
+            | Ok profile ->
+            if
               List.exists
-                (fun (name, _) -> name = String.trim profile)
+                (fun (name, _) -> name = profile)
                 (discover_aws_profiles ())
             then no_notify empty
             else
@@ -2807,7 +2833,7 @@ let dispatch env state wire params : dispatch_result =
                    (Printf.sprintf
                       "failed to load credentials for AWS profile `%s`: \
                        profile not found"
-                      (String.trim profile)))
+                      profile))
           else
             let has_credentials =
               Option.is_some (non_empty_env "AWS_BEARER_TOKEN_BEDROCK")
@@ -2820,7 +2846,7 @@ let dispatch env state wire params : dispatch_result =
               no_notify
                 (invalid
                    "No AWS credentials found. Please Configure AWS \
-                    credentials or complete AWS sign-in, then try again."))
+                    credentials or complete AWS sign-in, then try again."))))
   | "account/bedrock/checkGovCloudRequirements" ->
       (* Non-Bedrock provider (default openai) is exact upstream:
          {isGovCloud:false, shouldWarn:false}. *)
@@ -2843,7 +2869,12 @@ let dispatch env state wire params : dispatch_result =
          null path *)
       match Account_wiring.gcp_setup_of_params params with
       | Error message -> no_notify (invalid message)
-      | Ok (project_id, _location, credential_file) ->
+      | Ok (project_id, _location, credential_file) -> (
+          (* unit round 28: ensure_provider_login_allowed
+             before any config/credential work *)
+          match cloud_login_gate state Cloud_login.gcp_setup_operation with
+          | Some rejected -> rejected
+          | None ->
           if not (nonblank project_id) then
             no_notify (invalid "GCP project id must not be empty.")
           else
@@ -2857,7 +2888,7 @@ let dispatch env state wire params : dispatch_result =
                   (invalid
                      (Printf.sprintf
                         "GCP credential file not found: %s" path))
-            | _ -> no_notify empty)
+            | _ -> no_notify empty))
   (* ----- account: login cancel / sessions ----- *)
   | "account/login/cancel" -> (
       match Account_wiring.login_cancel_of_params params with

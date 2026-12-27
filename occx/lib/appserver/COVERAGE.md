@@ -10296,3 +10296,50 @@ one unrelated sigterm check flaked once and passed on rerun);
   update-loop sigterm flake and the attachment/list
   same-second id-order flake appeared on some reruns
   and passed on others).
+
+## Unit-test round 28 (tui-support sixth round): cloud-login gate + Bedrock unicode-trim value arms
+
+- Transcribed account_processor.rs
+  ensure_provider_login_allowed + login_amazon_bedrock_v2,
+  account_processor/bedrock_setup.rs discover/setup +
+  non_empty_env_var and account_processor/gcp_setup.rs gate
+  into `codex_appserver_unit_cloud_login_gate_value_semantics.ml`
+  (round-27 Unicode White_Space trim), wired fail-closed in
+  the account marketplace processors (bedrock login arms,
+  bedrock discover/setup, gcp setup).  Lion four-class:
+  pure semantic = gate order + per-arm codes/wording;
+  mock IO = in-process dispatch probes; blocked = the 14
+  native census arms, plus registered-not-faked workload-
+  identity selection (no production state surface),
+  bedrock_setup managed-credentials priority arm and GCP
+  project/location/ADC verification arms; implementation
+  detail = none beyond pinned wording.  ococ overlap:
+  none, registered.
+- Frozen first: 10 new checks, 2 passed pre-fix (blocked
+  registry, pure decisions), 8 production failures
+  clustered fail-open (plus the known update-loop sigterm
+  and attachment/list id-order flakes): the login policy
+  gate covered only apiKey/chatgpt, so a chatgpt-only
+  managed/forced policy still wrote Bedrock credentials
+  to auth.json and bedrock discover/setup + gcp setup ran
+  with no external-auth/policy gate at all; ASCII trim
+  accepted and persisted NBSP/ideographic-space-only
+  Bedrock api key / access keys, kept unicode padding on
+  stored credentials and a blank session token, rejected
+  unicode-padded supported regions, sent an NBSP-only AWS
+  profile to failed-to-load, and counted NBSP-only AWS
+  env values as present credentials.  Fixed:
+  ensure_provider_login_allowed (external before Api
+  policy, operation-named -32600 wording) on all five
+  surfaces after strict decode, unicode trim on
+  credentials/session token/region/profile/env values,
+  rejections leave auth.json untouched.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1878 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut28-appserver;
+  frozen run showed the 8 production failures plus the two
+  known flakes; the sigterm flake recurred on three fixed
+  reruns and passed, with the attachment/list flake once,
+  before the green run).
