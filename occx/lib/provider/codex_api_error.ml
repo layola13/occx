@@ -493,8 +493,26 @@ let retry_delay_ms err ~retry_count ~server_retry_after_ms =
       | None -> Some (stream_backoff_ms ~retry_count))
 
 
+(* NetworkPolicyDenied (http-client): carried typed through
+   TransportError::Policy so a revocation is never collapsed
+   into a generic stream/transport string (unit-test round
+   twenty-nine, fail-open fix). *)
+type network_policy_denied =
+  | Denied_unavailable
+  | Denied_destination
+  | Denied_revoked
+  | Denied_unsupported_transport
+
+let network_policy_denied_to_string = function
+  | Denied_unavailable -> "application network policy is unavailable"
+  | Denied_destination -> "destination denied by application network policy"
+  | Denied_revoked -> "application network permission was revoked"
+  | Denied_unsupported_transport ->
+      "this SDK transport is disabled by application network restrictions"
+
 type t =
   | Transport of string
+  | Transport_policy of network_policy_denied
   (* TransportError::Http (wrapped websocket error frames):
      status, response headers and Retry-After advice ride
      through to the bridge ladder instead of being dropped
@@ -563,6 +581,7 @@ type t =
 (* Display wording verbatim from the #[error(...)] attributes. *)
 let to_string = function
   | Transport msg -> msg
+  | Transport_policy denied -> network_policy_denied_to_string denied
   | Transport_http { status; body; _ } ->
       Printf.sprintf "api error %d: %s" status
         (Option.value body ~default:"")
@@ -1639,6 +1658,8 @@ and map_api_error_details = function
       Err_misalignment_policy_violation { message; misalignment }
   | Rate_limit msg -> Err_stream msg
   | Transport msg -> Err_stream msg
+  | Transport_policy denied ->
+      Err_fatal (network_policy_denied_to_string denied)
   | Refresh_token_failed msg -> Err_refresh_token_failed msg
   | Fatal msg -> Err_fatal msg
   | Protocol err -> err

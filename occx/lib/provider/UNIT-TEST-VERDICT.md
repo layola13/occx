@@ -2703,3 +2703,82 @@ Selftest: dune build -j 2 green; full provider selftest
 773 ok checks, all self-checks passed, including the new
 unit surface round twenty-eight registry check; no
 previously passing check flipped.
+
+## Round twenty-nine expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 1,188 -> 1,206 (+18 new
+cases pinned in codex_provider_ws_upload_unit_surface.ml,
+registry_count 18, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 48, same
+exclusion classes as round twenty-eight. No cross-track sums.
+
+Cluster: the codex-api responses websocket upload surface
+(responses_websocket_upload_tests.rs 18). Lion four-class
+split: pure semantic 1 (request framing), mock IO 17
+(scripted poll transport in the Stream+Sink/wiremock role
+driving the production upload pump, response-stream core and
+connection slot; real threads for waiter/retirement),
+blocked 0, implementation detail 3 arms (cooperative-budget
+starvation pins through the receive-batch limit, read-ahead
+byte budget pins through queued-message count, scripted
+socket replaces duplex/tokio-test IO with every
+outcome/error/precedence assertion upstream's).
+
+True-difference roots found and fixed in production
+(fail-open first: policy revocation, peer-error masking,
+stale-socket reuse):
+
+- R117 the upload pump did not exist: stream_response sent
+  one unfragmented frame synchronously and only then read,
+  so a large turn was one oversized message, ping was never
+  answered during upload, a size close or peer error during
+  a backpressured upload was masked by the local write
+  failure or never seen, and read-ahead was unbounded.
+  WsPump is now production behavior in
+  codex_responses_websocket (request_frames fragmentation,
+  receive-batch limit, 1MiB read-ahead budget, pong queueing
+  with batch cap, started/not-started classification,
+  recovery drain where only a policy revocation replaces the
+  send error), wired into stream_response through native
+  (fragmented wire frames, send_frame_fin) and sqrequest
+  (fragment-accumulating) adapters. The response-stream core
+  preserves buffered peer errors and size closes over local
+  write failures, drains stale replies after a not-started
+  send (idle size close is not an upload rejection and
+  nothing is sent), binds cyber fallback against the active
+  response id and reused flag, carries exactly one matching
+  engine measurement, and preserves completion usage across
+  close-before-interrupt.
+- R118 network-policy denial had no typed ApiError arm:
+  TransportError::Policy collapsed into generic strings, so
+  a revocation during upload was indistinguishable from an
+  ordinary stream error and could be masked by a buffered
+  peer error. ApiError now carries Transport_policy with the
+  typed denial, surfaces immediately ahead of buffered peer
+  errors, and bridges to Fatal with upstream wording (extra
+  probe); the semantics JSON projection gained the Policy
+  arm instead of a partial match.
+- R119 the connection slot did not exist: no waiter queue,
+  so a queued request could not time out independently, an
+  abandoned in-flight request could not retire the socket
+  before its cleanup deadline, and is_closed could not
+  observe reuse vs retirement. The slot now serializes turns
+  over the pump, queued cancel deadlines time out draining
+  without retiring the active socket, abandonment retires
+  it, and completion is delivered even on retirement.
+
+Negative probes permanent in the same checks: credentials
+and policy revocation are never masked by buffered peer
+errors, an idle size close sends nothing, a size close
+before the first frame is not-started, cyber fallback needs
+the matching failure on fresh and reused sockets, and an
+idle transport error sends nothing (extra). Wiring: every
+probe drives production entries (request_frames,
+pump_send_frames, pump_run_idle, run_upload_response_stream,
+connection_stream_request/is_closed), not local models.
+Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+774 ok checks, all self-checks passed, including the new
+unit surface round twenty-nine registry check; no previously
+passing check flipped.

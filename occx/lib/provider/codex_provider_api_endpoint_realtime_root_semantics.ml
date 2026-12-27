@@ -1009,6 +1009,9 @@ let cyber_context_json (fallback, response_id) = J.obj [ ("fallback", opt_string
       ("response_id", opt_string_json response_id); ("resolved_program", J.Null); ("token_usage", J.Null) ]
 let api_error_t_json error = let open Codex_api_error in match error with
   | Transport message -> transport_error_json "Network" message
+  | Transport_policy denied ->
+      transport_error_json "Policy"
+        (Codex_api_error.network_policy_denied_to_string denied)
   | Transport_http { status; body; _ } -> variant_with "Api"
         [ ("status", J.int status);
           ("message", J.str (Option.value body ~default:"")) ]

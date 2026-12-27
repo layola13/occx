@@ -644,15 +644,18 @@ let connect_detailed ~url ~headers =
 
 (* ---------- frames ---------- *)
 
-let send_frame conn ~opcode payload =
+let send_frame_fin conn ~opcode ~fin payload =
   if not (List.mem opcode [ 0; 1; 2; 8; 9; 10 ]) then
     invalid_arg "websocket send_frame: reserved opcode";
   if opcode >= 8 && String.length payload > 125 then
     invalid_arg "websocket send_frame: control frame over 125 bytes";
+  if opcode >= 8 && not fin then
+    invalid_arg "websocket send_frame: fragmented control frame";
   let mask = U.random_bytes 4 in
   let len = String.length payload in
   let header = Buffer.create 14 in
-  Buffer.add_char header (Char.chr (0x80 lor opcode));
+  Buffer.add_char header
+    (Char.chr ((if fin then 0x80 else 0) lor opcode));
   let mask_bit = 0x80 in
   if len < 126 then
     Buffer.add_char header (Char.chr (mask_bit lor len))
@@ -676,6 +679,19 @@ let send_frame conn ~opcode payload =
       payload
   in
   write_all conn (Buffer.contents header ^ masked)
+
+let send_frame conn ~opcode payload =
+  send_frame_fin conn ~opcode ~fin:true payload
+
+(* Non-blocking readability for the upload pump: buffered
+   handshake leftovers count as readable. *)
+let poll_readable conn =
+  conn.buf <> ""
+  ||
+  match Unix.select [ conn.channel.N.read_fd ] [] [] 0.0 with
+  | _ :: _, _, _ -> true
+  | _ -> false
+  | exception Unix.Unix_error _ -> true
 
 let send_text conn text =
   if not (U.utf8_is_valid text) then

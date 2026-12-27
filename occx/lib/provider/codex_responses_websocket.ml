@@ -571,186 +571,961 @@ let next_envelope = function
                 (J.obj
                    [ ("error", J.str ("websocket frame: " ^ e)) ])))
 
+(* ---------- upload pump (responses_websocket_upload) ----------
+   Transcription of WsPump / run_websocket_response_stream /
+   ResponsesWebsocketConnection slot semantics (unit-test
+   round twenty-nine). The transport seam is the
+   Stream+Sink role upstream: poll_message / poll_ready /
+   start_send / poll_flush mirror poll_next / poll_ready /
+   start_send / poll_flush, Pending included, so backpressure,
+   read-ahead budgeting, pong queueing and error recovery are
+   production behavior here, not probe models. The native and
+   sqrequest adapters below wire it into stream_response. *)
+
+type request_frame = {
+  frame_opcode : int; (* 1 text, 0 continuation *)
+  frame_fin : bool;
+  frame_payload : string;
+  frame_is_text_message : bool;
+}
+
+(* request_frames: at or under the fragment size one text
+   message; above it, byte chunks (a UTF-8 sequence may split
+   across fragments), first Text then Continue, fin only on
+   the last. *)
+let request_frames text =
+  let len = String.length text in
+  if len <= fragment_size then
+    [
+      {
+        frame_opcode = 1;
+        frame_fin = true;
+        frame_payload = text;
+        frame_is_text_message = true;
+      };
+    ]
+  else
+    let rec go off opcode acc =
+      if off >= len then List.rev acc
+      else
+        let n = min fragment_size (len - off) in
+        go (off + n) 0
+          ({
+             frame_opcode = opcode;
+             frame_fin = off + n >= len;
+             frame_payload = String.sub text off n;
+             frame_is_text_message = false;
+           }
+          :: acc)
+    in
+    go 0 1 []
+
+type ws_inbound =
+  | Ws_text of string
+  | Ws_binary of string
+  | Ws_ping of string
+  | Ws_pong of string
+  | Ws_close of int option
+
+type ws_transport_error =
+  | Ws_connection_closed
+  | Ws_io_error of string
+  | Ws_policy_denied of Codex_api_error.network_policy_denied
+
+let ws_error_is_policy = function
+  | Ws_policy_denied _ -> true
+  | _ -> false
+
+(* map_ws_stream_error *)
+let map_ws_stream_error = function
+  | Ws_policy_denied denied -> Codex_api_error.Transport_policy denied
+  | Ws_connection_closed ->
+      Codex_api_error.Stream "Connection closed normally"
+  | Ws_io_error message -> Codex_api_error.Stream message
+
+type 'a ws_poll = Ws_ready of 'a | Ws_pending
+
+type pump_transport = {
+  poll_message :
+    unit -> (ws_inbound, ws_transport_error) result option ws_poll;
+  poll_ready : unit -> (unit, ws_transport_error) result ws_poll;
+  start_send : request_frame -> (unit, ws_transport_error) result;
+  poll_flush : unit -> (unit, ws_transport_error) result ws_poll;
+  queue_pong : string -> unit;
+  wait_wake : unit -> unit;
+  receiver_alive : unit -> bool;
+}
+
+type ws_pump = {
+  pump_transport : pump_transport;
+  mutable pump_read_budget : int option;
+  mutable pump_queued_pongs : int;
+  mutable pump_finished : bool;
+  pump_messages :
+    (ws_inbound, ws_transport_error) result Queue.t;
+}
+
+let make_pump transport =
+  {
+    pump_transport = transport;
+    pump_read_budget = None;
+    pump_queued_pongs = 0;
+    pump_finished = false;
+    pump_messages = Queue.create ();
+  }
+
+let take_queued_message pump =
+  if Queue.is_empty pump.pump_messages then None
+  else Some (Queue.take pump.pump_messages)
+
+let has_queued_message pump =
+  not (Queue.is_empty pump.pump_messages)
+
+let queued_message_count pump = Queue.length pump.pump_messages
+
+let ws_inbound_len = function
+  | Ws_text s | Ws_binary s | Ws_ping s | Ws_pong s -> String.length s
+  | Ws_close _ -> 2
+
+type incoming_poll =
+  | Incoming_ready of (unit, ws_transport_error) result
+  | Incoming_pending_batch
+  | Incoming_pending_wait
+
+(* poll_incoming: at most RECEIVE_BATCH_SIZE reads per poll so
+   ready messages cannot starve a pending write; read-ahead
+   budget charged per queued message (ping/pong exempt outside
+   recovery); a ping queues its pong and flushes before the
+   next data frame, queueing at most a batch of pongs. *)
+let pump_poll_incoming pump ~recovering =
+  let t = pump.pump_transport in
+  let flush_queued () =
+    if pump.pump_queued_pongs <> 0 && not recovering then
+      match t.poll_flush () with
+      | Ws_ready (Ok ()) ->
+          pump.pump_queued_pongs <- 0;
+          Ok ()
+      | Ws_ready (Error e) -> Error e
+      | Ws_pending -> Ok ()
+    else Ok ()
+  in
+  match flush_queued () with
+  | Error e -> Incoming_ready (Error e)
+  | Ok () ->
+      let rec loop reads =
+        if reads >= receive_batch_size then Incoming_pending_batch
+        else if pump.pump_read_budget = Some 0 then
+          Incoming_ready (Ok ())
+        else if
+          (not recovering)
+          && pump.pump_queued_pongs >= receive_batch_size
+        then Incoming_pending_wait
+        else
+          match t.poll_message () with
+          | Ws_pending ->
+              if recovering then Incoming_ready (Ok ())
+              else Incoming_pending_wait
+          | Ws_ready None ->
+              Incoming_ready (Error Ws_connection_closed)
+          | Ws_ready (Some (Error e)) -> Incoming_ready (Error e)
+          | Ws_ready (Some (Ok message)) -> (
+              (match pump.pump_read_budget with
+              | Some budget
+                when recovering
+                     || not
+                          (match message with
+                          | Ws_ping _ | Ws_pong _ -> true
+                          | _ -> false) ->
+                  pump.pump_read_budget <-
+                    Some
+                      (max 0
+                         (budget - ws_inbound_len message - 32))
+              | _ -> ());
+              match message with
+              | Ws_ping payload -> (
+                  t.queue_pong payload;
+                  match t.poll_flush () with
+                  | Ws_ready (Ok ()) ->
+                      pump.pump_queued_pongs <- 0;
+                      loop (reads + 1)
+                  | Ws_ready (Error e)
+                    when (not recovering) || ws_error_is_policy e ->
+                      Incoming_ready (Error e)
+                  | Ws_pending | Ws_ready (Error _) ->
+                      pump.pump_queued_pongs <-
+                        pump.pump_queued_pongs + 1;
+                      loop (reads + 1))
+              | Ws_pong _ -> loop (reads + 1)
+              | Ws_text _ | Ws_binary _ | Ws_close _ ->
+                  let closed =
+                    match message with Ws_close _ -> true | _ -> false
+                  in
+                  Queue.add (Ok message) pump.pump_messages;
+                  if (not (t.receiver_alive ())) || closed then
+                    Incoming_ready (Error Ws_connection_closed)
+                  else loop (reads + 1))
+      in
+      loop 0
+
+(* drive: read before starting a frame while a read budget is
+   armed; once blocked, the write gets first use of each wake. *)
+let pump_drive pump ~deadline operation =
+  let first = ref (pump.pump_read_budget <> None) in
+  let rec loop () =
+    if Unix.gettimeofday () >= deadline then `Timeout
+    else
+      let read_first = !first in
+      first := false;
+      let incoming =
+        if read_first then
+          Some (pump_poll_incoming pump ~recovering:false)
+        else None
+      in
+      match incoming with
+      | Some (Incoming_ready (Error e)) -> `Error e
+      | _ -> (
+          match operation () with
+          | Ws_ready result -> `Done result
+          | Ws_pending ->
+              if read_first then begin
+                pump.pump_transport.wait_wake ();
+                loop ()
+              end
+              else
+                match pump_poll_incoming pump ~recovering:false with
+                | Incoming_ready (Error e) -> `Error e
+                | Incoming_ready (Ok ()) ->
+                    pump.pump_transport.wait_wake ();
+                    loop ()
+                | Incoming_pending_batch -> loop ()
+                | Incoming_pending_wait ->
+                    pump.pump_transport.wait_wake ();
+                    loop ())
+  in
+  loop ()
+
+(* recover: drain immediately readable replies; only a policy
+   revocation replaces the original send error. *)
+let pump_recover pump error ~deadline =
+  if error = Ws_connection_closed || ws_error_is_policy error then error
+  else
+    let rec drain () =
+      if Unix.gettimeofday () >= deadline then error
+      else
+        match pump_poll_incoming pump ~recovering:true with
+        | Incoming_ready (Error e) when ws_error_is_policy e -> e
+        | Incoming_ready _ -> error
+        | Incoming_pending_batch -> drain ()
+        | Incoming_pending_wait -> error
+    in
+    drain ()
+
+type ws_send_outcome =
+  | Send_flushed
+  | Send_not_started of Codex_api_error.t
+  | Send_interrupted of Codex_api_error.t
+
+(* send_frames: read-ahead budget armed for the upload; a
+   frame counts as started once start_send succeeds or fails
+   with an I/O (incl. policy) error, since a partial header
+   may already be on the wire. *)
+let pump_send_frames pump text ~deadline =
+  pump.pump_read_budget <- Some upload_read_ahead_bytes;
+  let started = ref false in
+  let rec send_all = function
+    | [] ->
+        pump.pump_read_budget <- None;
+        Send_flushed
+    | frame :: rest ->
+        let stage = ref `Ready in
+        let rec operation () =
+          match !stage with
+          | `Ready -> (
+              match pump.pump_transport.poll_ready () with
+              | Ws_pending -> Ws_pending
+              | Ws_ready (Error e) -> Ws_ready (Error e)
+              | Ws_ready (Ok ()) ->
+                  stage := `Flush;
+                  let result = pump.pump_transport.start_send frame in
+                  (match result with
+                  | Ok () -> started := true
+                  | Error (Ws_io_error _ | Ws_policy_denied _) ->
+                      started := true
+                  | Error Ws_connection_closed -> ());
+                  (match result with
+                  | Error e -> Ws_ready (Error e)
+                  | Ok () -> operation ()))
+          | `Flush -> pump.pump_transport.poll_flush ()
+        in
+        let outcome_error =
+          match pump_drive pump ~deadline operation with
+          | `Done (Ok ()) -> None
+          | `Done (Error e) ->
+              Some
+                (map_ws_stream_error
+                   (if !started then pump_recover pump e ~deadline
+                    else e))
+          | `Error e ->
+              Some
+                (map_ws_stream_error
+                   (if !started then pump_recover pump e ~deadline
+                    else e))
+          | `Timeout ->
+              Some
+                (Codex_api_error.Stream
+                   "idle timeout sending websocket request")
+        in
+        (match outcome_error with
+        | None -> send_all rest
+        | Some error ->
+            pump.pump_read_budget <- None;
+            pump.pump_finished <- true;
+            if !started then Send_interrupted error
+            else Send_not_started error)
+  in
+  send_all (request_frames text)
+
+type response_interrupt =
+  | Interrupt_drain
+  | Interrupt_cancel of float (* deadline *)
+
+(* run_websocket_response_stream over the pump: send outcome
+   policy errors surface immediately; a not-started send
+   drains stale replies (an idle transport error replaces the
+   send error); an interrupted send processes buffered
+   replies until the queue runs dry, so a peer error or a
+   size close is never masked by the local write failure.
+   Completion is preserved in [completion] even when a later
+   close/interrupt ends the stream with an error. *)
+let run_upload_response_stream pump ~text ~idle_timeout ~reused
+    ~interrupt ~abandoned ~on_event ~on_send_error ~completion
+    ?turn_state () =
+  let deadline = Unix.gettimeofday () +. idle_timeout in
+  let send_outcome = pump_send_frames pump text ~deadline in
+  (match send_outcome with
+  | Send_flushed -> on_send_error None
+  | Send_not_started e | Send_interrupted e -> on_send_error (Some e));
+  match send_outcome with
+  | Send_not_started (Codex_api_error.Transport_policy _ as e)
+  | Send_interrupted (Codex_api_error.Transport_policy _ as e) ->
+      Error e
+  | _ ->
+      let received_text = ref false in
+      let response_id = ref None in
+      let last_server_model = ref None in
+      let treatment = ref { Codex_sse.treatment_faster_model = None } in
+      let tracker = Codex_sse.create_engine_timing_tracker () in
+      let refusal = Codex_sse.create_cyber_refusal () in
+      let interruption = ref None in
+      let awaiting_ack = ref false in
+      let send_outcome = ref send_outcome in
+      let now_epoch_ms () =
+        Int64.of_float (Unix.gettimeofday () *. 1000.0)
+      in
+      let deliver_event ev = on_event ev in
+      let rec process_payload payload =
+        received_text := true;
+        if
+          String.length payload
+          > Codex_api_endpoints.max_response_message_bytes
+        then Error Codex_api_error.Websocket_message_too_large
+        else
+          match J.of_string payload with
+          | Error _ -> (
+              match
+                map_wrapped_websocket_error_event
+                  ~now_epoch_ms:(now_epoch_ms ()) payload
+              with
+              | Some e -> (
+                  match
+                    Codex_sse.refusal_handle_error refusal ~advisory:true
+                      (bind_websocket_error e ~active:!response_id
+                         ~reused)
+                  with
+                  | Some e -> Error e
+                  | None -> Ok `Continue)
+              | None -> Ok `Continue)
+          | Ok event_json -> (
+              let kind = J.get_string "type" event_json in
+              match
+                if kind = Some "error" || kind = None then
+                  map_wrapped_websocket_error_event
+                    ~now_epoch_ms:(now_epoch_ms ()) payload
+                else None
+              with
+              | Some e -> (
+                  match
+                    Codex_sse.refusal_handle_error refusal ~advisory:true
+                      (bind_websocket_error e ~active:!response_id
+                         ~reused)
+                  with
+                  | Some e -> Error e
+                  | None -> Ok `Continue)
+              | None -> (
+                  match Codex_sse.stream_event_of_json event_json with
+                  | None -> Ok `Continue
+                  | Some ev -> process_event payload ev))
+      and process_event payload ev =
+        match Codex_sse.refusal_observe refusal (Some ev) with
+        | Some pending -> Error pending
+        | None ->
+            if
+              (match !interruption with
+              | Some (Interrupt_cancel _) -> true
+              | _ -> false)
+              && (ev.Codex_sse.kind = "response.interrupt.accepted"
+                 || ev.Codex_sse.kind = "response.interrupt.failed")
+            then
+              match parse_interrupt_acknowledgement payload with
+              | None ->
+                  Error
+                    (Codex_api_error.Stream
+                       "invalid interruption acknowledgement")
+              | Some ack_id ->
+                  if (not !awaiting_ack) || !response_id <> Some ack_id
+                  then
+                    Error
+                      (Codex_api_error.Stream
+                         "unexpected interruption acknowledgement")
+                  else if ev.Codex_sse.kind = "response.interrupt.failed"
+                  then
+                    Error
+                      (Codex_api_error.Stream
+                         "response interruption was rejected")
+                  else begin
+                    awaiting_ack := false;
+                    if !completion <> None then Ok `Done
+                    else Ok `Continue
+                  end
+            else begin
+              (if ev.Codex_sse.kind = "codex.response.metadata" then
+                 match ev.Codex_sse.headers with
+                 | Some headers -> (
+                     match
+                       Codex_sse.model_refresh_hint
+                         (Codex_sse.json_headers_to_http_headers headers)
+                     with
+                     | Some hint -> deliver_event hint
+                     | None -> ())
+                 | None -> ());
+              (match (Codex_sse.turn_state ev, turn_state) with
+              | Some value, Some cell ->
+                  if !cell = None then cell := Some value
+              | _ -> ());
+              (match ev.Codex_sse.headers with
+              | Some headers -> (
+                  match
+                    Codex_api_endpoints
+                    .safety_buffering_treatment_from_headers
+                      (Codex_sse.json_headers_to_http_headers headers)
+                  with
+                  | Some updated ->
+                      treatment :=
+                        {
+                          Codex_sse.treatment_faster_model =
+                            updated.Codex_api_endpoints.faster_model;
+                        }
+                  | None -> ())
+              | None -> ());
+              let safety =
+                Codex_sse.safety_buffering_event ev !treatment
+              in
+              let metadata = Codex_sse.metadata_events ev safety in
+              if ev.Codex_sse.kind = "codex.rate_limits" then begin
+                (match Codex_retry.parse_rate_limit_event payload with
+                | Some snapshot ->
+                    deliver_event (Codex_sse.Rate_limits snapshot)
+                | None -> ());
+                Ok `Continue
+              end
+              else begin
+                (match Codex_sse.engine_timing ev with
+                | Some timing ->
+                    Codex_sse.tracker_record_timing tracker timing
+                | None -> ());
+                let model = Codex_sse.response_model ev in
+                let main = Codex_sse.process_event ev in
+                let main =
+                  match main with
+                  | Ok
+                      (Some
+                         (Codex_sse.Completed
+                            ({ response_id = rid; _ } as completed))) ->
+                      let engine_timing =
+                        Codex_sse.tracker_take_for_response tracker rid
+                      in
+                      completion :=
+                        Some
+                          (Codex_sse.Completed
+                             { completed with engine_timing });
+                      Ok None
+                  | other -> other
+                in
+                (match model with
+                | Some model when !last_server_model <> Some model ->
+                    deliver_event (Codex_sse.Server_model model);
+                    last_server_model := Some model
+                | _ -> ());
+                List.iter deliver_event metadata;
+                match main with
+                | Error e -> (
+                    match
+                      Codex_sse.refusal_handle_error refusal
+                        ~advisory:(ev.Codex_sse.kind = "error")
+                        (bind_websocket_error e ~active:!response_id
+                           ~reused)
+                    with
+                    | Some e -> Error e
+                    | None -> Ok `Continue)
+                | Ok None ->
+                    if !completion <> None && not !awaiting_ack then
+                      Ok `Done
+                    else Ok `Continue
+                | Ok (Some (Codex_sse.Created { response_id = id; _ } as e))
+                  ->
+                    response_id := id;
+                    Codex_sse.tracker_record_response tracker;
+                    deliver_event e;
+                    Ok `Continue
+                | Ok (Some e) ->
+                    deliver_event e;
+                    Ok `Continue
+              end
+            end
+      in
+      let process_message = function
+        | Error e -> Error (map_ws_stream_error e)
+        | Ok (Ws_text payload) -> process_payload payload
+        | Ok (Ws_binary _) ->
+            Error
+              (Codex_api_error.Stream unexpected_binary_websocket_event_message)
+        | Ok (Ws_close (Some 1009)) when not !received_text ->
+            Error Codex_api_error.Websocket_message_too_large
+        | Ok (Ws_close _) ->
+            Error
+              (Codex_api_error.Stream
+                 websocket_closed_before_completed_message)
+        | Ok (Ws_ping _ | Ws_pong _) -> Ok `Continue
+      in
+      let idle_deadline = ref (Unix.gettimeofday () +. idle_timeout) in
+      let rec loop () =
+        if abandoned () then
+          Error (Codex_api_error.Stream "websocket connection is closed")
+        else
+          match take_queued_message pump with
+        | Some message -> (
+            idle_deadline := Unix.gettimeofday () +. idle_timeout;
+            match !send_outcome with
+            | Send_not_started error -> (
+                (* stale replies: only an idle transport error
+                   replaces the send error *)
+                match message with
+                | Error e -> Error (map_ws_stream_error e)
+                | Ok _ ->
+                    send_outcome := Send_not_started error;
+                    loop ())
+            | _ -> (
+                match process_message message with
+                | Error e -> Error e
+                | Ok `Done -> finish ()
+                | Ok `Continue -> maybe_interrupt ()))
+        | None -> (
+            match !send_outcome with
+            | Send_not_started error | Send_interrupted error ->
+                if pump.pump_finished then Error error else wait_more ()
+            | Send_flushed -> wait_more ())
+      and maybe_interrupt () =
+        match interrupt () with
+        | Some request
+          when !response_id <> None
+               && !send_outcome = Send_flushed
+               && !interruption = None ->
+            let command =
+              J.to_string
+                (J.obj
+                   [
+                     ("type", J.str "response.interrupt");
+                     ( "response_id",
+                       J.str (Option.value !response_id ~default:"") );
+                     ("mode", J.str "discard_partial_items");
+                   ])
+            in
+            let outcome =
+              pump_send_frames pump command
+                ~deadline:(Unix.gettimeofday () +. idle_timeout)
+            in
+            (match outcome with
+            | Send_not_started
+                (Codex_api_error.Transport_policy _ as e)
+            | Send_interrupted
+                (Codex_api_error.Transport_policy _ as e) ->
+                Error e
+            | Send_not_started _ -> loop ()
+            | Send_flushed | Send_interrupted _ ->
+                send_outcome := outcome;
+                interruption := Some request;
+                awaiting_ack :=
+                  (match request with
+                  | Interrupt_cancel _ -> true
+                  | Interrupt_drain -> false);
+                loop ())
+        | _ -> loop ()
+      and wait_more () =
+        if Unix.gettimeofday () >= !idle_deadline then
+          match Codex_sse.refusal_take_pending refusal with
+          | Some pending -> Error pending
+          | None ->
+              Error
+                (Codex_api_error.Stream
+                   "idle timeout waiting for websocket")
+        else
+          match pump_poll_incoming pump ~recovering:false with
+          | Incoming_ready (Error e) ->
+              (* queue dry check first: buffered replies win *)
+              if has_queued_message pump then loop ()
+              else
+                (match !send_outcome with
+                | Send_not_started error
+                  when e <> Ws_connection_closed ->
+                    ignore error;
+                    Error (map_ws_stream_error e)
+                | Send_not_started error | Send_interrupted error ->
+                    Error error
+                | Send_flushed -> (
+                    match Codex_sse.refusal_take_pending refusal with
+                    | Some pending -> Error pending
+                    | None -> Error (map_ws_stream_error e)))
+          | Incoming_ready (Ok ()) | Incoming_pending_batch -> loop ()
+          | Incoming_pending_wait ->
+              if abandoned () then
+                Error
+                  (Codex_api_error.Stream "websocket connection is closed")
+              else begin
+                pump.pump_transport.wait_wake ();
+                (* interrupt can fire while idle *)
+                match interrupt () with
+                | Some _ when !response_id <> None -> maybe_interrupt ()
+                | _ -> loop ()
+              end
+      and finish () =
+        match !send_outcome with
+        | Send_flushed -> Ok ()
+        | Send_not_started e | Send_interrupted e -> Error e
+      in
+      loop ()
+
+
+(* Idle pump drive: while no command is available, incoming
+   messages are driven (ping answered, pong flush retried
+   after write backpressure) until a command arrives or the
+   socket closes/errors. *)
+let pump_run_idle pump ~command_available ~deadline =
+  let rec loop () =
+    if command_available () then Ok `Command
+    else if Unix.gettimeofday () >= deadline then Ok `Timeout
+    else
+      match
+        pump_drive pump ~deadline:(Unix.gettimeofday () +. 0.05)
+          (fun () ->
+            if command_available () then Ws_ready (Ok ())
+            else Ws_pending)
+      with
+      | `Done (Ok ()) -> Ok `Command
+      | `Done (Error e) -> Error e
+      | `Error e ->
+          pump.pump_finished <- true;
+          Error e
+      | `Timeout -> loop ()
+  in
+  loop ()
+
+(* ---------- connection slot (waiters / retirement) ----------
+   One turn at a time; the mutex only moves the idle pump in
+   and out. A queued request whose cancel deadline passes
+   times out without retiring the active socket; an abandoned
+   in-flight request retires the socket before its cleanup
+   deadline; completion is delivered even on retirement. *)
+
+type upload_connection = {
+  slot_mutex : Mutex.t;
+  slot_cond : Condition.t;
+  mutable slot_idle : ws_pump option;
+  mutable slot_turn_taken : bool;
+}
+
+let make_upload_connection pump =
+  {
+    slot_mutex = Mutex.create ();
+    slot_cond = Condition.create ();
+    slot_idle = Some pump;
+    slot_turn_taken = false;
+  }
+
+type upload_handle = {
+  handle_events :
+    (Codex_sse.response_event, Codex_api_error.t) result Queue.t;
+  handle_mutex : Mutex.t;
+  handle_interrupt : response_interrupt option ref;
+  handle_abandoned : bool ref;
+  mutable handle_done : bool;
+}
+
+let handle_push handle event =
+  Mutex.lock handle.handle_mutex;
+  Queue.add event handle.handle_events;
+  Mutex.unlock handle.handle_mutex
+
+let handle_next handle ~timeout =
+  let deadline = Unix.gettimeofday () +. timeout in
+  let rec loop () =
+    Mutex.lock handle.handle_mutex;
+    let result =
+      if Queue.is_empty handle.handle_events then None
+      else Some (Queue.take handle.handle_events)
+    in
+    let done_ = handle.handle_done in
+    Mutex.unlock handle.handle_mutex;
+    match result with
+    | Some _ as r -> r
+    | None ->
+        if done_ || Unix.gettimeofday () >= deadline then None
+        else begin
+          Thread.delay 0.002;
+          loop ()
+        end
+  in
+  loop ()
+
+let handle_cancel handle deadline =
+  handle.handle_interrupt := Some (Interrupt_cancel deadline)
+
+let handle_abandon handle = handle.handle_abandoned := true
+
+let connection_stream_request conn ~text ~idle_timeout ~reused =
+  let handle =
+    {
+      handle_events = Queue.create ();
+      handle_mutex = Mutex.create ();
+      handle_interrupt = ref None;
+      handle_abandoned = ref false;
+      handle_done = false;
+    }
+  in
+  let run () =
+    (* acquire the turn, honoring a queued cancel deadline *)
+    let rec acquire () =
+      Mutex.lock conn.slot_mutex;
+      if not conn.slot_turn_taken then begin
+        conn.slot_turn_taken <- true;
+        let pump = conn.slot_idle in
+        conn.slot_idle <- None;
+        Mutex.unlock conn.slot_mutex;
+        `Acquired pump
+      end
+      else begin
+        Mutex.unlock conn.slot_mutex;
+        match !(handle.handle_interrupt) with
+        | Some (Interrupt_cancel deadline)
+          when Unix.gettimeofday () >= deadline ->
+            `Queued_timeout
+        | _ ->
+            if !(handle.handle_abandoned) then `Abandoned
+            else begin
+              Thread.delay 0.002;
+              acquire ()
+            end
+      end
+    in
+    (match acquire () with
+    | `Queued_timeout ->
+        handle_push handle
+          (Error
+             (Codex_api_error.Stream
+                "timed out draining interrupted response"))
+    | `Abandoned -> ()
+    | `Acquired None ->
+        Mutex.lock conn.slot_mutex;
+        conn.slot_turn_taken <- false;
+        Condition.broadcast conn.slot_cond;
+        Mutex.unlock conn.slot_mutex;
+        handle_push handle
+          (Error
+             (Codex_api_error.Stream "websocket connection is closed"))
+    | `Acquired (Some pump) ->
+        let completion = ref None in
+        let result =
+          run_upload_response_stream pump ~text ~idle_timeout ~reused
+            ~interrupt:(fun () -> !(handle.handle_interrupt))
+            ~abandoned:(fun () -> !(handle.handle_abandoned))
+            ~on_event:(fun ev -> handle_push handle (Ok ev))
+            ~on_send_error:(fun _ -> ())
+            ~completion ()
+        in
+        Mutex.lock conn.slot_mutex;
+        (match result with
+        | Ok () when not pump.pump_finished ->
+            conn.slot_idle <- Some pump
+        | _ -> conn.slot_idle <- None);
+        conn.slot_turn_taken <- false;
+        Condition.broadcast conn.slot_cond;
+        Mutex.unlock conn.slot_mutex;
+        (match (result, !completion) with
+        | Ok (), Some completed -> handle_push handle (Ok completed)
+        | Ok (), None -> ()
+        | Error _, Some completed -> handle_push handle (Ok completed)
+        | Error e, None -> handle_push handle (Error e)));
+    Mutex.lock handle.handle_mutex;
+    handle.handle_done <- true;
+    Mutex.unlock handle.handle_mutex
+  in
+  ignore (Thread.create run ());
+  handle
+
+(* is_closed waits for the current turn, then reports whether
+   the idle socket is gone or its pump has finished. *)
+let connection_is_closed conn =
+  let rec wait_turn () =
+    Mutex.lock conn.slot_mutex;
+    if conn.slot_turn_taken then begin
+      Mutex.unlock conn.slot_mutex;
+      Thread.delay 0.002;
+      wait_turn ()
+    end
+    else begin
+      let closed =
+        match conn.slot_idle with
+        | None -> true
+        | Some pump -> pump.pump_finished
+      in
+      Mutex.unlock conn.slot_mutex;
+      closed
+    end
+  in
+  wait_turn ()
+
+
+(* Native adapter: fragmented frames on the wire; ping is
+   answered inside recv_message, so queue_pong is a no-op and
+   poll_message only surfaces complete messages. *)
+let native_pump conn =
+  make_pump
+    {
+      poll_message =
+        (fun () ->
+          if not (Codex_websocket_client.poll_readable conn) then
+            Ws_pending
+          else
+            Ws_ready
+              (Some
+                 (Ok
+                    (match Codex_websocket_client.recv_message conn with
+                    | Codex_websocket_client.Text payload ->
+                        Ws_text payload
+                    | Codex_websocket_client.Binary payload ->
+                        Ws_binary payload
+                    | Codex_websocket_client.Closed code ->
+                        Ws_close (Some code)
+                    | Codex_websocket_client.Too_large ->
+                        Ws_close (Some 1009)))));
+      poll_ready = (fun () -> Ws_ready (Ok ()));
+      start_send =
+        (fun frame ->
+          try
+            Codex_websocket_client.send_frame_fin conn
+              ~opcode:frame.frame_opcode ~fin:frame.frame_fin
+              frame.frame_payload;
+            Ok ()
+          with Unix.Unix_error (e, _, _) ->
+            Error (Ws_io_error (Unix.error_message e)));
+      poll_flush = (fun () -> Ws_ready (Ok ()));
+      queue_pong = (fun _ -> ());
+      wait_wake = (fun () -> Thread.delay 0.002);
+      receiver_alive = (fun () -> true);
+    }
+
+(* sqrequest adapter: NDJSON carries whole messages, so
+   fragments accumulate and send on the final frame. *)
+let sqrequest_pump conn =
+  let pending = Buffer.create 1024 in
+  make_pump
+    {
+      poll_message =
+        (fun () ->
+          let readable =
+            conn.buffer <> ""
+            ||
+            match Unix.select [ conn.from_host ] [] [] 0.0 with
+            | _ :: _, _, _ -> true
+            | _ -> false
+            | exception Unix.Unix_error _ -> true
+          in
+          if not readable then Ws_pending
+          else
+            match read_line conn with
+            | None -> Ws_ready None
+            | Some line -> (
+                match J.of_string line with
+                | Error e ->
+                    Ws_ready
+                      (Some (Error (Ws_io_error ("websocket frame: " ^ e))))
+                | Ok envelope -> (
+                    match J.get_string "error" envelope with
+                    | Some msg ->
+                        Ws_ready (Some (Error (Ws_io_error msg)))
+                    | None -> (
+                        match J.get_int "closed" envelope with
+                        | Some code ->
+                            Ws_ready (Some (Ok (Ws_close (Some code))))
+                        | None -> (
+                            match J.get_string "frame" envelope with
+                            | Some payload ->
+                                Ws_ready (Some (Ok (Ws_text payload)))
+                            | None -> Ws_pending)))));
+      poll_ready = (fun () -> Ws_ready (Ok ()));
+      start_send =
+        (fun frame ->
+          try
+            Buffer.add_string pending frame.frame_payload;
+            if frame.frame_fin then begin
+              let text = Buffer.contents pending in
+              Buffer.clear pending;
+              write_line conn.to_host
+                (J.to_string (J.obj [ ("message", J.str text) ]))
+            end;
+            Ok ()
+          with Unix.Unix_error (e, _, _) ->
+            Error (Ws_io_error (Unix.error_message e)));
+      poll_flush = (fun () -> Ws_ready (Ok ()));
+      queue_pong = (fun _ -> ());
+      wait_wake = (fun () -> Thread.delay 0.002);
+      receiver_alive = (fun () -> true);
+    }
+
 (* Send one response.create frame; deliver events until a
-   terminal event. Frame JSON is Codex_responses.ws_request_to_json
-   (type=response.create). Event order mirrors
-   run_websocket_response_stream: codex.response.metadata hint,
-   turn-state capture, codex.rate_limits snapshot (then continue),
-   engine timing record, deduped ServerModel, metadata events,
-   main event; Completed carries the tracked engine timing and
-   is delivered last. Wrapped error frames map before generic
-   parsing. [turn_state] is set at most once (OnceLock). *)
-let stream_response ?turn_state conn ~request_json ~on_event =
+   terminal event, through the upload pump above. Completion
+   is delivered last on success. *)
+let stream_response ?turn_state ?(reused = false)
+    ?(idle_timeout = 3600.0) conn ~request_json ~on_event =
   let frame = J.to_string request_json in
   if String.length frame > Codex_api_endpoints.max_response_message_bytes
   then Error Codex_api_error.Websocket_message_too_large
   else
-    let sent =
-      try
-        (match conn with
-        | Native native ->
-            Codex_websocket_client.send_text native frame
-        | Sqrequest sq ->
-            write_line sq.to_host
-              (J.to_string (J.obj [ ("message", J.str frame) ])));
-        Ok ()
-      with Unix.Unix_error (e, _, _) ->
-        Error (Codex_api_error.Transport (Unix.error_message e))
+    let pump =
+      match conn with
+      | Native native -> native_pump native
+      | Sqrequest sq -> sqrequest_pump sq
     in
-    match sent with
-    | Error e -> Error e
-    | Ok () ->
-        let received_text = ref false in
-        let last_server_model = ref None in
-        let treatment =
-          ref { Codex_sse.treatment_faster_model = None }
-        in
-        let tracker = Codex_sse.create_engine_timing_tracker () in
-        let refusal = Codex_sse.create_cyber_refusal () in
-        let now_epoch_ms () =
-          Int64.of_float (Unix.gettimeofday () *. 1000.0)
-        in
-        let rec loop () =
-          match next_envelope conn with
-          | None -> (
-              match Codex_sse.refusal_take_pending refusal with
-              | Some pending -> Error pending
-              | None -> Error Codex_sse.stream_closed_error)
-          | Some envelope -> handle_envelope envelope
-        and handle_envelope envelope =
-          match J.get_string "error" envelope with
-          | Some msg -> Error (Codex_api_error.Transport msg)
-          | None -> (
-              match J.get_int "closed" envelope with
-              | Some code ->
-                  (* Close(Size) before any text = message too
-                     large; any other close before completed *)
-                  if code = 1009 && not !received_text then
-                    Error Codex_api_error.Websocket_message_too_large
-                  else
-                    Error
-                      (Codex_api_error.Stream
-                         websocket_closed_before_completed_message)
-              | None -> (
-                  match J.get_string "frame" envelope with
-                  | None -> loop ()
-                  | Some payload -> handle_payload payload))
-        and handle_payload payload =
-          received_text := true;
-          if
-            String.length payload
-            > Codex_api_endpoints.max_response_message_bytes
-          then Error Codex_api_error.Websocket_message_too_large
-          else
-            match J.of_string payload with
-            | Error _ -> (
-                (* unparseable text is skipped upstream unless it
-                   is a wrapped error frame *)
-                match
-                  map_wrapped_websocket_error_event
-                    ~now_epoch_ms:(now_epoch_ms ()) payload
-                with
-                | Some e ->
-                    Error (bind_websocket_error e ~active:None ~reused:false)
-                | None -> loop ())
-            | Ok event_json -> (
-                let kind = J.get_string "type" event_json in
-                match
-                  if kind = Some "error" || kind = None then
-                    map_wrapped_websocket_error_event
-                      ~now_epoch_ms:(now_epoch_ms ()) payload
-                  else None
-                with
-                | Some e ->
-                    Error (bind_websocket_error e ~active:None ~reused:false)
-                | None -> (
-                    match Codex_sse.stream_event_of_json event_json with
-                    | None -> loop ()
-                    | Some ev -> handle_event payload ev))
-        and handle_event payload ev =
-          match Codex_sse.refusal_observe refusal (Some ev) with
-          | Some pending -> Error pending
-          | None -> handle_event_observed payload ev
-        and handle_event_observed payload ev =
-          (* codex.response.metadata refresh hint *)
-          (if ev.Codex_sse.kind = "codex.response.metadata" then
-             match ev.Codex_sse.headers with
-             | Some headers -> (
-                 match
-                   Codex_sse.model_refresh_hint
-                     (Codex_sse.json_headers_to_http_headers headers)
-                 with
-                 | Some hint -> on_event hint
-                 | None -> ())
-             | None -> ());
-          (match (Codex_sse.turn_state ev, turn_state) with
-          | Some value, Some cell ->
-              if !cell = None then cell := Some value
-          | _ -> ());
-          (* safety treatment updates from event headers *)
-          (match ev.Codex_sse.headers with
-          | Some headers -> (
-              match
-                Codex_api_endpoints.safety_buffering_treatment_from_headers
-                  (Codex_sse.json_headers_to_http_headers headers)
-              with
-              | Some updated ->
-                  treatment :=
-                    {
-                      Codex_sse.treatment_faster_model =
-                        updated.Codex_api_endpoints.faster_model;
-                    }
-              | None -> ())
-          | None -> ());
-          let safety = Codex_sse.safety_buffering_event ev !treatment in
-          let metadata = Codex_sse.metadata_events ev safety in
-          if ev.Codex_sse.kind = "codex.rate_limits" then begin
-            (match Codex_retry.parse_rate_limit_event payload with
-            | Some snapshot -> on_event (Codex_sse.Rate_limits snapshot)
-            | None -> ());
-            loop ()
-          end
-          else begin
-            (match Codex_sse.engine_timing ev with
-            | Some timing -> Codex_sse.tracker_record_timing tracker timing
-            | None -> ());
-            let model = Codex_sse.response_model ev in
-            let main = Codex_sse.process_event ev in
-            (match model with
-            | Some model when !last_server_model <> Some model ->
-                on_event (Codex_sse.Server_model model);
-                last_server_model := Some model
-            | _ -> ());
-            List.iter on_event metadata;
-            match main with
-            | Error e -> (
-                match
-                  Codex_sse.refusal_handle_error refusal
-                    ~advisory:(ev.Codex_sse.kind = "error") e
-                with
-                | Some e -> Error e
-                | None -> loop ())
-            | Ok None -> loop ()
-            | Ok (Some (Codex_sse.Created _ as e)) ->
-                Codex_sse.tracker_record_response tracker;
-                on_event e;
-                loop ()
-            | Ok
-                (Some
-                   (Codex_sse.Completed
-                      ({ response_id; _ } as completed))) ->
-                let engine_timing =
-                  Codex_sse.tracker_take_for_response tracker response_id
-                in
-                on_event
-                  (Codex_sse.Completed { completed with engine_timing });
-                Ok ()
-            | Ok (Some e) ->
-                on_event e;
-                loop ()
-          end
-        in
-        loop ()
+    let completion = ref None in
+    let result =
+      run_upload_response_stream pump ~text:frame ~idle_timeout ~reused
+        ~interrupt:(fun () -> None)
+        ~abandoned:(fun () -> false)
+        ~on_event ~on_send_error:(fun _ -> ()) ~completion ?turn_state ()
+    in
+    (match (result, !completion) with
+    | Ok (), Some completed -> on_event completed
+    | _ -> ());
+    result
 
 (* One-shot: connect, stream, close. *)
 let responses_websocket_stream ~base_url ~headers ~request ~on_event =
