@@ -311,7 +311,8 @@
   codex_provider_model_provider_shared_unit_surface
   codex_provider_login_local_unit_surface
   codex_provider_route_pool_unit_surface
-  codex_provider_ws_upload_unit_surface))
+  codex_provider_ws_upload_unit_surface
+  codex_provider_realtime_remainder_unit_surface))
 
 (executable
  (name codex_provider_selftest)

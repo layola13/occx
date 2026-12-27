@@ -745,52 +745,101 @@ let sideband_accept_incoming text =
 
 (* ---------- transcript state (methods.rs) ---------- *)
 
+(* ActiveTranscriptState, frameless (V3) reconciliation: the two
+   speakers interleave, so a delta or final updates that role's
+   most recent entry in place instead of flushing the other
+   speaker's partial utterance on every switch.  A completed
+   utterance is sealed by its new-entry flag; an empty delta
+   never reopens it. *)
 type transcript_state = {
   mutable entries : transcript_entry list;
-  mutable current_role : string option;
-  mutable current_text : string;
+  mutable new_input_entry : bool;
+  mutable new_output_entry : bool;
 }
 
 let transcript_state_create () =
-  { entries = []; current_role = None; current_text = "" }
+  { entries = []; new_input_entry = false; new_output_entry = false }
 
-let transcript_flush state =
-  match state.current_role with
-  | Some role when state.current_text <> "" ->
-      state.entries <-
-        state.entries @ [ { role; text = state.current_text } ];
-      state.current_role <- None;
-      state.current_text <- ""
-  | _ ->
-      state.current_role <- None;
-      state.current_text <- ""
+let transcript_flush _state = ()
+
+let transcript_update_entry state role update =
+  let rec go = function
+    | [] -> None
+    | entry :: rest -> (
+        match go rest with
+        | Some entries -> Some (entry :: entries)
+        | None ->
+            if entry.role = role then
+              Some ({ entry with text = update entry.text } :: rest)
+            else None)
+  in
+  match go state.entries with
+  | Some entries ->
+      state.entries <- entries;
+      true
+  | None -> false
 
 let transcript_apply_delta state role delta =
-  (match state.current_role with
-   | Some current when current <> role -> transcript_flush state
-   | _ -> ());
-  state.current_role <- Some role;
-  state.current_text <- state.current_text ^ delta
+  if delta <> "" then begin
+    let force_new =
+      if role = "user" then state.new_input_entry else state.new_output_entry
+    in
+    let appended =
+      (not force_new)
+      && transcript_update_entry state role (fun text -> text ^ delta)
+    in
+    if not appended then
+      state.entries <- state.entries @ [ { role; text = delta } ];
+    if role = "user" then state.new_input_entry <- false
+    else state.new_output_entry <- false
+  end
 
 let transcript_apply_done state role text =
-  (match state.current_role with
-   | Some current when current <> role -> transcript_flush state
-   | _ -> ());
-  state.current_role <- Some role;
-  state.current_text <- text;
-  transcript_flush state
+  if text <> "" then begin
+    let force_new =
+      if role = "user" then state.new_input_entry else state.new_output_entry
+    in
+    let applied =
+      (not force_new)
+      && transcript_update_entry state role (fun existing ->
+             (* a delayed final preserves accumulated speech unless
+                the final extends it *)
+             if
+               String.length text >= String.length existing
+               && String.sub text 0 (String.length existing) = existing
+             then text
+             else existing)
+    in
+    if not applied then
+      state.entries <- state.entries @ [ { role; text } ]
+  end;
+  if role = "user" then state.new_input_entry <- true
+  else state.new_output_entry <- true
 
 let transcript_update state event =
   match event with
+  | Input_audio_speech_started _ -> state.new_input_entry <- true
   | Input_transcript_delta delta -> transcript_apply_delta state "user" delta
   | Output_transcript_delta delta ->
       transcript_apply_delta state "assistant" delta
   | Input_transcript_done text -> transcript_apply_done state "user" text
   | Output_transcript_done text -> transcript_apply_done state "assistant" text
+  | Handoff_requested handoff ->
+      let input = String.trim handoff.input_transcript in
+      if
+        input <> ""
+        && not
+             (List.exists
+                (fun entry ->
+                  entry.role = "user" && String.trim entry.text = input)
+                state.entries)
+      then state.entries <- state.entries @ [ { role = "user"; text = input } ];
+      state.new_input_entry <- true;
+      state.new_output_entry <- true
+  | Response_created _ -> state.new_output_entry <- true
   | _ -> ()
 
 let transcript_take_entries state =
-  transcript_flush state;
   let entries = state.entries in
   state.entries <- [];
   entries

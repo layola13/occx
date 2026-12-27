@@ -1399,6 +1399,16 @@ let connection_from_sideband transport parser =
       sideband_input_stop = Some input_stop;
     }
   in
+  (* Upstream the transport task owns both caller channels: when
+     the read loop ends the task ends, dropping the outgoing
+     sender and the command receiver, so commands.recv() is None
+     and later writer sends fail instead of queueing. *)
+  let finish_transport () =
+    channel_close tx_message;
+    channel_close tx_command;
+    channel_close transport.outgoing;
+    channel_close transport.incoming
+  in
   let _read_thread =
     Thread.create
       (fun () ->
@@ -1432,12 +1442,12 @@ let connection_from_sideband transport parser =
               poll ()
           in
           match text with
-          | None -> channel_close tx_message
+          | None -> finish_transport ()
           | Some text ->
               if String.length text > sideband_max_message_bytes then
-                channel_close tx_message
+                finish_transport ()
               else if channel_send tx_message (Ok (Ws_text text)) then loop ()
-              else channel_close tx_message
+              else finish_transport ()
         in
         loop ())
       ()
@@ -1457,15 +1467,15 @@ let connection_from_sideband transport parser =
               in
               let failed = Result.is_error result in
               reply_send cell result;
-              if failed then input_stop := true else loop ()
-          | Some (Ws_close_command (_, cell)) ->
-              reply_send cell (Ok ());
-              input_stop := true
+              if failed then () else loop ()
+          | Some (Ws_close_command (_, cell)) -> reply_send cell (Ok ())
           | Some (Ws_send (_, cell)) ->
-              reply_send cell (Error (Ws_io "sideband requires JSON text"));
-              input_stop := true
+              reply_send cell (Error (Ws_io "sideband requires JSON text"))
         in
-        loop ())
+        loop ();
+        (* write loop ended: seal input, the read loop drains
+           accepted messages and then finishes the transport *)
+        input_stop := true)
       ()
   in
   connection_new stream tx_message parser (transcript_state_create ())

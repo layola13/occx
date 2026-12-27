@@ -2782,3 +2782,78 @@ Selftest: dune build -j 2 green; full provider selftest
 774 ok checks, all self-checks passed, including the new
 unit surface round twenty-nine registry check; no previously
 passing check flipped.
+
+## Round thirty expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 1,206 -> 1,225 (+19 new
+cases pinned in codex_provider_realtime_remainder_unit_surface.ml,
+registry_count 19, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 29, same
+exclusion classes as round twenty-nine. No cross-track sums.
+
+Cluster: the codex-api realtime_websocket remainder
+(methods_auth_tests.rs 2, methods_common_tests.rs 4,
+methods_frameless_bidi_tests.rs 3,
+protocol_frameless_bidi_tests.rs 2, transcript_tests.rs 2,
+methods/sideband_tests.rs 6). Lion four-class split: pure
+semantic 9 (frameless session-update ack filler, context-append
+channel gating, standalone handoff shape, v1-only final-message
+prefix, 500-byte context-append chunking, session JSON initial
+items, legacy/frameless delegation equivalence, frameless
+transcript/audio events), mock IO 10 (loopback websocket
+handshake server in the accept_hdr_async role for fresh-auth
+retry/reconnect and rejected-auth, production events/transcript
+state for interleaved and repeated utterances, bounded caller
+channels in the mpsc role driving the production from_sideband
+loops), blocked 0, implementation detail 3 arms (caller-channel
+drop pins as channel close, the reserved permit pins as one
+withheld capacity slot, commands.recv() = None pins as outgoing
+closed and drained).
+
+First real run: 17/19 probes passed, baseline 774 ok checks
+unchanged; failure cluster frozen at 2, fail-open first:
+input half-close and oversized payloads left the outgoing
+caller channel open, so a dead attachment still accepted
+commands. Assertions unchanged; production was fixed:
+
+- R120 sideband transport lifecycle was open-ended: the read
+  and write loops ended independently without closing the
+  caller-owned outgoing channel or the command channel, so
+  after input half-close, an oversized payload in either
+  direction, or a non-text command (extra probe), the caller's
+  commands receiver never observed the end and late writer
+  sends could still queue. The transport now finishes as one
+  task exactly as upstream: write-loop end seals input and the
+  read loop drains accepted messages (including a frame blocked
+  on parser capacity and a queued final transcript) before the
+  outgoing, command and incoming channels all close.
+- R121 the Codex_realtime transcript copy kept a single
+  current speaker, flushing partial utterances on every switch,
+  so interleaved frameless transcripts fragmented and finals
+  landed out of order (extra probe; the events-layer state
+  already reconciled). The copy now carries the same
+  ActiveTranscriptState semantics: per-role most-recent entry
+  updated in place, new-entry flags seal completed utterances,
+  an empty delta never reopens one, and a delayed final
+  preserves accumulated speech unless it extends it.
+
+Negative probes permanent in the same checks: stale bearer and
+agent-assertion headers never reach the wire on retry or
+reconnect, rejected auth sends no handshake at all, a
+delegation to another target never becomes a handoff, an empty
+delta never reopens a completed utterance, oversized payloads
+close both directions, and a non-text sideband command fails
+closed (extra). Wiring: every probe drives production entries
+(realtime_client_connect_existing_call_sideband/connect,
+session_update_message, conversation_handoff_append_message,
+standalone_handoff_message,
+conversation_function_call_output_message, context_append_chunks,
+frameless_session_json, parse_realtime_event,
+events_update_active_transcript/take_transcript_tail,
+connection_from_sideband/next_event, writer_send_payload/
+close_sideband_input), not local models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+775 ok checks, all self-checks passed, including the new
+unit surface round thirty registry check; no previously
+passing check flipped.
