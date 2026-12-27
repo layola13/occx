@@ -6897,3 +6897,72 @@ let ui_tree_layout_badge_registry_pin =
   && ui_tree_layout_badge_wiring_debt = 72
   && registered_total_after_ui_tree_layout_badge = 6_984
   && residual_after_ui_tree_layout_badge = 423
+(* Support round 11 line E: markdown/render/widgets/
+   text remainder (2026-12-28).  Assigned cluster
+   (markdown files, render/, widgets/ absent upstream,
+   text files) plus streaming/highlight adjacent census:
+   458 names, 457 already registered, only
+   highlight_model 1 unregistered; expanded to the
+   nearest unregistered render/widget/text remainder
+   ui_tree_tests 67 + wrapping_reuse 2 = 70 gross =
+   70 net new, checked name by name against every
+   prior census, checks module and this registry.
+   Lion four-way: A 50, B 6, D 14 (format frozen,
+   state/wording pinned, never auto-accepted), C 0.
+   Dual caliber, never mixed: A+B 56 versus D 14.
+   Pin/live: 70 pins, live-wired 0, wiring debt 70.
+   Standalone registered 6,982, residual 425;
+   parallel round-11 lines must not sum standalone
+   figures.  Fail-open first: invalid colors,
+   weights, wrap/justify and spacer/badge children
+   rejected, terminal commands stripped, grapheme
+   links require unanimity, invalid custom themes
+   warn and resolve to nothing.  Assertions not
+   weakened.  ococ overlap registered only; no
+   replacement.  Only occx/lib/tui/ files changed;
+   not pushed. *)
+let markdown_render_widgets_text_clusters =
+  [ { upstream_file = "src/render/highlight_model_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit markdown render widgets text";
+      note = "custom precedence; invalid file warns" };
+    { upstream_file = "src/wrapping_reuse_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit markdown render widgets text";
+      note = "separator reprocesses; reuse ranges" };
+    { upstream_file = "src/ui_tree_tests.rs";
+      upstream_tests = 67; verdict = Consistent;
+      occx_check = "unit markdown render widgets text";
+      note = "color/gap/justify/spacer/badge remainder" } ]
+
+let markdown_render_widgets_text_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    markdown_render_widgets_text_clusters
+
+let markdown_render_widgets_text_blocked_tests = 0
+let markdown_render_widgets_text_semantic_pins = 50 + 6
+let markdown_render_widgets_text_snapshot_frozen = 14
+let markdown_render_widgets_text_live_wired = 0
+let markdown_render_widgets_text_wiring_debt = 70
+
+let registered_total_after_markdown_render_widgets_text =
+  registered_total_after_support_round_ten
+  + markdown_render_widgets_text_mapped_tests
+
+let residual_after_markdown_render_widgets_text =
+  upstream_denominator
+  - registered_total_after_markdown_render_widgets_text
+
+let markdown_render_widgets_text_registry_pin =
+  markdown_render_widgets_text_mapped_tests = 70
+  && List.length markdown_render_widgets_text_clusters = 3
+  && markdown_render_widgets_text_blocked_tests = 0
+  && markdown_render_widgets_text_semantic_pins = 56
+  && markdown_render_widgets_text_snapshot_frozen = 14
+  && markdown_render_widgets_text_semantic_pins
+     + markdown_render_widgets_text_snapshot_frozen
+     = markdown_render_widgets_text_mapped_tests
+  && markdown_render_widgets_text_live_wired = 0
+  && markdown_render_widgets_text_wiring_debt = 70
+  && registered_total_after_markdown_render_widgets_text = 6_982
+  && residual_after_markdown_render_widgets_text = 425

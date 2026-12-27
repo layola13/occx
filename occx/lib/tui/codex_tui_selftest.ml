@@ -5986,4 +5986,13 @@ let () =
     Codex_unit_test_ui_tree_layout_badge_checks.all_pins;
   check "unit test verdicts ui tree layout badge registry"
     Codex_unit_test_verdicts.ui_tree_layout_badge_registry_pin;
+  check "unit markdown render widgets text census registry"
+    Codex_unit_test_markdown_render_widgets_text_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit markdown render widgets text " ^ name) ok)
+    Codex_unit_test_markdown_render_widgets_text_checks.all_pins;
+  check "unit test verdicts markdown render widgets text registry"
+    Codex_unit_test_verdicts
+    .markdown_render_widgets_text_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

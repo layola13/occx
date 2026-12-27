@@ -870,6 +870,9 @@
   codex_ui_tree_layout_badge_state
   codex_unit_test_ui_tree_layout_badge_census
   codex_unit_test_ui_tree_layout_badge_checks))
+  codex_markdown_render_widgets_text_state
+  codex_unit_test_markdown_render_widgets_text_census
+  codex_unit_test_markdown_render_widgets_text_checks))
 
 (executable
  (name codex_tui_selftest)
