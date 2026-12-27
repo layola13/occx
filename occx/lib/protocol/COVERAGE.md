@@ -13027,3 +13027,69 @@ one rerun after a runtime restart interrupted the second
 run with an empty log; runs CPU-starved by concurrent
 tracks).  Remaining primary body occurrences 0
 (unchanged).
+
+Unit-test surface round 21 (protocol line, denominator 399
+unchanged): server-notification params wire strictness
+cluster, the residual registered in round 20 -- the eight
+server_notification_definitions! arms the envelope defines
+(thread/status/changed, thread/goal/updated,
+thread/goal/cleared, thread/settings/updated,
+turn/moderationMetadata, model/safetyBuffering/updated,
+thread/realtime/started,
+thread/realtime/outputAudio/delta): 0 upstream cases
+transcribed (these envelope arms have none of their own),
+28 checks in
+codex_server_notification_wire_strict_unit_depth_probes.ml
+(lion four-way: pure semantics 28, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+a forged ThreadStatus tag or active flag, a near-miss goal
+status or string i64 counter, a forged ThreadSettings
+approvalPolicy (on-failure alias, numeric, malformed
+granular) / sandboxPolicy tag / approvalsReviewer /
+collaboration mode must never decode, a string
+showBufferingUi must never read as show-the-UI, a
+near-miss realtime version (V1/v4) and out-of-range audio
+sampleRate/numChannels must never decode, and duplicate
+known fields must never first-win.  First run: 4,306 ok /
+20 FAIL, all in the new surface, frozen as status, goal,
+settings, moderation/safety, realtime/audio and
+make/gate clusters.  All were real production gaps fixed
+in production bodies only: new
+codex_app_server_notification_params_codecs carries the
+strict decoders (present-field typing, closed
+status/goal/reviewer/summary/personality/version enums,
+ThreadSettings defaults fill, guardian_subagent alias
+renders auto_review, collaboration legacy mode aliases
+render default, multiAgentMode none/custom wire forms,
+audio u32/u16 ranges, duplicate known fields error,
+unknown fields ignored, Option absent-or-null reads
+None) and the envelope delegates all eight arms to it.
+Inherited-probe correction to upstream semantics, not a
+weakened assertion: the older common-surface pin that
+constructed ThreadSettingsUpdated from only {cwd, model}
+now carries the full ThreadSettings upstream serde
+requires.  Wiring registry 3 points, every registered
+point has a caller, plus the
+server_notification_wire_strict_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.  Registered residual: the tagged Account
+/ LoginAccountResponse response shapes still lack
+present-field inner typing beyond presence/defaults/
+duplicates; the envelope still defines only 56 of
+upstream's 200 client variants and 8 server-notification
+variants (the rest reject as unknown variants --
+fail-closed).
+
+Selftest (unit-test round 21): TMPDIR=
+~/workspace/.tmp-cache/ut21-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut21-protocol-build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then
+the exe under the same TMPDIR; full protocol selfcheck:
+4,326 ok, 0 FAIL, "all self-checks passed" (+32 over the
+4,294 pre-round total: 28 depth probes + 3 count pins +
+1 binary-entry gate; first run 4,306 ok / 20 FAIL as
+above; runs CPU-starved by concurrent tracks).
+Remaining primary body occurrences 0 (unchanged).

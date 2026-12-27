@@ -623,7 +623,7 @@ let checks =
            None );
     ( "thread_settings_updated_notification_is_marked_experimental",
       notification_reason "ThreadSettingsUpdated"
-        {|{"threadId":"thr_123","threadSettings":{"cwd":"/tmp/repo","model":"gpt-5.4"}}|}
+        {|{"threadId":"thr_123","threadSettings":{"disabledPluginIds":[],"environments":[],"cwd":"/tmp/repo","approvalPolicy":"never","approvalsReviewer":"user","sandboxPolicy":{"type":"dangerFullAccess"},"activePermissionProfile":null,"model":"gpt-5.4","modelProvider":"openai","serviceTier":null,"effort":null,"summary":null,"collaborationMode":{"mode":"default","settings":{"model":"gpt-5.4","reasoning_effort":null,"developer_instructions":null}},"multiAgentMode":"explicitRequestOnly","personality":null}}|}
         (Some "thread/settings/updated") );
     ( "turn_moderation_metadata_notification_is_marked_experimental",
       notification_reason "TurnModerationMetadata"

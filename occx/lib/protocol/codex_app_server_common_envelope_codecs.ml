@@ -48,6 +48,12 @@
    Codex_app_server_account_params_codecs for the same
    present-field typing (closed appBrand/providerId enums,
    ThreadId UUID shape, untagged variant order).
+   Unit-test round 21: the eight server-notification arms
+   delegate to Codex_app_server_notification_params_codecs
+   for the same present-field typing (ThreadStatus tag,
+   goal status/counters, ThreadSettings approval/sandbox/
+   reviewer/collaboration surfaces, safety-buffering flag,
+   realtime version, audio chunk ranges).
    Serialization scope reads the key field from normalized
    params, matching the macro field paths.
    ococ overlap (registered only, per standing rule): ococ has no
@@ -59,6 +65,8 @@ module Mcp_wire = Codex_app_server_v2_exec_policy_mcp_codecs
 module Thread_turn = Codex_app_server_v2_thread_turn_codecs
 module Plugin = Codex_app_server_v2_item_plugin_codecs
 module Account_params = Codex_app_server_account_params_codecs
+module Notification_params =
+  Codex_app_server_notification_params_codecs
 
 let ( let* ) = Result.bind
 
@@ -331,16 +339,6 @@ let apps_installed_response_to_json json =
     [ { fs_name = "apps";
         fs_kind = Nested_array_required installed_app_specs } ]
     json
-
-let thread_goal_specs =
-  [ req "threadId";
-    req "objective";
-    req "status";
-    opt "tokenBudget";
-    req "tokensUsed";
-    req "timeUsedSeconds";
-    req "createdAt";
-    req "updatedAt" ]
 
 let realtime_start_specs =
   [ req "threadId";
@@ -1489,45 +1487,39 @@ let server_definitions =
 
 let notification_definitions =
   [ define "ThreadStatusChanged" "thread/status/changed"
-      (Object_specs [ req "threadId"; req "status" ]) Scope_none Exp_none;
+      (Custom_params
+         Notification_params.thread_status_changed_params_of_json)
+      Scope_none Exp_none;
     define "ThreadGoalUpdated" "thread/goal/updated"
-      (Object_specs
-         [ req "threadId";
-           opt "turnId";
-           nested_req "goal" thread_goal_specs ])
+      (Custom_params
+         Notification_params.thread_goal_updated_params_of_json)
       Scope_none Exp_none;
     define "ThreadGoalCleared" "thread/goal/cleared"
-      (Object_specs [ req "threadId" ]) Scope_none Exp_none;
+      (Custom_params
+         Notification_params.thread_goal_cleared_params_of_json)
+      Scope_none Exp_none;
     define "ThreadSettingsUpdated" "thread/settings/updated"
-      (Object_specs [ req "threadId"; req "threadSettings" ]) Scope_none
-      (Exp_reason "thread/settings/updated");
+      (Custom_params
+         Notification_params.thread_settings_updated_params_of_json)
+      Scope_none (Exp_reason "thread/settings/updated");
     define "TurnModerationMetadata" "turn/moderationMetadata"
-      (Object_specs [ req "threadId"; req "turnId"; req_value "metadata" ])
+      (Custom_params
+         Notification_params.turn_moderation_metadata_params_of_json)
       Scope_none (Exp_reason "turn/moderationMetadata");
     define "ModelSafetyBufferingUpdated" "model/safetyBuffering/updated"
-      (Object_specs
-         [ req "threadId";
-           req "turnId";
-           req "model";
-           req "useCases";
-           req "reasons";
-           req "showBufferingUi";
-           opt "fasterModel" ])
+      (Custom_params
+         Notification_params
+         .model_safety_buffering_updated_params_of_json)
       Scope_none Exp_none;
     define "ThreadRealtimeStarted" "thread/realtime/started"
-      (Object_specs
-         [ req "threadId"; opt "realtimeSessionId"; req "version" ])
+      (Custom_params
+         Notification_params.thread_realtime_started_params_of_json)
       Scope_none (Exp_reason "thread/realtime/started");
     define "ThreadRealtimeOutputAudioDelta"
       "thread/realtime/outputAudio/delta"
-      (Object_specs
-         [ req "threadId";
-           nested_req "audio"
-             [ req "data";
-               req "sampleRate";
-               req "numChannels";
-               opt "samplesPerChannel";
-               opt "itemId" ] ])
+      (Custom_params
+         Notification_params
+         .thread_realtime_output_audio_delta_params_of_json)
       Scope_none (Exp_reason "thread/realtime/outputAudio/delta") ]
 
 let find_definition definitions variant =

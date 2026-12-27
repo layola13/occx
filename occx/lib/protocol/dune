@@ -169,6 +169,7 @@
   codex_client_request_object_specs_wire_strict_unit_depth_probes
   codex_client_request_read_list_wire_strict_unit_depth_probes
   codex_client_request_account_wire_strict_unit_depth_probes
+  codex_server_notification_wire_strict_unit_depth_probes
   codex_binary_protocol_entry
   codex_exec_turn_supply
   codex_differential_verdict_registry
@@ -210,6 +211,7 @@
   codex_rollout_reverse_jsonl_scanner
   codex_state_rollout_projection_surface_semantics
   codex_app_server_account_params_codecs
+  codex_app_server_notification_params_codecs
   codex_app_server_common_envelope_codecs
   codex_app_server_common_surface_semantics
   codex_app_server_v2_strict_field_validators

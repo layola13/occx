@@ -4583,6 +4583,39 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("unit transcription round21 server notification wire strict depth: "
+         ^ name)
+        ok)
+    Codex_protocol.Codex_server_notification_wire_strict_unit_depth_probes
+    .checks;
+  check "unit transcription round21 transcribed case count"
+    (Codex_protocol.Codex_server_notification_wire_strict_unit_depth_probes
+     .transcribed_case_count
+     = 0);
+  check "unit transcription round21 blocked case count"
+    (Codex_protocol.Codex_server_notification_wire_strict_unit_depth_probes
+     .blocked_case_count
+     = 0);
+  check "unit transcription round21 check count"
+    (Codex_protocol.Codex_server_notification_wire_strict_unit_depth_probes
+     .check_count
+     = 28);
+  check "binary entry server notification gate declines forged status"
+    (match
+       Entry.server_notification_wire_strict_depth_gate_entry
+         (J.Object
+            [ ("method", J.String "thread/status/changed");
+              ( "params",
+                J.Object
+                  [ ("threadId", J.String "t1");
+                    ( "status",
+                      J.Object [ ("type", J.String "running") ] ) ] ) ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry
