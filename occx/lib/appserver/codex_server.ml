@@ -40,6 +40,8 @@ module Remote_image_wiring =
   Codex_appserver_unit_remote_image_gate_semantics
 module List_cursor_wiring =
   Codex_appserver_unit_list_cursor_value_semantics
+module Turn_roots_wiring =
+  Codex_appserver_unit_turn_roots_override_semantics
 
 type config = {
   codex_home : string;
@@ -2548,11 +2550,36 @@ let handle_turn_start_decoded session id params =
                     Some
                       (Store.normalize_environment_selection selection)
               | _ -> ());
+              let previous_cwd = thread.Store.cwd in
+              let previous_roots = Store.effective_roots thread in
+              let resolved_cwd =
+                Settings_value_wiring.resolve_cwd_of_params
+                  ~current_dir:(Sys.getcwd ())
+                  ~home:(Sys.getenv_opt "HOME") raw
+              in
+              (* runtimeWorkspaceRoots sticky override (unit
+                 round 21): explicit environments own their
+                 roots and ignore the top-level input; a
+                 present list (including []) replaces the
+                 sticky roots deduped; absent/null preserves,
+                 except a cwd-only override rewrites the
+                 previous cwd in the roots.  Malformed roots
+                 never reach here: typed decode rejects the
+                 whole request first. *)
               (match
-                 Settings_value_wiring.resolve_cwd_of_params
-                   ~current_dir:(Sys.getcwd ())
-                   ~home:(Sys.getenv_opt "HOME") raw
+                 Turn_roots_wiring.roots_override_of_params
+                   ~previous_cwd ~previous_roots ~resolved_cwd raw
                with
+              | Turn_roots_wiring.Replace roots ->
+                  thread.Store.runtime_workspace_roots <- Some roots;
+                  (* default-environment override replaces any
+                     previous explicit selection; None projects
+                     the local default (cwd + effective roots) *)
+                  thread.Store.environment_selection <- None
+              | Turn_roots_wiring.Preserve
+              | Turn_roots_wiring.Ignore_explicit_environments ->
+                  ());
+              (match resolved_cwd with
               | Some cwd -> thread.Store.cwd <- cwd
               | None -> ());
               (match J.find "approvalPolicy" raw with

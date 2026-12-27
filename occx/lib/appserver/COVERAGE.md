@@ -9946,3 +9946,63 @@ one unrelated sigterm check flaked once and passed on rerun);
   frozen run showed the 3 frozen failures plus the known
   update-loop socket flake, which also flaked once
   post-fix and passed on rerun).
+
+## Unit-test transcription round 21 (turn/start roots override arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host.  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  app-server-protocol/src/protocol/v2/turn.rs
+  (TurnStartParams.runtime_workspace_roots:
+  Option<Vec<AbsolutePathBuf>>, experimental;
+  environments Option<Vec<TurnEnvironmentParams>>),
+  app-server/src/request_processors.rs
+  (resolve_runtime_workspace_roots dedupe preserving
+  order, resolve_request_cwd), turn_processor.rs
+  (build_environment_override: explicit environments own
+  their roots and ignore the top-level compatibility
+  input; otherwise present roots replace sticky roots,
+  cwd-only rewrites the previous cwd in the roots) and
+  utils/path-utils replace_path_and_deduplicate, into
+  `codex_appserver_unit_turn_roots_override_semantics.ml`.
+  Lion four-class: pure semantic = override decision,
+  dedupe and cwd-rewrite arms; mock IO = in-process
+  turn/start dispatch probes on a live thread (sticky
+  roots/cwd/approval observed on the thread record,
+  malformed roots reject with no turn and no sticky
+  change); blocked = live model execution and
+  default-environment request construction behind the
+  override, plus the 14 native census arms;
+  implementation detail = none new.  ococ overlap: none,
+  registered.
+- Frozen first: 9 new checks, 3 passed pre-fix (blocked
+  registry, pure decision arms, malformed roots reject at
+  typed decode with approval/cwd/roots unchanged), 6
+  production failures clustered as one silent-drop root
+  cause (plus the known update-loop socket flake):
+  turn/start runtimeWorkspaceRoots was never applied to
+  the thread record, so replace/empty/home-relative
+  roots, null-preserve after a replace, cwd-only root
+  rewrite and the explicit-environments ignore arm all
+  observed the stale thread/start roots.  Fixed
+  fail-closed in handle_turn_start_decoded: the decision
+  runs on the previous cwd/roots snapshot before sticky
+  overrides land, roots are absolutized as the
+  AbsolutePathBuf deserialize does (handlers read raw
+  params: home expansion, server-cwd join, lexical
+  normalization) and deduped, explicit environments
+  ignore the top-level input, and a replace clears any
+  previous explicit environment selection back to the
+  local default projection (cwd + effective roots).
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions;
+  registration 421 + 3,419 = 3,840).
+- Selftest: 1801 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut21-appserver;
+  frozen run showed the 6 frozen failures plus the known
+  update-loop socket flake, which passed on the post-fix
+  run).

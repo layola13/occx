@@ -40715,6 +40715,151 @@ for line in sys.stdin:
      && any_de "second20" [ config_de ]
      && not (any_de "first20" [ config_de ]));
 
+  (* unit round 21: turn/start runtimeWorkspaceRoots sticky
+     override value arms (dedupe/absolutize, empty replaces,
+     null preserves, cwd-only rewrites previous cwd in roots,
+     explicit environments own roots and ignore the top-level
+     compatibility input, malformed roots reject before any
+     sticky override lands). *)
+  let module TR =
+    Codex_appserver.Codex_appserver_unit_turn_roots_override_semantics
+  in
+  check
+    "unit turn-roots blocked registry unchanged 14 = 13 windows + 1 macos"
+    (TR.blocked_count = 14 && TR.blocked_windows_count = 13
+     && TR.blocked_macos_count = 1
+     && TR.blocked_converted_this_round = 0
+     && List.length TR.transcribed_modules = 4);
+  check "unit turn-roots override decision pure arms"
+    (TR.dedupe_roots [ "/a"; "/b"; "/a" ] = [ "/a"; "/b" ]
+     && TR.replace_cwd_in_roots ~old_cwd:"/old" ~new_cwd:"/new"
+          [ "/old"; "/old/child"; "/x"; "/new" ]
+        = [ "/new"; "/old/child"; "/x" ]
+     && TR.roots_override_of_params ~previous_cwd:"/tmp"
+          ~previous_roots:[ "/tmp" ] ~resolved_cwd:None
+          (parse_exn {|{"runtimeWorkspaceRoots":[]}|})
+        = TR.Replace []
+     && TR.roots_override_of_params ~previous_cwd:"/tmp"
+          ~previous_roots:[ "/tmp" ] ~resolved_cwd:(Some "/var")
+          (parse_exn {|{"runtimeWorkspaceRoots":null}|})
+        = TR.Replace [ "/var" ]
+     && TR.roots_override_of_params ~previous_cwd:"/tmp"
+          ~previous_roots:[ "/tmp" ] ~resolved_cwd:None
+          (parse_exn {|{}|})
+        = TR.Preserve
+     && TR.roots_override_of_params ~previous_cwd:"/tmp"
+          ~previous_roots:[ "/tmp" ] ~resolved_cwd:(Some "/var")
+          (parse_exn
+             {|{"environments":[],"runtimeWorkspaceRoots":["/etc"]}|})
+        = TR.Ignore_explicit_environments);
+  let home_tr = Filename.concat test_home "roots21-home" in
+  (try Unix.mkdir home_tr 0o755 with Unix.Unix_error _ -> ());
+  let session_tr =
+    S.create_session { test_config with codex_home = home_tr }
+  in
+  session_tr.S.store.Store.core <- S.mock_core_hook ();
+  ignore
+    (feed session_tr
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-tr","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session_tr {|{"method":"initialized"}|});
+  let any_tr needle lines =
+    List.exists
+      (fun line ->
+        let lh = String.length line and ln = String.length needle in
+        let rec go i =
+          i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+        in
+        ln = 0 || go 0)
+      lines
+  in
+  let started_tr =
+    feed session_tr
+      {|{"id":2,"method":"thread/start","params":{"cwd":"/tmp","approvalPolicy":"untrusted","runtimeWorkspaceRoots":["/tmp","/var"]}}|}
+  in
+  let tid_tr =
+    List.fold_left
+      (fun found line ->
+        match found with
+        | Some _ -> found
+        | None -> (
+            match J.parse line with
+            | Ok json -> (
+                match J.find "result" json with
+                | Some result -> (
+                    match J.find "thread" result with
+                    | Some thread -> J.string_field "id" thread
+                    | None -> None)
+                | None -> None)
+            | Error _ -> None))
+      None started_tr
+    |> Option.value ~default:""
+  in
+  let thread_tr () =
+    Hashtbl.find session_tr.S.store.Store.threads tid_tr
+  in
+  let roots_tr () = (thread_tr ()).Store.runtime_workspace_roots in
+  let turn_tr id extra =
+    feed session_tr
+      (Printf.sprintf
+         {|{"id":%d,"method":"turn/start","params":{"threadId":"%s","input":[{"type":"text","text":"hi"}]%s}}|}
+         id tid_tr extra)
+  in
+  let bad_roots_tr =
+    [
+      turn_tr 10
+        {|,"runtimeWorkspaceRoots":"/etc","approvalPolicy":"never","cwd":"/var"|};
+      turn_tr 11 {|,"runtimeWorkspaceRoots":["/etc",42]|};
+      turn_tr 12 {|,"runtimeWorkspaceRoots":[null]|};
+    ]
+  in
+  check
+    "negative probe malformed turn/start roots reject, no turn or sticky change"
+    (tid_tr <> ""
+     && List.for_all
+          (fun lines ->
+            any_tr "Invalid request" lines
+            && not (any_tr {|"method":"turn/started"|} lines))
+          bad_roots_tr
+     && roots_tr () = Some [ "/tmp"; "/var" ]
+     && (thread_tr ()).Store.cwd = "/tmp"
+     && (thread_tr ()).Store.approval_policy
+        = J.String "untrusted");
+  let replaced_tr =
+    turn_tr 13
+      {|,"runtimeWorkspaceRoots":["/var","/var","relative21","/tmp/./x"]|}
+  in
+  check
+    "turn/start roots replace sticky, dedupe and absolutize relative"
+    (any_tr {|"method":"turn/started"|} replaced_tr
+     && roots_tr ()
+        = Some [ "/var"; Sys.getcwd () ^ "/relative21"; "/tmp/x" ]);
+  ignore (turn_tr 14 {|,"runtimeWorkspaceRoots":null|});
+  check "turn/start null roots preserve sticky roots"
+    (roots_tr ()
+     = Some [ "/var"; Sys.getcwd () ^ "/relative21"; "/tmp/x" ]);
+  ignore (turn_tr 15 {|,"runtimeWorkspaceRoots":["/tmp","/opt","/tmp"]|});
+  ignore (turn_tr 16 {|,"cwd":"/opt"|});
+  check
+    "turn/start cwd-only rewrites previous cwd in sticky roots and dedupes"
+    ((thread_tr ()).Store.cwd = "/opt" && roots_tr () = Some [ "/opt" ]);
+  ignore (turn_tr 17 {|,"runtimeWorkspaceRoots":[]|});
+  check "turn/start empty roots replace sticky roots with empty"
+    (roots_tr () = Some []);
+  ignore
+    (turn_tr 18
+       {|,"environments":[{"environmentId":"local","cwd":"/tmp","runtimeWorkspaceRoots":["/tmp"]}],"runtimeWorkspaceRoots":["/etc"],"cwd":"/etc"|});
+  check
+    "negative probe explicit environments ignore top-level turn roots"
+    (roots_tr () = Some []);
+  (match Sys.getenv_opt "HOME" with
+   | Some home_dir ->
+       ignore (turn_tr 19 {|,"runtimeWorkspaceRoots":["~/roots21"]|});
+       check "turn/start home-relative root expands to home"
+         (roots_tr () = Some [ home_dir ^ "/roots21" ]
+          && (thread_tr ()).Store.environment_selection = None)
+   | None ->
+       check "turn/start home-relative root expands to home" false);
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"
