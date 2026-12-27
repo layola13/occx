@@ -3663,3 +3663,41 @@ let widgets_markdown_text_registry_pin =
   && widgets_markdown_text_blocked_tests = 0
   && registered_total_after_widgets_markdown_text = 3_203
   && residual_after_widgets_markdown_text = 4_204
+(* ---- tui support round 3 line A (2026-12-27, config
+   line supporting tui): chatwidget turn/session
+   main-path segment of status_and_layout.rs
+   (lines 2829-6058) = 87 gross, 0 blocked, net new 87.
+   Dual caliber: A+B semantic 61 (A 29 + B 32) versus
+   D snapshot 26, never mixed.  Standalone figure from
+   the round-2 integrated base 3,117: registered 3,204,
+   residual 4,203; parallel round-3 lines must not sum
+   standalone figures. *)
+
+let chatwidget_turn_session_clusters =
+  [ { upstream_file =
+        "src/chatwidget/tests/status_and_layout.rs (turn/session segment)";
+      upstream_tests = 87; verdict = Consistent;
+      occx_check = "unit chatwidget turn session";
+      note =
+        "final answer never ends turn; interrupt pauses          goal once; stale usage/headline rejected;          session clears goal footer" } ]
+
+let chatwidget_turn_session_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_turn_session_clusters
+
+let chatwidget_turn_session_blocked_tests = 0
+
+let registered_total_after_chatwidget_turn_session =
+  registered_total_after_support_round_two
+  + chatwidget_turn_session_mapped_tests
+  - chatwidget_turn_session_blocked_tests
+
+let residual_after_chatwidget_turn_session =
+  upstream_denominator
+  - registered_total_after_chatwidget_turn_session
+
+let chatwidget_turn_session_registry_pin =
+  chatwidget_turn_session_mapped_tests = 87
+  && chatwidget_turn_session_blocked_tests = 0
+  && registered_total_after_chatwidget_turn_session = 3_204
+  && residual_after_chatwidget_turn_session = 4_203

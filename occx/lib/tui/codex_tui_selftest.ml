@@ -5559,4 +5559,13 @@ let () =
   check "unit test verdicts widgets markdown text registry"
     Codex_unit_test_verdicts
     .widgets_markdown_text_registry_pin;
+  check "unit chatwidget turn session census registry"
+    Codex_unit_test_chatwidget_turn_session_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget turn session " ^ name) ok)
+    Codex_unit_test_chatwidget_turn_session_checks.all_pins;
+  check "unit test verdicts chatwidget turn session registry"
+    Codex_unit_test_verdicts
+    .chatwidget_turn_session_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

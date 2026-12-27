@@ -738,7 +738,10 @@
   codex_unit_test_bottom_pane_popup_preview_status_checks
   codex_history_cell_main_render_state
   codex_unit_test_history_cell_main_render_census
-  codex_unit_test_history_cell_main_render_checks))
+  codex_unit_test_history_cell_main_render_checks
+  codex_chatwidget_turn_session_state
+  codex_unit_test_chatwidget_turn_session_census
+  codex_unit_test_chatwidget_turn_session_checks))
 
 (executable
  (name codex_tui_selftest)

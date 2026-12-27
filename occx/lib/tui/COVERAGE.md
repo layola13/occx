@@ -11625,3 +11625,46 @@ occx/lib/tui/ files changed; not pushed.
 selftest 3831 checks ok (3744 baseline + 85 pins + census
 + verdicts registry; dune build -j 2, separate build dir,
 isolated worktree).
+### Unit-test surface tui support round 3 line A chatwidget turn/session (2026-12-27)
+
+Config line supporting tui. Already-claimed chatwidget
+composer_submission / approval / app_server /
+session_model_selection / startup / side clusters were
+checked by name against every census and the verdicts
+registry and avoided; the adjacent unclaimed turn/session
+main-path segment of status_and_layout.rs (lines
+2829-6058, streaming final answer through reasoning-delta
+header restore) = 87 gross, all net new. Lion four-way:
+A pure semantic 29, B mock IO 32 (backend thread-usage
+refresh channel, workspace-headline request ownership,
+hostname probe, draw channel), D snapshot golden 26
+(format frozen, state/wording pinned), C platform
+blocked 0. Dual caliber, never mixed: A+B = 61 versus
+D = 26. Registered executable 3,117 -> 3,204 standalone
+from the round-2 integrated base, residual 4,290 ->
+4,203 of 7,407; parallel round-3 lines must not sum
+standalone figures.
+
+Executable pins in
+codex_unit_test_chatwidget_turn_session_checks over new
+production state codex_chatwidget_turn_session_state,
+reusing the footer goal-indicator wording surface.
+Fail-open first: a streamed final answer never ends the
+turn or emits interrupt, interrupt pauses an active goal
+exactly once, stale thread-usage and workspace-headline
+completions are rejected, unsupported/disabled usage
+features never request or retry, other threads' goal
+updates are ignored, session reconfiguration clears goal
+footer and budget-limited turns. No true difference found
+in reused production code (goal wording already matched);
+assertions not weakened. Registered unwired gap: the live
+chatwidget loop does not yet delegate turn/session,
+usage-refresh or headline decisions to the new state
+machine. ococ overlap registered only; no replacement.
+Only occx/lib/tui/ files changed; not pushed.
+selftest 3833 checks ok (3744 baseline + 87 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir, isolated worktree). First pin run froze one
+failure (idle usage refresh re-polled after completion),
+root-fixed in production: maybe_request only fires while
+a wanted value is missing, turn-end settlement forces.
