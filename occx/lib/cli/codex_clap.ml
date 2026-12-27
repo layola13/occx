@@ -735,7 +735,7 @@ let possible_values_long a =
 let long_help_text lh =
   if String.contains lh '\n' then lh else strip_trailing_period lh
 
-let help_body ~long a =
+let help_body ~long ?(hide_env_values = []) a =
   let base =
     match (long, a.long_help) with
     | true, Some lh -> long_help_text lh
@@ -743,7 +743,11 @@ let help_body ~long a =
   in
   let extras = ref [] in
   (match a.env_var with
-  | Some var -> extras := ("[env: " ^ var ^ "=]") :: !extras
+  | Some var ->
+      extras :=
+        (if List.mem a.id hide_env_values then "[env: " ^ var ^ "]"
+         else "[env: " ^ var ^ "=]")
+        :: !extras
   | None -> ());
   (match a.default_value with
   | Some d -> extras := ("[default: " ^ d ^ "]") :: !extras
@@ -777,7 +781,7 @@ let help_width width =
           | _ -> 100)
       | None -> 100)
 
-let render_help ?width ?(long = false) ?(globals = []) cmd =
+let render_help ?width ?(long = false) ?(globals = []) ?(hide_env_values = []) cmd =
   let width = help_width width in
   let buf = Buffer.create 2048 in
   let add s = Buffer.add_string buf s in
@@ -942,7 +946,7 @@ let render_help ?width ?(long = false) ?(globals = []) cmd =
   let entry_of a =
     ( (if a.short = None then 6 else 2),
       arg_term a,
-      help_body ~long a )
+      help_body ~long ~hide_env_values a )
   in
   add "\nOptions:\n";
   render_entries (List.map entry_of plain);

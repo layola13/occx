@@ -1825,6 +1825,7 @@ let exec_server_command =
            ();
          value ~id:"request_dispatch_mode" ~long:"concurrent-requests"
            ~value_name:"COUNT" ~value_parser:Request_dispatch_mode
+           ~default_value:"32"
            ~help:
              "Concurrent requests per connection. Use 1 for sequential \
               processing."
@@ -1867,7 +1868,7 @@ let exec_server_command =
             ~conflicts_with:
               [ "use_agent_identity_auth"; "executor_credential_stdin"; "aws_sigv4" ]
             ~global_:true
-            ~help:"Read one registration bearer token from stdin." ();
+            ~help:"Read one registration bearer from stdin." ();
           flag ~id:"executor_credential_stdin"
             ~long:"executor-credential-stdin"
             ~requires:[ "exec_server_remote" ]
@@ -2191,6 +2192,31 @@ let standalone_app_server_command =
             ~help:"Save loaded threads during managed daemon shutdown." ();
         ]
       @ plugin_mcp_launch_args)
+    ()
+
+(* exec-server-cli/src/lib.rs ExecServerCli (standalone
+   codex-exec-server binary): flattened CliConfigOverrides
+   (-c/--config, global) + ExecServerCommand, version flag;
+   same command body as `codex exec-server`. *)
+let standalone_exec_server_command =
+  command ~name:"codex-exec-server" ~bin_path:"codex-exec-server"
+    ~about:"[EXPERIMENTAL] Run the standalone exec-server service"
+    ~version_flag:true
+    ~args:(config_arg :: exec_server_command.args)
+    ~subcommands:
+      (List.map
+         (fun sub ->
+           {
+             sub with
+             bin_path = "codex-exec-server " ^ sub.name;
+             about =
+               (let a = sub.about in
+                let n = String.length a in
+                if n > 0 && a.[n - 1] = '.' then
+                  String.sub a 0 (n - 1)
+                else a);
+           })
+         exec_server_command.subcommands)
     ()
 
 let find_command_path path =

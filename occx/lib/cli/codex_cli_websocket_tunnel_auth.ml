@@ -988,6 +988,788 @@ let chatgpt_stdin_wordings =
     "invalid ChatGPT account ID";
   ]
 
+
+(* ---- exec-server-cli command/config bodies (unit-test
+   round 21): command.rs validate_remote_transport +
+   should_load_cloud_config, config.rs
+   validate_api_key_remote_host (full URL),
+   chatgpt_auth_from_line, executor_plugin_config gate
+   order, is_supported_exec_server_remote_auth by mode.
+   Live config/auth/plugin bodies stay with their owners;
+   classified inputs enter here, decisions/wording 1:1. *)
+
+type remote_transport = Noise_transport | Direct_transport
+
+let remote_transport_wire = function
+  | Noise_transport -> "noise"
+  | Direct_transport -> "direct"
+
+type exec_server_command = {
+  esc_forward_connect : string option;
+  esc_listen : string option;
+  esc_remote : string option;
+  esc_remote_transport : remote_transport;
+  esc_environment_id : string option;
+  esc_name : string option;
+  esc_strict_config : bool;
+  esc_use_agent_identity_auth : bool;
+  esc_registration_bearer_stdin : bool;
+  esc_executor_credential_stdin : bool;
+  esc_chatgpt_token_stdin : bool;
+  esc_chatgpt_account_id : string option;
+  esc_aws_sigv4 : bool;
+  esc_aws_profile : string option;
+  esc_aws_region : string option;
+  esc_aws_service : string;
+  esc_exit_on_stdin_close : bool;
+  esc_concurrent_requests : int;
+  esc_linux_sandbox_pid_namespace : string;
+}
+
+let exec_server_command_default =
+  {
+    esc_forward_connect = None;
+    esc_listen = None;
+    esc_remote = None;
+    esc_remote_transport = Noise_transport;
+    esc_environment_id = None;
+    esc_name = None;
+    esc_strict_config = false;
+    esc_use_agent_identity_auth = false;
+    esc_registration_bearer_stdin = false;
+    esc_executor_credential_stdin = false;
+    esc_chatgpt_token_stdin = false;
+    esc_chatgpt_account_id = None;
+    esc_aws_sigv4 = false;
+    esc_aws_profile = None;
+    esc_aws_region = None;
+    esc_aws_service = "execute-api";
+    esc_exit_on_stdin_close = false;
+    esc_concurrent_requests = 32;
+    esc_linux_sandbox_pid_namespace = "isolate";
+  }
+
+(* std::net::SocketAddr::from_str: IPv4 (no leading-zero
+   octets) or [IPv6] with optional %scope, u16 port
+   (leading '+' accepted by Rust integer parse). *)
+let socket_addr_valid v =
+  let digits s =
+    s <> "" && String.for_all (fun c -> c >= '0' && c <= '9') s
+  in
+  let port_ok p =
+    let p =
+      if p <> "" && p.[0] = '+' then
+        String.sub p 1 (String.length p - 1)
+      else p
+    in
+    digits p
+    && (match int_of_string_opt p with
+       | Some n -> n <= 65535
+       | None -> false)
+  in
+  let ipv4_ok host =
+    match String.split_on_char '.' host with
+    | [ a; b; c; d ] ->
+        List.for_all
+          (fun o ->
+            digits o
+            && (String.length o = 1 || o.[0] <> '0')
+            && int_of_string o <= 255)
+          [ a; b; c; d ]
+    | _ -> false
+  in
+  let hex_group g =
+    g <> "" && String.length g <= 4
+    && String.for_all
+         (fun c ->
+           (c >= '0' && c <= '9')
+           || (c >= 'a' && c <= 'f')
+           || (c >= 'A' && c <= 'F'))
+         g
+  in
+  (* Count 16-bit groups; embedded IPv4 tail counts 2.
+     [compressed] allows fewer than 8. *)
+  let groups_ok ~compressed parts =
+    let rec go count = function
+      | [] -> if compressed then count < 8 else count = 8
+      | [ last ] when String.contains last '.' ->
+          ipv4_ok last
+          && (if compressed then count + 2 < 8 else count + 2 = 8)
+      | g :: rest -> hex_group g && go (count + 1) rest
+    in
+    go 0 parts
+  in
+  let ipv6_ok host =
+    let host =
+      match String.index_opt host '%' with
+      | Some i ->
+          let scope =
+            String.sub host (i + 1) (String.length host - i - 1)
+          in
+          if digits scope then String.sub host 0 i else ""
+      | None -> host
+    in
+    if host = "" then false
+    else
+      (* split on "::" (at most once) *)
+      let n = String.length host in
+      let rec find_dc i =
+        if i + 1 >= n then None
+        else if host.[i] = ':' && host.[i + 1] = ':' then Some i
+        else find_dc (i + 1)
+      in
+      match find_dc 0 with
+      | Some i ->
+          let left = String.sub host 0 i in
+          let right = String.sub host (i + 2) (n - i - 2) in
+          let parts s =
+            if s = "" then [] else String.split_on_char ':' s
+          in
+          (not (String.contains right ':'
+                && (let rec second j =
+                      j + 1 < String.length right
+                      && ((right.[j] = ':' && right.[j + 1] = ':')
+                          || second (j + 1))
+                    in
+                    second 0)))
+          && groups_ok ~compressed:true (parts left @ parts right)
+      | None -> groups_ok ~compressed:false
+                  (String.split_on_char ':' host)
+  in
+  if v <> "" && v.[0] = '[' then
+    match String.index_opt v ']' with
+    | Some i
+      when i + 2 < String.length v && v.[i + 1] = ':'
+           && port_ok
+                (String.sub v (i + 2) (String.length v - i - 2)) ->
+        ipv6_ok (String.sub v 1 (i - 1))
+    | _ -> false
+  else
+    match String.rindex_opt v ':' with
+    | None -> false
+    | Some i ->
+        ipv4_ok (String.sub v 0 i)
+        && port_ok (String.sub v (i + 1) (String.length v - i - 1))
+
+(* command.rs validate_remote_transport, guard order 1:1:
+   clap checks global conflicts separately on either side
+   of forward, so the registration/credential pair is
+   rechecked here first. *)
+let validate_remote_transport cmd =
+  if
+    cmd.esc_registration_bearer_stdin
+    && cmd.esc_executor_credential_stdin
+  then
+    Error
+      "--registration-bearer-stdin cannot be used with \
+       --executor-credential-stdin"
+  else if
+    cmd.esc_chatgpt_token_stdin && cmd.esc_forward_connect <> None
+  then Error "--chatgpt-token-stdin cannot be used with forward"
+  else if
+    not
+      (cmd.esc_remote = None || cmd.esc_listen = None
+      || (cmd.esc_remote_transport = Noise_transport
+          && cmd.esc_forward_connect = None
+          && (match cmd.esc_listen with
+             | Some s ->
+                 String.length s > 5
+                 && String.sub s 0 5 = "ws://"
+                 && socket_addr_valid
+                      (String.sub s 5 (String.length s - 5))
+             | None -> false)))
+  then
+    Error
+      "remote --listen requires ws://IP:PORT, Noise transport, \
+       and no forward"
+  else
+    match (cmd.esc_remote_transport, cmd.esc_aws_sigv4) with
+    | Noise_transport, true ->
+        Error "--aws-sigv4 requires --remote-transport direct"
+    | Direct_transport, false ->
+        Error "--remote-transport direct requires --aws-sigv4"
+    | Noise_transport, false | Direct_transport, true ->
+        if
+          cmd.esc_remote_transport = Direct_transport
+          && cmd.esc_forward_connect <> None
+        then
+          Error "direct exec-server transport does not support forwarding"
+        else Ok ()
+
+(* command.rs should_load_cloud_config *)
+let should_load_cloud_config cmd =
+  cmd.esc_remote <> None
+  && cmd.esc_forward_connect = None
+  && not cmd.esc_executor_credential_stdin
+  && not cmd.esc_registration_bearer_stdin
+  && not cmd.esc_aws_sigv4
+  && not cmd.esc_use_agent_identity_auth
+
+(* Typed view of parsed matches (standalone ExecServerCli
+   or `codex exec-server`): clap defaults materialise as
+   occurrences, so transport/service read through. *)
+let exec_server_command_of_matches (m : Codex_clap.matches) =
+  let get id = Codex_clap.get_one m id in
+  let flag id = Codex_clap.get_flag m id in
+  {
+    esc_forward_connect =
+      (if List.mem "forward" m.Codex_clap.command_path then
+         get "connect"
+       else None);
+    esc_listen = get "listen";
+    esc_remote = get "exec_server_remote";
+    esc_remote_transport =
+      (match get "remote_transport" with
+      | Some "direct" -> Direct_transport
+      | _ -> Noise_transport);
+    esc_environment_id = get "environment_id";
+    esc_name = get "name";
+    esc_strict_config = flag "exec_server_strict_config";
+    esc_use_agent_identity_auth = flag "use_agent_identity_auth";
+    esc_registration_bearer_stdin = flag "registration_bearer_stdin";
+    esc_executor_credential_stdin = flag "executor_credential_stdin";
+    esc_chatgpt_token_stdin = flag "chatgpt_token_stdin";
+    esc_chatgpt_account_id = get "chatgpt_account_id";
+    esc_aws_sigv4 = flag "aws_sigv4";
+    esc_aws_profile = get "aws_profile";
+    esc_aws_region = get "aws_region";
+    esc_aws_service =
+      Option.value (get "aws_service") ~default:"execute-api";
+    esc_exit_on_stdin_close = flag "exit_on_stdin_close";
+    esc_concurrent_requests =
+      (match get "request_dispatch_mode" with
+      | Some v -> Option.value (int_of_string_opt v) ~default:32
+      | None -> 32);
+    esc_linux_sandbox_pid_namespace =
+      Option.value (get "linux_sandbox_pid_namespace")
+        ~default:"isolate";
+  }
+
+(* protocol auth::AuthMode + config.rs
+   is_supported_exec_server_remote_auth: ChatGPT-account
+   modes (Chatgpt/ChatgptAuthTokens/PersonalAccessToken)
+   or ApiKey; agent identity is gated separately. *)
+type remote_auth_mode =
+  | Auth_api_key
+  | Auth_chatgpt
+  | Auth_chatgpt_auth_tokens
+  | Auth_personal_access_token
+  | Auth_headers
+  | Auth_agent_identity
+  | Auth_bedrock_api_key
+  | Auth_bedrock_access_keys
+
+let is_supported_remote_auth_mode = function
+  | Auth_api_key | Auth_chatgpt | Auth_chatgpt_auth_tokens
+  | Auth_personal_access_token ->
+      true
+  | Auth_headers | Auth_agent_identity | Auth_bedrock_api_key
+  | Auth_bedrock_access_keys ->
+      false
+
+(* config.rs validate_api_key_remote_host over a full URL
+   (url::Url::parse).  WHATWG host parsing for the shapes
+   a registration URL can take: tab/newline stripping,
+   special-scheme slash leniency, userinfo, percent-decoded
+   lowercased domain, WHATWG IPv4 (decimal/octal/hex
+   parts), bracketed IPv6.  Fail-closed: anything not
+   HTTPS OpenAI domain/subdomain or loopback is rejected
+   with the upstream wording. *)
+let validate_api_key_remote_host_url raw =
+  let restricted =
+    Error
+      "remote exec-server API-key authentication is restricted \
+       to HTTPS openai.com and openai.org hosts and subdomains \
+       or loopback hosts"
+  in
+  let invalid msg =
+    Error ("invalid remote exec-server registration URL: " ^ msg)
+  in
+  (* WHATWG: remove all tab/LF/CR, trim leading/trailing
+     C0-control-or-space *)
+  let stripped =
+    let buf = Buffer.create (String.length raw) in
+    String.iter
+      (fun c ->
+        if c <> '\t' && c <> '\n' && c <> '\r' then
+          Buffer.add_char buf c)
+      raw;
+    Buffer.contents buf
+  in
+  let trim_c0 s =
+    let n = String.length s in
+    let lo = ref 0 and hi = ref (n - 1) in
+    while !lo < n && Char.code s.[!lo] <= 0x20 do
+      incr lo
+    done;
+    while !hi >= !lo && Char.code s.[!hi] <= 0x20 do
+      decr hi
+    done;
+    if !hi < !lo then "" else String.sub s !lo (!hi - !lo + 1)
+  in
+  let url = trim_c0 stripped in
+  let scheme_end =
+    let n = String.length url in
+    let rec go i =
+      if i >= n then None
+      else
+        let c = url.[i] in
+        if c = ':' then if i = 0 then None else Some i
+        else if
+          (c >= 'a' && c <= 'z')
+          || (c >= 'A' && c <= 'Z')
+          || (i > 0
+              && ((c >= '0' && c <= '9') || c = '+' || c = '-'
+                  || c = '.'))
+        then go (i + 1)
+        else None
+    in
+    go 0
+  in
+  match scheme_end with
+  | None -> invalid "relative URL without a base"
+  | Some i ->
+      let scheme =
+        String.lowercase_ascii (String.sub url 0 i)
+      in
+      let rest =
+        String.sub url (i + 1) (String.length url - i - 1)
+      in
+      let special =
+        List.mem scheme [ "http"; "https"; "ws"; "wss"; "ftp"; "file" ]
+      in
+      (* authority present?  Special schemes tolerate
+         missing/backslash slashes; non-special need //.
+         Otherwise the URL has no host (cannot-be-a-base
+         or path-only), which upstream reports as the
+         must-include-a-host error. *)
+      let authority =
+        let strip_slashes s =
+          let n = String.length s in
+          let j = ref 0 in
+          while !j < n && (s.[!j] = '/' || s.[!j] = '\\') do
+            incr j
+          done;
+          String.sub s !j (n - !j)
+        in
+        if special then Some (strip_slashes rest)
+        else if String.length rest >= 2 && String.sub rest 0 2 = "//"
+        then Some (String.sub rest 2 (String.length rest - 2))
+        else None
+      in
+      (match authority with
+      | None ->
+          Error "remote exec-server registration URL must include a host"
+      | Some auth ->
+          let auth =
+            let cut =
+              List.fold_left
+                (fun acc c ->
+                  match String.index_opt auth c with
+                  | Some j -> min acc j
+                  | None -> acc)
+                (String.length auth)
+                (if special then [ '/'; '\\'; '?'; '#' ]
+                 else [ '/'; '?'; '#' ])
+            in
+            String.sub auth 0 cut
+          in
+          (* userinfo: last '@' wins *)
+          let hostport =
+            match String.rindex_opt auth '@' with
+            | Some j ->
+                String.sub auth (j + 1) (String.length auth - j - 1)
+            | None -> auth
+          in
+          let host_str, port_str =
+            if hostport <> "" && hostport.[0] = '[' then
+              match String.index_opt hostport ']' with
+              | Some j ->
+                  let h = String.sub hostport 0 (j + 1) in
+                  let tail =
+                    String.sub hostport (j + 1)
+                      (String.length hostport - j - 1)
+                  in
+                  if tail = "" then (h, None)
+                  else if tail.[0] = ':' then
+                    ( h,
+                      Some
+                        (String.sub tail 1 (String.length tail - 1))
+                    )
+                  else (h, Some "\x00invalid")
+              | None -> (hostport, Some "\x00invalid")
+            else
+              match String.rindex_opt hostport ':' with
+              | Some j ->
+                  ( String.sub hostport 0 j,
+                    Some
+                      (String.sub hostport (j + 1)
+                         (String.length hostport - j - 1)) )
+              | None -> (hostport, None)
+          in
+          let port_ok =
+            match port_str with
+            | None | Some "" -> true
+            | Some p ->
+                String.for_all (fun c -> c >= '0' && c <= '9') p
+                && (match int_of_string_opt p with
+                   | Some n -> n <= 65535
+                   | None -> false)
+          in
+          if not port_ok then invalid "invalid port number"
+          else if host_str = "" then
+            if special && scheme <> "file" then invalid "empty host"
+            else
+              Error
+                "remote exec-server registration URL must include \
+                 a host"
+          else
+            (* classify host: bracketed IPv6, WHATWG IPv4,
+               or domain *)
+            let percent_decode s =
+              let n = String.length s in
+              let buf = Buffer.create n in
+              let hex c =
+                if c >= '0' && c <= '9' then Char.code c - 48
+                else if c >= 'a' && c <= 'f' then Char.code c - 87
+                else if c >= 'A' && c <= 'F' then Char.code c - 55
+                else -1
+              in
+              let rec go i =
+                if i < n then
+                  if
+                    s.[i] = '%' && i + 2 < n
+                    && hex s.[i + 1] >= 0 && hex s.[i + 2] >= 0
+                  then (
+                    Buffer.add_char buf
+                      (Char.chr
+                         ((hex s.[i + 1] * 16) + hex s.[i + 2]));
+                    go (i + 3))
+                  else (
+                    Buffer.add_char buf s.[i];
+                    go (i + 1))
+              in
+              go 0;
+              Buffer.contents buf
+            in
+            (* WHATWG IPv4 number: 0x hex, 0-prefixed octal,
+               else decimal; empty after prefix is 0 *)
+            let ipv4_number part =
+              let n = String.length part in
+              if n = 0 then None
+              else
+                let radix, digits =
+                  if n >= 2 && part.[0] = '0'
+                     && (part.[1] = 'x' || part.[1] = 'X')
+                  then (16, String.sub part 2 (n - 2))
+                  else if n >= 2 && part.[0] = '0' then
+                    (8, String.sub part 1 (n - 1))
+                  else (10, part)
+                in
+                if digits = "" then Some 0L
+                else
+                  let value = ref 0L and ok = ref true in
+                  String.iter
+                    (fun c ->
+                      let d =
+                        if c >= '0' && c <= '9' then Char.code c - 48
+                        else if c >= 'a' && c <= 'f' then
+                          Char.code c - 87
+                        else if c >= 'A' && c <= 'F' then
+                          Char.code c - 55
+                        else -1
+                      in
+                      if d < 0 || d >= radix then ok := false
+                      else if !value <= 0xFFFFFFFFL then
+                        value :=
+                          Int64.add
+                            (Int64.mul !value (Int64.of_int radix))
+                            (Int64.of_int d))
+                    digits;
+                  if !ok then Some !value else None
+            in
+            (* Some (is_loopback) if the host ends in a
+               number (WHATWG ipv4 attempt), None for a
+               plain domain, Error for a failed ipv4 *)
+            let ipv4_attempt host =
+              let parts = String.split_on_char '.' host in
+              let parts =
+                match List.rev parts with
+                | "" :: rest when List.length parts > 1 ->
+                    List.rev rest
+                | _ -> parts
+              in
+              if List.length parts > 4 then
+                match List.rev parts with
+                | last :: _ when ipv4_number last <> None ->
+                    Some (Error "invalid IPv4 address")
+                | _ -> None
+              else
+                match List.rev parts with
+                | [] -> None
+                | last :: _ -> (
+                    match ipv4_number last with
+                    | None -> None
+                    | Some _ ->
+                        let numbers =
+                          List.map ipv4_number parts
+                        in
+                        if List.exists (fun o -> o = None) numbers
+                        then Some (Error "invalid IPv4 address")
+                        else
+                          let nums =
+                            List.map Option.get numbers
+                          in
+                          let head, tail =
+                            match List.rev nums with
+                            | t :: h -> (List.rev h, t)
+                            | [] -> ([], 0L)
+                          in
+                          let tail_limit =
+                            Int64.shift_left 1L
+                              (8 * (5 - List.length nums))
+                          in
+                          if
+                            List.exists (fun v -> v > 255L) head
+                            || tail >= tail_limit
+                          then Some (Error "invalid IPv4 address")
+                          else
+                            let first =
+                              match nums with
+                              | [ only ] ->
+                                  Int64.to_int
+                                    (Int64.shift_right_logical only 24)
+                              | f :: _ -> Int64.to_int f
+                              | [] -> 0
+                            in
+                            Some (Ok (first = 127)))
+            in
+            let classify =
+              if host_str.[0] = '[' then
+                let inside =
+                  String.sub host_str 1 (String.length host_str - 2)
+                in
+                if socket_addr_valid ("[" ^ inside ^ "]:80") then
+                  (* loopback iff ::1 in any spelling *)
+                  let norm =
+                    String.lowercase_ascii inside
+                  in
+                  let is_one =
+                    norm = "::1" || norm = "0:0:0:0:0:0:0:1"
+                    || norm = "0:0:0:0:0:0:0:0001"
+                    || norm = "::0.0.0.1"
+                    || norm = "0:0:0:0:0:0:0.0.0.1"
+                  in
+                  Ok (`Loopback is_one)
+                else Error "invalid IPv6 address"
+              else
+                let decoded = percent_decode host_str in
+                (* forbidden domain codepoints fail closed *)
+                let forbidden =
+                  String.exists
+                    (fun c ->
+                      Char.code c <= 0x20 || Char.code c = 0x7f
+                      || List.mem c
+                           [ '#'; '%'; '/'; ':'; '<'; '>'; '?'; '@';
+                             '['; '\\'; ']'; '^'; '|' ])
+                    decoded
+                in
+                if forbidden then Error "invalid domain character"
+                else
+                  let host = String.lowercase_ascii decoded in
+                  match ipv4_attempt host with
+                  | Some (Ok loop) -> Ok (`Loopback loop)
+                  | Some (Error msg) -> Error msg
+                  | None -> Ok (`Domain host)
+            in
+            (match classify with
+            | Error msg -> invalid msg
+            | Ok kind ->
+                let is_loopback, is_openai =
+                  match kind with
+                  | `Loopback b -> (b, false)
+                  | `Domain host ->
+                      ( host = "localhost",
+                        List.exists
+                          (fun domain ->
+                            host = domain
+                            || String.ends_with
+                                 ~suffix:("." ^ domain) host)
+                          [ "openai.com"; "openai.org" ] )
+                in
+                let allowed =
+                  match scheme with
+                  | "https" -> is_loopback || is_openai
+                  | "http" -> is_loopback
+                  | _ -> false
+                in
+                if allowed then Ok () else restricted))
+
+(* config.rs chatgpt_auth_from_line + login
+   parse_chatgpt_jwt_claims (payload-only decode; the
+   upstream split takes the first three segments and
+   ignores any tail). *)
+type chatgpt_stdin_auth = {
+  csa_token : string;
+  csa_account_id : string;
+  csa_plan_override : string option;
+}
+
+let chatgpt_jwt_account_claim token =
+  let opt_string_field fields name =
+    match jwt_field fields name with
+    | `Absent -> Ok None
+    | `Duplicate -> Error ()
+    | `Present Jwt_json.Json_null -> Ok None
+    | `Present (Jwt_json.Json_string s) -> Ok (Some s)
+    | `Present _ -> Error ()
+  in
+  match String.split_on_char '.' token with
+  | header :: payload :: signature :: _rest
+    when header <> "" && payload <> "" && signature <> "" -> (
+      match base64url_decode_nopad payload with
+      | None -> Error ()
+      | Some raw -> (
+          match jwt_json_object raw with
+          | None -> Error ()
+          | Some fields -> (
+              (* IdClaims serde shape: known fields typed,
+                 duplicates rejected, unknowns ignored *)
+              let email = opt_string_field fields "email" in
+              let profile =
+                match
+                  jwt_field fields "https://api.openai.com/profile"
+                with
+                | `Absent -> Ok ()
+                | `Duplicate -> Error ()
+                | `Present Jwt_json.Json_null -> Ok ()
+                | `Present (Jwt_json.Json_object pf) -> (
+                    match opt_string_field pf "email" with
+                    | Ok _ -> Ok ()
+                    | Error () -> Error ())
+                | `Present _ -> Error ()
+              in
+              let auth =
+                match
+                  jwt_field fields "https://api.openai.com/auth"
+                with
+                | `Absent -> Ok None
+                | `Duplicate -> Error ()
+                | `Present Jwt_json.Json_null -> Ok None
+                | `Present (Jwt_json.Json_object af) ->
+                    let plan = opt_string_field af "chatgpt_plan_type" in
+                    let user = opt_string_field af "chatgpt_user_id" in
+                    let user2 = opt_string_field af "user_id" in
+                    let account =
+                      opt_string_field af "chatgpt_account_id"
+                    in
+                    let fedramp =
+                      match
+                        jwt_field af "chatgpt_account_is_fedramp"
+                      with
+                      | `Absent -> Ok ()
+                      | `Duplicate -> Error ()
+                      | `Present (Jwt_json.Json_bool _) -> Ok ()
+                      | `Present _ -> Error ()
+                    in
+                    (match (plan, user, user2, account, fedramp) with
+                    | Ok _, Ok _, Ok _, Ok account_id, Ok () ->
+                        Ok account_id
+                    | _ -> Error ())
+                | `Present _ -> Error ()
+              in
+              match (email, profile, auth) with
+              | Ok _, Ok (), Ok account_id -> Ok account_id
+              | _ -> Error ())))
+  | _ -> Error ()
+
+let chatgpt_auth_from_line line account_id =
+  let graphic s =
+    s <> ""
+    && String.for_all
+         (fun c -> Char.code c >= 0x21 && Char.code c <= 0x7e)
+         s
+  in
+  let n = String.length line in
+  if n = 0 || line.[n - 1] <> '\n' then
+    Error
+      "expected a bounded, newline-terminated ChatGPT access token"
+  else
+    let token = String.sub line 0 (n - 1) in
+    let token =
+      let m = String.length token in
+      if m > 0 && token.[m - 1] = '\r' then
+        String.sub token 0 (m - 1)
+      else token
+    in
+    if not (graphic token) then
+      Error "invalid ChatGPT access token"
+    else
+      match chatgpt_jwt_account_claim token with
+      | Error () -> Error "invalid ChatGPT access token"
+      | Ok claimed_id -> (
+          match (account_id, claimed_id) with
+          | Some id, Some claim when id <> claim ->
+              Error "--chatgpt-account-id does not match the token"
+          | _ ->
+              let plan_override =
+                if claimed_id = None then Some "unknown" else None
+              in
+              (match
+                 match account_id with
+                 | Some _ as a -> a
+                 | None -> claimed_id
+               with
+              | None ->
+                  Error
+                    "token has no ChatGPT account ID; supply \
+                     --chatgpt-account-id"
+              | Some account ->
+                  if not (graphic account) then
+                    Error "invalid ChatGPT account ID"
+                  else
+                    Ok
+                      {
+                        csa_token = token;
+                        csa_account_id = account;
+                        csa_plan_override = plan_override;
+                      }))
+
+(* config.rs executor_plugin_config gate order over
+   classified config inputs (config load / runtime setup
+   bodies are other tracks'): a project layer forces a
+   rebuild without project context (failure disables
+   reconcile, never downgrades); then plugins-enabled
+   and managed config-server application gate; then
+   runtime auth setup (an unusable installation_id
+   disables reconcile for both assertion modes). *)
+type executor_reconcile_inputs = {
+  eri_has_project_layer : bool;
+  eri_account_config_load_ok : bool;
+  eri_plugins_enabled : bool;
+  eri_config_server_applied_ok : bool;
+  eri_runtime_setup_ok : bool;
+}
+
+let executor_plugin_config_enabled inputs =
+  if inputs.eri_has_project_layer
+     && not inputs.eri_account_config_load_ok
+  then false
+  else if
+    (not inputs.eri_plugins_enabled)
+    || not inputs.eri_config_server_applied_ok
+  then false
+  else inputs.eri_runtime_setup_ok
+
+(* Startup plugins value sees the trusted project layer
+   (cli override wins); the executor rebuild drops the
+   project layer (cli override still wins, else home). *)
+let reconcile_plugins_enabled ~home ~project ~cli_override
+    ~executor =
+  match cli_override with
+  | Some v -> v
+  | None -> if executor then home else project
+
 (* exec_server_credential.rs *)
 let credential_max_frame_bytes = 16 * 1024
 let credential_initial_timeout_secs = 30

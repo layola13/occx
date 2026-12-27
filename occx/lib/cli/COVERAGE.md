@@ -12774,3 +12774,83 @@ _build-ut20-cli + TMPDIR=~/workspace/.tmp-cache/ut20-cli;
 first run had the known pid_tracker bash-subshell race
 under 8-track load, rerun green, unrelated).  ococ
 overlap: none found.  New-write share: 100%.
+
+## Unit-test surface expansion round 21: exec-server-cli config + args (2026-12-27)
+
+Cli denominator 447 re-verified closed (447/447, remaining
+0, round 14), adjacent utils/cli 28/28 (round 15),
+websocket-auth 14/14 (round 18) and execpolicy 38/38
+(rounds 19-20), separate calibers, never mixed, no
+cross-track sum.  This round opens the next adjacent
+series the 447 never counted: exec-server-cli unit tests
+(flattened into the cli spec, previously only assertion-
+transcribed).  Adjacent denominator 38 (config_tests.rs
+9, exec_server_args_tests.rs 11, exec_server_auth_tests.rs
+12, exec_server_credential_tests.rs 5,
+exec_server_telemetry_tests.rs 1).  Pinned before: 0
+executable.  This round pins +20 executably in
+codex_cli_unit_exec_server_config_args_probes (resident in
+selftest, 109 cases with negative neighbours): reconcile
+ignores trusted project settings (startup vs executor
+plugins value, cli override wins both), runtime setup
+required for both assertion modes, waits for required
+managed configuration, remote auth accepts api-key (and
+ChatGPT modes incl. personal access token, rejects agent
+identity/headers/bedrock), api-key host accepts HTTPS
+OpenAI domains and HTTP loopback, rejects HTTP OpenAI
+domain and suffix spoof with exact wording, stdin ChatGPT
+account must match token claim, defaults preserve local
+and noise modes, remote forwarder skips cloud config,
+direct AWS options, executor credential options, missing/
+conflicting remote options ErrorKind table, transport/AWS
+options require registration arguments, sigv4 does not
+enable AWS auth for noise, direct forwarding rejected,
+forward parses shared remote options, standalone help
+exact snapshot (width 80, env values hidden, trim-end),
+inbound Noise requires registered Noise transport.
+Neighbours: reconcile rebuild-failure/managed/plugins
+gates, host case/userinfo-spoof/trailing-dot/WHATWG IPv4
+loopback spellings/IPv6 loopback/invalid URL-port-IPv4
+wording, stdin CRLF/no-claim unknown plan/empty/space/
+two-segment/fourth-segment-ignored/non-string and
+duplicate claims/account graphic checks, cloud-config
+load matrix, direct-without-sigv4 and registration+
+credential validate rechecks, clap global-before-forward
+quirk (parent matcher does not satisfy forward requires),
+standalone -c flatten, remote listen hostname/IPv6/stdio/
+forward arms, socket-addr leading-zero/scope/range.
+Cumulative adjacent pinned: 20 of 38; remaining 18
+(auth 12, credential 5, telemetry 1).  Lion classes: A
+pure parse/validate/host/JWT semantics; B reconcile
+gates over classified config/runtime inputs (config load
+and runtime setup bodies are other tracks'); C/D none.
+Skip count: 0, zero silent skips.  Registered residuals,
+not hidden: URL IDNA/UTS-46 mapping is not modelled, so
+a Unicode host that upstream maps onto an OpenAI domain
+is rejected here (fail-closed); IPv6 loopback spellings
+are enumerated rather than fully canonicalised.
+Deviations found and fixed (fail-open first): (1) no
+validate_remote_transport / should_load_cloud_config /
+chatgpt_auth_from_line / executor_plugin_config bodies
+existed -- wording tables only, so a wired caller had no
+sigv4/direct pairing, forward, remote-listen, cloud-
+config, stdin account-match or reconcile gate at all;
+production now carries them 1:1 in
+codex_cli_websocket_tunnel_auth with the typed
+exec_server_command view of parsed matches.  (2)
+validate_api_key_remote_host took pre-classified
+scheme/host only; the full-URL form now parses WHATWG
+host shapes fail-closed (userinfo and suffix spoofs,
+trailing-dot domains and non-OpenAI HTTPS hosts
+rejected, loopback spellings accepted).  (3) No
+standalone ExecServerCli spec existed (only the
+`codex exec-server` arm); spec now carries
+standalone_exec_server_command (flattened -c/--config +
+command, version flag, forward bin path).  (4)
+--concurrent-requests default 32 was missing from the
+spec.  (5) registration-bearer help carried an extra
+word vs upstream.  (6) clap render_help gained
+hide_env_values (upstream snapshot mutation).  selftest
+3,630 checks, 0 failures (dune -j 2, isolated build dir
+_build-ut21-cli + TMPDIR=~/workspace/.tmp-cache/ut21-cli).
+ococ overlap: none found.  New-write share: 100%.
