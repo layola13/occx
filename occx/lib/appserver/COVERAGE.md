@@ -10006,3 +10006,73 @@ one unrelated sigterm check flaked once and passed on rerun);
   frozen run showed the 6 frozen failures plus the known
   update-loop socket flake, which passed on the post-fix
   run).
+
+## Unit-test transcription round 22 (permissions profile gate arms)
+
+- Blocked-arm re-audit: the 14 blocked census entries were
+  re-checked in the verdict registry (14 Blocked verdicts,
+  13 windows / 1 macOS native arms) against upstream cfg
+  provenance on this Linux host.  All 14 stay blocked, none
+  fake-converted; re-scan each arm on a native
+  windows/macOS host, convert only then.
+- Transcribed semantic-1:1 from upstream
+  app-server/src/request_processors/turn_processor.rs
+  (build_thread_settings_overrides: permissions/sandboxPolicy
+  conflict, sandboxPolicy try_to_core, then
+  load_permission_config_for_thread with the requested
+  profile as default_permissions),
+  request_processors/config_errors.rs (config_load_error
+  invalid_request "failed to load configuration: {err}"),
+  config_manager.rs (load_permission_config_for_thread),
+  request_processors/thread_processor.rs (resume conflict
+  before the running probe, running resume ignores the
+  permissions override with a mismatch warning, cold/history
+  resume and fork load config with the profile after
+  roots/boundary guards and before load/create) and
+  config/src/permissions_toml.rs profile error wording,
+  into
+  `codex_appserver_unit_permissions_profile_gate_semantics.ml`.
+  Lion four-class: pure semantic = gate decision and
+  profile-config source selection (params.config
+  [permissions] honored on resume/fork only); mock IO =
+  in-process dispatch probes (turn/start, fork,
+  running/cold/history resume, sticky/sandbox/store side
+  effects); blocked = live model execution, managed
+  allowed-profile narrowing, cloud config-bundle error
+  data, websocket/unix approval channels (still
+  explicit-reject, not wired) and the 14 native census
+  arms; implementation detail = running-resume mismatch
+  warning text and profile inner grants behind the legacy
+  sandbox projection.  ococ overlap: none, registered.
+- Frozen first: 11 new checks, 5 passed pre-fix (blocked
+  registry, pure gate arms, valid turn narrowing, valid
+  fork, running-resume ignore), 6 production failures
+  clustered fail-open (plus the known update-loop socket
+  flake): turn/start with an unknown permissions profile
+  executed under the previous danger-full-access sandbox
+  and landed approval/cwd stickies, thread/fork silently
+  inherited the source sandbox and created the fork, cold
+  thread/resume loaded under the old sandbox with
+  approval/cwd landed (so the follow-up valid resume was
+  then ignored as running), and history resume swallowed
+  the config-load error into read-only defaults and
+  created+persisted a thread.  Fixed fail-closed: the
+  gate runs in handle_turn_start_decoded after conflict
+  and sandboxPolicy try_to_core, in the resume candidate
+  chain after the roots guards for cold arms only
+  (running keeps the ignore arm), in the history arm by
+  propagating resolve_thread_defaults errors before
+  creation/persistence, and in thread/fork after
+  source/boundary/roots guards before creation; cold
+  resume/fork application resolves through the same
+  merged profile config as the gate.  thread/start and
+  thread/settings/update already rejected through the
+  same resolver and stay pinned.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, 0 conversions;
+  registration 421 + 3,419 = 3,840).
+- Selftest: 1812 checks, 0 failures (dune -j 2,
+  TMPDIR/build-dir under ~/workspace/.tmp-cache/ut22-appserver;
+  frozen run showed the 6 frozen failures plus the known
+  update-loop socket flake, which passed on the post-fix
+  run).

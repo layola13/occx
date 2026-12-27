@@ -42,6 +42,8 @@ module List_cursor_wiring =
   Codex_appserver_unit_list_cursor_value_semantics
 module Turn_roots_wiring =
   Codex_appserver_unit_turn_roots_override_semantics
+module Permissions_profile_wiring =
+  Codex_appserver_unit_permissions_profile_gate_semantics
 
 type config = {
   codex_home : string;
@@ -1439,6 +1441,28 @@ let handle_thread_resume_inner session id params =
                        (Codex_appserver_unit_thread_resume_decode_semantics
                         .roots_gate_error raw)
                        ~default:"")
+                else if
+                  (* config load for the fresh thread (unit
+                     round 22): an unresolvable permissions
+                     profile (or other defaults error) rejects
+                     before creation/persistence instead of
+                     being swallowed into read-only defaults *)
+                  match
+                    resolve_thread_defaults session raw
+                      (Option.value p.P.cwd
+                         ~default:session.config.cwd)
+                  with
+                  | Error _ -> true
+                  | Ok _ -> false
+                then
+                  Error
+                    (match
+                       resolve_thread_defaults session raw
+                         (Option.value p.P.cwd
+                            ~default:session.config.cwd)
+                     with
+                    | Error message -> message
+                    | Ok _ -> "")
                 else
                   (* InitialHistory::Forked: history instantiates a
                      fresh thread and ignores thread_id.  Turn
@@ -1790,6 +1814,37 @@ let handle_thread_resume_inner session id params =
                         candidate))
         | other -> other
       in
+      (* unit round 22: a cold resume loads config with
+         default_permissions = permissions (after the roots
+         guards, config_load_error wording); an unresolvable
+         profile rejects before the thread is loaded or
+         approval/cwd/sandbox overrides land.  A running
+         resume ignores the override under its live snapshot
+         (collect_resume_override_mismatches); the history
+         arm already propagated its config-load error
+         before creation above. *)
+      let candidate =
+        match candidate with
+        | Ok (thread, _, history_instantiated, _)
+          when (not history_instantiated)
+               && Permissions_profile_wiring
+                  .resume_permissions_arm
+                    ~running:thread.Store.loaded
+                    ~history_instantiated
+                  = Permissions_profile_wiring.Resume_loads_config
+               && Permissions_profile_wiring
+                  .permissions_gate_error
+                    ~honor_config_override:true
+                    ~user_config:(user_config_json session) raw
+                  <> None ->
+            Error
+              (Option.value
+                 (Permissions_profile_wiring.permissions_gate_error
+                    ~honor_config_override:true
+                    ~user_config:(user_config_json session) raw)
+                 ~default:"")
+        | other -> other
+      in
       match candidate with
       | Error message ->
           let list_turns_marker = "\x00list-turns\x00" in
@@ -1872,7 +1927,12 @@ let handle_thread_resume_inner session id params =
                 | Some profile -> (
                     match
                       Store.resolve_permission_profile
-                        (user_config_json session) profile
+                        (Permissions_profile_wiring
+                         .profile_config_of_params
+                           ~honor_config_override:true
+                           ~user_config:(user_config_json session)
+                           raw)
+                        profile
                     with
                     | Ok (sandbox, active) ->
                         thread.Store.sandbox_policy <- sandbox;
@@ -2530,6 +2590,34 @@ let handle_turn_start_decoded session id params =
                     (match params with
                     | Some json ->
                         Settings_value_wiring.sandbox_policy_gate_error
+                          json
+                    | None -> None)
+                    ~default:""));
+          ]
+      | Some _thread
+        when (match params with
+              | Some json ->
+                  Permissions_profile_wiring
+                  .permissions_gate_error
+                    ~honor_config_override:false
+                    ~user_config:(user_config_json session) json
+                  <> None
+              | None -> false) ->
+          (* build_thread_settings_overrides profile load
+             (unit round 22): an unresolvable permissions
+             profile rejects via config_load_error before
+             sticky overrides land or the turn executes
+             under the previous sandbox *)
+          [
+            respond_error id
+              (R.invalid_request
+                 (Option.value
+                    (match params with
+                    | Some json ->
+                        Permissions_profile_wiring
+                        .permissions_gate_error
+                          ~honor_config_override:false
+                          ~user_config:(user_config_json session)
                           json
                     | None -> None)
                     ~default:""));

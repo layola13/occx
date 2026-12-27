@@ -40860,6 +40860,273 @@ for line in sys.stdin:
    | None ->
        check "turn/start home-relative root expands to home" false);
 
+  (* unit round 22: named permissions-profile resolution
+     fail-closed on turn/start, cold/history thread/resume
+     and thread/fork (unknown profile never executes or
+     persists under the previous wider sandbox; running
+     resume keeps the upstream ignore arm). *)
+  let module PP =
+    Codex_appserver
+    .Codex_appserver_unit_permissions_profile_gate_semantics
+  in
+  check
+    "unit permissions-profile blocked registry unchanged 14 = 13 \
+     windows + 1 macos"
+    (PP.blocked_count = 14 && PP.blocked_windows_count = 13
+     && PP.blocked_macos_count = 1
+     && PP.blocked_converted_this_round = 0
+     && List.length PP.transcribed_modules = 5);
+  check "unit permissions-profile gate decision pure arms"
+    (PP.permissions_gate_error ~honor_config_override:false
+       ~user_config:(J.Object []) (parse_exn {|{}|})
+     = None
+     && PP.permissions_gate_error ~honor_config_override:false
+          ~user_config:(J.Object [])
+          (parse_exn {|{"permissions":null}|})
+        = None
+     && PP.permissions_gate_error ~honor_config_override:false
+          ~user_config:(J.Object [])
+          (parse_exn {|{"permissions":":read-only"}|})
+        = None
+     && PP.permissions_gate_error ~honor_config_override:false
+          ~user_config:(J.Object [])
+          (parse_exn {|{"permissions":":bogus22"}|})
+        = Some
+            "failed to load configuration: default_permissions \
+             refers to unknown built-in profile `:bogus22`"
+     && PP.permissions_gate_error ~honor_config_override:false
+          ~user_config:
+            (parse_exn
+               {|{"permissions":{"dev":{"extends":":read-only"}}}|})
+          (parse_exn {|{"permissions":"dev"}|})
+        = None
+     && PP.permissions_gate_error ~honor_config_override:true
+          ~user_config:(J.Object [])
+          (parse_exn
+             {|{"permissions":"audit","config":{"permissions":{"audit":{"extends":":read-only"}}}}|})
+        = None
+     && PP.permissions_gate_error ~honor_config_override:false
+          ~user_config:(J.Object [])
+          (parse_exn
+             {|{"permissions":"audit","config":{"permissions":{"audit":{"extends":":read-only"}}}}|})
+        <> None
+     && PP.resume_permissions_arm ~running:true
+          ~history_instantiated:false
+        = PP.Resume_running_ignores
+     && PP.resume_permissions_arm ~running:false
+          ~history_instantiated:false
+        = PP.Resume_loads_config
+     && PP.resume_permissions_arm ~running:true
+          ~history_instantiated:true
+        = PP.Resume_loads_config);
+  let home_pp = Filename.concat test_home "permissions22-home" in
+  (try Unix.mkdir home_pp 0o755 with Unix.Unix_error _ -> ());
+  let session_pp =
+    S.create_session { test_config with codex_home = home_pp }
+  in
+  session_pp.S.store.Store.core <- S.mock_core_hook ();
+  ignore
+    (feed session_pp
+       {|{"id":1,"method":"initialize","params":{"clientInfo":{"name":"selftest-pp","version":"0.1"},"capabilities":{"experimentalApi":true}}}|});
+  ignore (feed session_pp {|{"method":"initialized"}|});
+  let any_pp needle lines =
+    List.exists
+      (fun line ->
+        let lh = String.length line and ln = String.length needle in
+        let rec go i =
+          i + ln <= lh && (String.sub line i ln = needle || go (i + 1))
+        in
+        ln = 0 || go 0)
+      lines
+  in
+  let tid_of_pp lines =
+    List.fold_left
+      (fun found line ->
+        match found with
+        | Some _ -> found
+        | None -> (
+            match J.parse line with
+            | Ok json -> (
+                match J.find "result" json with
+                | Some result -> (
+                    match J.find "thread" result with
+                    | Some thread -> J.string_field "id" thread
+                    | None -> None)
+                | None -> None)
+            | Error _ -> None))
+      None lines
+    |> Option.value ~default:""
+  in
+  let started_pp =
+    feed session_pp
+      {|{"id":2,"method":"thread/start","params":{"cwd":"/tmp","approvalPolicy":"untrusted","sandbox":"danger-full-access"}}|}
+  in
+  let tid_pp = tid_of_pp started_pp in
+  let thread_pp () =
+    Hashtbl.find session_pp.S.store.Store.threads tid_pp
+  in
+  let sandbox_type_pp () =
+    J.string_field "type" (thread_pp ()).Store.sandbox_policy
+  in
+  let rpc_pp id method_ params =
+    feed session_pp
+      (Printf.sprintf {|{"id":%d,"method":"%s","params":%s}|} id
+         method_ params)
+  in
+  let bad_turn_pp =
+    rpc_pp 10 "turn/start"
+      (Printf.sprintf
+         {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"permissions":":bogus22","approvalPolicy":"never","cwd":"/var"}|}
+         tid_pp)
+  in
+  check
+    "negative probe turn/start unknown permissions profile rejects, \
+     no turn or sticky change under wider sandbox"
+    (tid_pp <> ""
+     && sandbox_type_pp () = Some "dangerFullAccess"
+     && any_pp
+          "failed to load configuration: default_permissions refers \
+           to unknown built-in profile `:bogus22`"
+          bad_turn_pp
+     && not (any_pp {|"method":"turn/started"|} bad_turn_pp)
+     && (thread_pp ()).Store.turns = []
+     && (thread_pp ()).Store.cwd = "/tmp"
+     && (thread_pp ()).Store.approval_policy = J.String "untrusted");
+  let conflict_pp =
+    rpc_pp 11 "turn/start"
+      (Printf.sprintf
+         {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"permissions":":bogus22","sandboxPolicy":{"type":"readOnly"}}|}
+         tid_pp)
+  in
+  let unknown_thread_pp =
+    rpc_pp 12 "turn/start"
+      {|{"threadId":"00000000-0000-4000-8000-000000000000","input":[{"type":"text","text":"hi"}],"permissions":":bogus22"}|}
+  in
+  let tool_output_pp =
+    rpc_pp 13 "turn/start"
+      (Printf.sprintf
+         {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"toolOutput":{"name":"x","output":"y"},"permissions":":bogus22"}|}
+         tid_pp)
+  in
+  check
+    "negative probe turn/start profile guard order: conflict, \
+     thread load and toolOutput precede profile resolution"
+    (any_pp "`permissions` cannot be combined with `sandboxPolicy`"
+       conflict_pp
+     && not (any_pp "failed to load configuration" conflict_pp)
+     && any_pp "thread not found" unknown_thread_pp
+     && not (any_pp "failed to load configuration" unknown_thread_pp)
+     && any_pp "`toolOutput` cannot be combined" tool_output_pp
+     && not (any_pp "failed to load configuration" tool_output_pp)
+     && (thread_pp ()).Store.turns = []);
+  let narrowed_pp =
+    rpc_pp 14 "turn/start"
+      (Printf.sprintf
+         {|{"threadId":"%s","input":[{"type":"text","text":"hi"}],"permissions":":read-only"}|}
+         tid_pp)
+  in
+  check "turn/start valid permissions profile narrows sticky sandbox"
+    (any_pp {|"method":"turn/started"|} narrowed_pp
+     && sandbox_type_pp () = Some "readOnly"
+     && J.string_field "id"
+          (thread_pp ()).Store.active_permission_profile
+        = Some ":read-only");
+  let order_before_fork_pp =
+    List.length session_pp.S.store.Store.order
+  in
+  let bad_fork_pp =
+    rpc_pp 15 "thread/fork"
+      (Printf.sprintf
+         {|{"threadId":"%s","permissions":":bogus22","approvalPolicy":"never"}|}
+         tid_pp)
+  in
+  check
+    "negative probe thread/fork unknown permissions profile \
+     rejects, no fork created or inherited"
+    (any_pp
+       "failed to load configuration: default_permissions refers \
+        to unknown built-in profile `:bogus22`"
+       bad_fork_pp
+     && not (any_pp {|"result"|} bad_fork_pp)
+     && List.length session_pp.S.store.Store.order
+        = order_before_fork_pp);
+  let good_fork_pp =
+    rpc_pp 16 "thread/fork"
+      (Printf.sprintf
+         {|{"threadId":"%s","permissions":":workspace"}|} tid_pp)
+  in
+  check "thread/fork valid permissions profile lands on fork"
+    (tid_of_pp good_fork_pp <> ""
+     && tid_of_pp good_fork_pp <> tid_pp
+     && any_pp {|"type":"workspaceWrite"|} good_fork_pp
+     && any_pp {|"id":":workspace"|} good_fork_pp);
+  let running_resume_pp =
+    rpc_pp 17 "thread/resume"
+      (Printf.sprintf
+         {|{"threadId":"%s","permissions":":bogus22","excludeTurns":true}|}
+         tid_pp)
+  in
+  check
+    "thread/resume running ignores permissions override under \
+     live snapshot"
+    (any_pp {|"result"|} running_resume_pp
+     && not (any_pp "failed to load configuration" running_resume_pp)
+     && sandbox_type_pp () = Some "readOnly");
+  ignore
+    (rpc_pp 18 "thread/archive"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_pp));
+  ignore
+    (rpc_pp 19 "thread/unarchive"
+       (Printf.sprintf {|{"threadId":"%s"}|} tid_pp));
+  let bad_cold_pp =
+    rpc_pp 20 "thread/resume"
+      (Printf.sprintf
+         {|{"threadId":"%s","permissions":":bogus22","approvalPolicy":"never","cwd":"/var","excludeTurns":true}|}
+         tid_pp)
+  in
+  check
+    "negative probe cold thread/resume unknown permissions \
+     profile rejects, stays unloaded, overrides do not land"
+    (any_pp
+       "failed to load configuration: default_permissions refers \
+        to unknown built-in profile `:bogus22`"
+       bad_cold_pp
+     && not (any_pp {|"result"|} bad_cold_pp)
+     && not (thread_pp ()).Store.loaded
+     && (thread_pp ()).Store.cwd = "/tmp"
+     && (thread_pp ()).Store.approval_policy <> J.String "never"
+     && sandbox_type_pp () = Some "readOnly");
+  let good_cold_pp =
+    rpc_pp 21 "thread/resume"
+      (Printf.sprintf
+         {|{"threadId":"%s","permissions":":workspace","excludeTurns":true}|}
+         tid_pp)
+  in
+  check "cold thread/resume valid permissions profile lands"
+    (any_pp {|"result"|} good_cold_pp
+     && (thread_pp ()).Store.loaded
+     && sandbox_type_pp () = Some "workspaceWrite"
+     && J.string_field "id"
+          (thread_pp ()).Store.active_permission_profile
+        = Some ":workspace");
+  let order_before_history_pp =
+    List.length session_pp.S.store.Store.order
+  in
+  let bad_history_pp =
+    rpc_pp 22 "thread/resume"
+      {|{"threadId":"11111111-2222-4333-8444-555555555555","history":[{"type":"message","role":"user","content":[{"type":"input_text","text":"hi"}]}],"permissions":":bogus22"}|}
+  in
+  check
+    "negative probe history thread/resume unknown permissions \
+     profile rejects, no thread created or persisted"
+    (any_pp
+       "failed to load configuration: default_permissions refers \
+        to unknown built-in profile `:bogus22`"
+       bad_history_pp
+     && not (any_pp {|"result"|} bad_history_pp)
+     && List.length session_pp.S.store.Store.order
+        = order_before_history_pp);
+
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

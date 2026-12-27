@@ -82,6 +82,8 @@ module Review_target_wiring =
   Codex_appserver_unit_review_target_semantics
 module Fork_boundary_wiring =
   Codex_appserver_unit_thread_fork_boundary_semantics
+module Permissions_profile_wiring =
+  Codex_appserver_unit_permissions_profile_gate_semantics
 module Command_policy_wiring =
   Codex_appserver_unit_command_exec_policy_semantics
 module List_cursor_wiring =
@@ -3470,6 +3472,22 @@ let dispatch ctx id wire raw_params =
                  (Resume_decode_wiring.roots_gate_error params)
                  ~default:"")
           else if
+            (* config load before fork creation (unit round
+               22): an unresolvable permissions profile
+               rejects via config_load_error instead of
+               silently inheriting the source sandbox *)
+            Permissions_profile_wiring.permissions_gate_error
+              ~honor_config_override:true
+              ~user_config:(user_config_json ctx) params
+            <> None
+          then
+            invalid id
+              (Option.value
+                 (Permissions_profile_wiring.permissions_gate_error
+                    ~honor_config_override:true
+                    ~user_config:(user_config_json ctx) params)
+                 ~default:"")
+          else if
             (* turn boundary resolves before the fork is
                created (truncate_rollout_after/before_turn_id):
                an unknown or in-progress boundary rejects
@@ -3537,7 +3555,12 @@ let dispatch ctx id wire raw_params =
                     | Some profile -> (
                         match
                           Store.resolve_permission_profile
-                            (user_config_json ctx) profile
+                            (Permissions_profile_wiring
+                             .profile_config_of_params
+                               ~honor_config_override:true
+                               ~user_config:(user_config_json ctx)
+                               params)
+                            profile
                         with
                         | Ok (sandbox, _) -> sandbox
                         | Error _ -> thread.Store.sandbox_policy)
@@ -3550,7 +3573,12 @@ let dispatch ctx id wire raw_params =
                     | Some profile -> (
                         match
                           Store.resolve_permission_profile
-                            (user_config_json ctx) profile
+                            (Permissions_profile_wiring
+                             .profile_config_of_params
+                               ~honor_config_override:true
+                               ~user_config:(user_config_json ctx)
+                               params)
+                            profile
                         with
                         | Ok (_, active) -> active
                         | Error _ ->
