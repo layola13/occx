@@ -5425,4 +5425,11 @@ let () =
     Codex_unit_test_list_picker_selection_checks.all_pins;
   check "unit test verdicts list picker selection registry"
     Codex_unit_test_verdicts.list_picker_selection_registry_pin;
+  check "unit top level text census registry"
+    Codex_unit_test_top_level_text_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit top level text " ^ name) ok)
+    Codex_unit_test_top_level_text_checks.all_pins;
+  check "unit test verdicts top level text registry"
+    Codex_unit_test_verdicts.top_level_text_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

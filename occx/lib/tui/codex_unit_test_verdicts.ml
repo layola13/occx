@@ -2204,3 +2204,82 @@ let list_picker_selection_registry_pin =
   && list_picker_selection_blocked_tests = 0
   && registered_total_after_list_picker_selection = 2_166
   && residual_after_list_picker_selection = 5_241
+
+(* ---- tui support round F: top-level text
+   (protocol line supporting tui, 2026-12-27) ----
+   Census chunk = wrapping remaining 37 (47 minus 10
+   counted in the first unit-test pass) + mention_codec
+   21 + table_detect remaining 18 (30 minus 12 counted
+   in the first pass) + text_formatting 18 = 94,
+   classified in
+   codex_unit_test_top_level_text_census: pure semantic
+   94, mock IO 0, snapshot golden 0, platform blocked 0
+   (windows-path case is a data branch, Linux arm runs).
+   Dual caliber: A+B semantic pins 94 and D snapshot
+   entries 0 reported separately, never mixed.
+   Census alone does not reduce the residual.
+   Executable pins: 94 in
+   codex_unit_test_top_level_text_checks, fail-open
+   first: malformed mention links rejected, saved links
+   in code stay literal, @-tokens never steal a later
+   tool binding, invalid URL ports rejected, borrowed
+   slices from another allocation rejected,
+   mismatched/nested fence markers never close a fence,
+   invalid JSON -> None.  Registered executable
+   2,078 -> 2,172 (mapped 94, blocked 0), residual
+   5,329 -> 5,235; no cross-track sums.  New production
+   state codex_top_level_text_state (borrowed-slice
+   identity, custom word splitter) over reused wrapping,
+   mention codec, table fence and precision text bodies.
+   True differences caught in reused production code:
+   Codex_wrapping_url_surface.borrowed_slice_range
+   searched by content and would accept a verbatim copy
+   from another allocation where upstream pointer
+   identity rejects it; compound graphemes (ZWJ chains,
+   skin tones, halfwidth sound marks) were split; CRLF
+   line-ending mode was ignored; and adaptive mixed
+   URL/non-URL packing did not terminate when a non-URL
+   word needed splitting or leading spaces were
+   present.  The identity model and grapheme-correct
+   packing in the new state file restore upstream
+   semantics, assertions not weakened.  ococ overlap
+   registered only. *)
+
+let top_level_text_clusters =
+  [ { upstream_file = "src/wrapping.rs"; upstream_tests = 37;
+      verdict = True_diff_fixed;
+      occx_check = "unit top level text";
+      note = "borrowed slice identity; custom splitter" };
+    { upstream_file = "src/mention_codec.rs";
+      upstream_tests = 21; verdict = Consistent;
+      occx_check = "unit top level text";
+      note = "malformed/code-literal links never bind" };
+    { upstream_file = "src/table_detect.rs";
+      upstream_tests = 18; verdict = Consistent;
+      occx_check = "unit top level text";
+      note = "mismatched fence never closes" };
+    { upstream_file = "src/text_formatting.rs";
+      upstream_tests = 18; verdict = Consistent;
+      occx_check = "unit top level text";
+      note = "invalid json none; grapheme truncate" } ]
+
+let top_level_text_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    top_level_text_clusters
+
+let top_level_text_blocked_tests = 0
+
+let registered_total_after_top_level_text =
+  registered_total_after_approval_elicitation_link
+  + top_level_text_mapped_tests
+  - top_level_text_blocked_tests
+
+let residual_after_top_level_text =
+  upstream_denominator - registered_total_after_top_level_text
+
+let top_level_text_registry_pin =
+  top_level_text_mapped_tests = 94
+  && List.length top_level_text_clusters = 4
+  && top_level_text_blocked_tests = 0
+  && registered_total_after_top_level_text = 2_172
+  && residual_after_top_level_text = 5_235

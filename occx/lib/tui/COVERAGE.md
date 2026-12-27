@@ -10774,3 +10774,50 @@ pushed.
 selftest 2766 checks ok (2662 baseline + 102 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir).
+
+### Unit-test surface tui support round F (protocol line, 2026-12-27)
+
+Top-level text cluster, net-new only after checking
+COVERAGE/census against the first unit-test pass:
+wrapping remaining 37 (47 minus 10 counted) +
+mention_codec 21 + table_detect remaining 18 (30
+minus 12 counted) + text_formatting 18 = 94 of 7,407,
+classified in codex_unit_test_top_level_text_census:
+pure semantic 94, mock IO 0, snapshot golden 0,
+platform blocked 0 (windows-path center-truncate is a
+data branch; the Linux arm runs, nothing
+skip-counted).  Dual caliber: A+B semantic pins 94 and
+D snapshot entries 0 reported separately, never mixed;
+snapshot D caliber stays frozen.  Census alone does
+not reduce the residual.  Executable semantic pins
+this round: 94 in
+codex_unit_test_top_level_text_checks, fail-open
+first: malformed mention links rejected, saved links
+in code stay literal, @-tokens never steal a later
+tool binding, invalid URL ports rejected, borrowed
+slices from another allocation rejected,
+mismatched/nested fence markers never close a fence,
+invalid JSON -> None.  Registered executable
+2,078 -> 2,172 (mapped 94, blocked 0), residual
+5,329 -> 5,235; no cross-track sums.  New production
+state codex_top_level_text_state (borrowed-slice
+identity, custom word splitter, grapheme-correct
+wrap ranges, adaptive mixed URL packing) over reused
+wrapping, mention codec, table fence and precision
+text bodies.  True differences caught and fixed in
+the new state file (assertions not weakened): reused
+borrowed_slice_range searched by content and would
+accept a verbatim copy from another allocation;
+compound graphemes (ZWJ chains, skin tones, halfwidth
+sound marks) were split; CRLF line-ending mode was
+ignored; adaptive mixed URL/non-URL packing did not
+terminate when a non-URL word needed splitting or
+leading spaces were present.  Journey criteria:
+empty/error states via empty table segments, malformed
+links and invalid JSON pins; overlay/PTY frame pins
+remain the first-expansion set, none re-counted.
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+selftest 2758 checks ok (2662 baseline + 94 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir).

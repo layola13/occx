@@ -692,7 +692,10 @@
   codex_unit_test_app_backend_reconnect_exit_checks
   codex_list_picker_selection_state
   codex_unit_test_list_picker_selection_census
-  codex_unit_test_list_picker_selection_checks))
+  codex_unit_test_list_picker_selection_checks
+  codex_top_level_text_state
+  codex_unit_test_top_level_text_census
+  codex_unit_test_top_level_text_checks))
 
 (executable
  (name codex_tui_selftest)
