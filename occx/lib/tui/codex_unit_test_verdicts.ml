@@ -5150,3 +5150,25 @@ let app_dots_provider_defaults_registry_pin =
   && registered_total_after_app_dots_provider_defaults
      = 5_009
   && residual_after_app_dots_provider_defaults = 2_398
+
+let support_round_seven_net_new = 87 + 89 + 84 + 88 + 85 + 84
+let support_round_seven_semantic_pins = 65 + 68 + 63 + 70 + 83 + 75
+let support_round_seven_snapshot_frozen = 22 + 21 + 21 + 18 + 2 + 9
+let support_round_seven_live_wired = 0
+
+let registered_total_after_support_round_seven =
+  registered_total_after_support_round_six + support_round_seven_net_new
+
+let residual_after_support_round_seven =
+  upstream_denominator - registered_total_after_support_round_seven
+
+let support_round_seven_integration_registry_pin =
+  support_round_seven_net_new = 517
+  && support_round_seven_semantic_pins = 424
+  && support_round_seven_snapshot_frozen = 93
+  && support_round_seven_semantic_pins
+     + support_round_seven_snapshot_frozen
+     = support_round_seven_net_new
+  && support_round_seven_live_wired = 0
+  && registered_total_after_support_round_seven = 5_439
+  && residual_after_support_round_seven = 1_968

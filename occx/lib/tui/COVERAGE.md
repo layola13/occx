@@ -12799,3 +12799,8 @@ files changed; not pushed.
 selftest 5682 checks ok (5593 baseline + 87 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir, isolated worktree).
+
+Support round 7 integration: A-F unified registry 5439/1968
+(517 net, A+B semantic 424 vs D snapshot frozen 93, pin/live
+517/0, wiring debt registered per cluster; provider residual
+66, appserver blocked 14 pure native arms).

@@ -800,10 +800,10 @@
   codex_unit_test_transcript_search_copy_checks
   codex_chatwidget_status_surface_state
   codex_unit_test_chatwidget_status_surface_census
-  codex_unit_test_chatwidget_status_surface_checks))
+  codex_unit_test_chatwidget_status_surface_checks
   codex_top_misc_terminal_theme_state
   codex_unit_test_top_misc_terminal_theme_census
-  codex_unit_test_top_misc_terminal_theme_checks))
+  codex_unit_test_top_misc_terminal_theme_checks
   codex_app_dots_provider_defaults_state
   codex_unit_test_app_dots_provider_defaults_census
   codex_unit_test_app_dots_provider_defaults_checks))
