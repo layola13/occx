@@ -1077,13 +1077,18 @@ let handle_picker_key session (spec, selected) ev =
     `Continue)
   else if ev.code = Down || ev = plain (Char 'j') then (
     session.picker <-
-      Some (spec, if count = 0 then 0 else (selected + 1) mod count);
+      Some
+        ( spec,
+          Codex_bottom_pane_live_dispatch.picker_move_wrap
+            ~count ~selected ~delta:1 );
     paint session;
     `Continue)
   else if ev.code = Up || ev = plain (Char 'k') then (
     session.picker <-
       Some
-        (spec, if count = 0 then 0 else (selected - 1 + count) mod count);
+        ( spec,
+          Codex_bottom_pane_live_dispatch.picker_move_wrap
+            ~count ~selected ~delta:(-1) );
     paint session;
     `Continue)
   else if ev = plain (Char ' ') then (
@@ -1091,14 +1096,13 @@ let handle_picker_key session (spec, selected) ev =
        checkbox in place, stay open *)
     match List.nth_opt spec.picker_entries selected with
     | Some entry
-      when String.length entry.picker_label > 4
-           && (String.sub entry.picker_label 0 4 = "[ ] "
-               || String.sub entry.picker_label 0 4 = "[x] ") ->
+      when Codex_bottom_pane_live_dispatch.toggle_label
+             entry.picker_label
+           <> None ->
         let flipped =
-          (if String.sub entry.picker_label 0 4 = "[ ] " then "[x] "
-           else "[ ] ")
-          ^ String.sub entry.picker_label 4
-              (String.length entry.picker_label - 4)
+          Option.get
+            (Codex_bottom_pane_live_dispatch.toggle_label
+               entry.picker_label)
         in
         let entries =
           List.mapi
@@ -1263,24 +1267,26 @@ let handle_surface_key session ev =
         repaint ())
       else if ev.code = Down then (
         let selected =
-          if count = 0 then 0 else (selected + 1) mod count
+          Codex_bottom_pane_live_dispatch.picker_move_wrap
+            ~count ~selected ~delta:1
         in
         let start =
-          if selected = 0 then 0
-          else if selected >= start + 8 then selected - 7
-          else start
+          Codex_bottom_pane_live_dispatch.window_start_for
+            ~count ~selected ~start
+            ~rows:Codex_bottom_pane_live_dispatch.max_popup_rows
         in
         session.surface <-
           Some (Theme_surface { filter; selected; start });
         repaint ())
       else if ev.code = Up then (
         let selected =
-          if count = 0 then 0 else (selected - 1 + count) mod count
+          Codex_bottom_pane_live_dispatch.picker_move_wrap
+            ~count ~selected ~delta:(-1)
         in
         let start =
-          if selected = count - 1 then max 0 (count - 8)
-          else if selected < start then selected
-          else start
+          Codex_bottom_pane_live_dispatch.window_start_for
+            ~count ~selected ~start
+            ~rows:Codex_bottom_pane_live_dispatch.max_popup_rows
         in
         session.surface <-
           Some (Theme_surface { filter; selected; start });
@@ -1349,13 +1355,21 @@ let handle_surface_key session ev =
             (Keymap_surface
                { tab;
                  filter;
-                 selected = min (selected + 1) (max 0 (count - 1)) });
+                 selected =
+                  Codex_bottom_pane_live_dispatch
+                  .picker_move_clamped ~count ~selected ~delta:1
+              });
         repaint ())
       else if ev.code = Up then (
         session.surface <-
           Some
             (Keymap_surface
-               { tab; filter; selected = max 0 (selected - 1) });
+               { tab;
+                 filter;
+                 selected =
+                   Codex_bottom_pane_live_dispatch
+                   .picker_move_clamped ~count ~selected
+                     ~delta:(-1) });
         repaint ())
       else if ev.code = Enter then (
         (match List.nth_opt rows selected with
@@ -1404,7 +1418,10 @@ let handle_surface_key session ev =
           Some
             (Keymap_menu
                { row;
-                 selected = min (selected + 1) (item_count - 1);
+                 selected =
+                   Codex_bottom_pane_live_dispatch
+                   .picker_move_clamped ~count:item_count
+                     ~selected ~delta:1;
                  tab;
                  filter;
                  list_selected });
@@ -1414,7 +1431,10 @@ let handle_surface_key session ev =
           Some
             (Keymap_menu
                { row;
-                 selected = max 0 (selected - 1);
+                 selected =
+                   Codex_bottom_pane_live_dispatch
+                   .picker_move_clamped ~count:item_count
+                     ~selected ~delta:(-1);
                  tab;
                  filter;
                  list_selected });
@@ -1517,13 +1537,14 @@ let handle_surface_key session ev =
         set_state
           { state with
             resume_selected =
-              (if count = 0 then 0 else (selected + 1) mod count) }
+              Codex_bottom_pane_live_dispatch.picker_move_wrap
+                ~count ~selected ~delta:1 }
       else if ev.code = Up then
         set_state
           { state with
             resume_selected =
-              (if count = 0 then 0
-               else (selected - 1 + count) mod count) }
+              Codex_bottom_pane_live_dispatch.picker_move_wrap
+                ~count ~selected ~delta:(-1) }
       else if ev.code = Enter then (
         session.surface <- None;
         (match List.nth_opt rows selected with
@@ -1639,7 +1660,9 @@ let handle_surface_key session ev =
                          entries;
                      picker_selected = 0;
                      picker_numbered = false;
-                     picker_hint = "enter select \xc2\xb7 esc back";
+                     picker_hint =
+                       Codex_bottom_pane_live_dispatch
+                       .standard_picker_hint;
                      picker_footer_blank = false;
           picker_selected_hints = [];
           picker_indent = 0;
@@ -1679,11 +1702,19 @@ let handle_surface_key session ev =
         session.surface <-
           Some
             (Warnings_surface
-               { index = min (index + 1) (max 0 (count - 1)) });
+               { index =
+                   Codex_bottom_pane_live_dispatch
+                   .picker_move_clamped ~count ~selected:index
+                     ~delta:1 });
         repaint ())
       else if ev.code = Left then (
         session.surface <-
-          Some (Warnings_surface { index = max 0 (index - 1) });
+          Some
+            (Warnings_surface
+               { index =
+                   Codex_bottom_pane_live_dispatch
+                   .picker_move_clamped ~count ~selected:index
+                     ~delta:(-1) });
         repaint ())
       else `Continue
 

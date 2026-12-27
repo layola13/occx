@@ -205,7 +205,8 @@ let model_picker () =
   { picker_title = "Select Model and Effort";
     picker_selected = 0;
     picker_numbered = true;
-    picker_hint = "enter select \xc2\xb7 esc back";
+    picker_hint =
+      Codex_bottom_pane_live_dispatch.standard_picker_hint;
     picker_footer_blank = false;
     picker_selected_hints = [];
     picker_indent = 0;
@@ -257,7 +258,8 @@ let rec permissions_picker () =
   { picker_title = "Update Model Permissions";
     picker_selected = selected;
     picker_numbered = true;
-    picker_hint = "enter select \xc2\xb7 esc back";
+    picker_hint =
+      Codex_bottom_pane_live_dispatch.standard_picker_hint;
     picker_footer_blank = false;
     picker_selected_hints = [];
     picker_indent = 0;
@@ -279,7 +281,8 @@ let rec permissions_picker () =
                 "Enable full access?\nWhen Codex runs with full access, it can edit any file on your\ncomputer and run commands with network, without your approval.\nExercise caution when enabling full access. This significantly\nincreases the risk of data loss, leaks, or unexpected behavior.";
               picker_selected = 0;
               picker_numbered = true;
-              picker_hint = "enter select \xc2\xb7 esc back";
+              picker_hint =
+      Codex_bottom_pane_live_dispatch.standard_picker_hint;
               picker_footer_blank = false;
               picker_selected_hints = [];
               picker_indent = 4;
@@ -380,7 +383,8 @@ let local_slash_outcome (options : local_options)
         { picker_title = "How was this?";
           picker_selected = 0;
           picker_numbered = true;
-          picker_hint = "enter select \xc2\xb7 esc back";
+          picker_hint =
+      Codex_bottom_pane_live_dispatch.standard_picker_hint;
           picker_footer_blank = false;
           picker_selected_hints = [];
           picker_indent = 0;
@@ -408,7 +412,8 @@ let local_slash_outcome (options : local_options)
         { picker_title = "Skills\n  Choose an action";
           picker_selected = 0;
           picker_numbered = true;
-          picker_hint = "enter select \xc2\xb7 esc back";
+          picker_hint =
+      Codex_bottom_pane_live_dispatch.standard_picker_hint;
           picker_footer_blank = false;
           picker_selected_hints = [];
           picker_indent = 0;

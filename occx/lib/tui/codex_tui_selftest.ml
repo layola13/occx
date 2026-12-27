@@ -6022,4 +6022,7 @@ let () =
   List.iter
     (fun (name, ok) -> check ("live wiring " ^ name) ok)
     Codex_approval_composer_live_wiring_checks.all_pins;
+    (fun (name, ok) ->
+      check ("bottom pane live dispatch " ^ name) ok)
+    Codex_bottom_pane_live_dispatch_checks.all_pins;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

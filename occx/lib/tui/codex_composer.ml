@@ -679,20 +679,17 @@ let sync_popup t =
                      && p.popup_query = trig.query ->
                   (* preserve below via the general arm *)
                   let selected =
-                    if p.popup_selected < 0 then -1
-                    else
-                      max 0
-                        (min p.popup_selected
-                           (List.length entries - 1))
+                    Codex_bottom_pane_live_dispatch
+                    .popup_preserve_selected
+                      ~count:(List.length entries)
+                      ~selected:p.popup_selected
                   in
                   let start =
-                    if selected < p.popup_window_start then
-                      max 0 selected
-                    else if
-                      selected
-                      >= p.popup_window_start + max_popup_rows
-                    then selected - max_popup_rows + 1
-                    else p.popup_window_start
+                    Codex_bottom_pane_live_dispatch
+                    .window_start_for
+                      ~count:(List.length entries) ~selected
+                      ~start:p.popup_window_start
+                      ~rows:max_popup_rows
                   in
                   (selected, start)
               | _ when
@@ -726,15 +723,13 @@ let popup_move t delta =
   | Some p ->
       let n = List.length p.popup_entries in
       let selected =
-        if p.popup_selected < 0 then
-          if delta > 0 then 0 else n - 1
-        else max 0 (min (n - 1) (p.popup_selected + delta))
+        Codex_bottom_pane_live_dispatch.popup_move_selected
+          ~count:n ~selected:p.popup_selected ~delta
       in
       let window_start =
-        if selected < p.popup_window_start then selected
-        else if selected >= p.popup_window_start + max_popup_rows
-        then selected - max_popup_rows + 1
-        else p.popup_window_start
+        Codex_bottom_pane_live_dispatch.window_start_for
+          ~count:n ~selected ~start:p.popup_window_start
+          ~rows:max_popup_rows
       in
       { t with
         popup =
@@ -891,12 +886,10 @@ let popup_lines ?(width = 80) t =
   | None -> []
   | Some p when p.popup_entries = [] -> [ "no matches" ]
   | Some p ->
-      let n = List.length p.popup_entries in
       let start =
-        if n <= max_popup_rows then 0
-        else
-          max 0
-            (min p.popup_window_start (n - max_popup_rows))
+        Codex_bottom_pane_live_dispatch.paint_window_start
+          p.popup_entries ~start:p.popup_window_start
+          ~max_rows:max_popup_rows
       in
       let visible =
         p.popup_entries
@@ -956,7 +949,7 @@ let popup_lines ?(width = 80) t =
                      d)
       in
       if p.popup_kind = Codex_mentions.Skill_popup then
-        rows @ [ ""; "  enter insert \xc2\xb7 esc close" ]
+        rows @ [ ""; "  " ^ Codex_bottom_pane_live_dispatch.skill_popup_hint ]
       else rows
 
 (* --- Ctrl+R history search --- *)

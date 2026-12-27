@@ -46,7 +46,8 @@ let theme_lines ?start ~filter ~selected ~current () =
   let start =
     match start with
     | Some start ->
-        max 0 (min start (max 0 (count - window)))
+        Codex_bottom_pane_live_dispatch.paint_window_start
+          names ~start ~max_rows:window
     | None ->
         if count <= window then 0
         else max 0 (min (selected - window + 1) (count - window))

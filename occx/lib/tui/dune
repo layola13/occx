@@ -692,6 +692,7 @@
   codex_unit_test_app_backend_reconnect_exit_census
   codex_unit_test_app_backend_reconnect_exit_checks
   codex_list_picker_selection_state
+  codex_bottom_pane_live_dispatch
   codex_unit_test_list_picker_selection_census
   codex_unit_test_list_picker_selection_checks
   codex_chatwidget_goal_model_permission_usage_state
@@ -877,7 +878,8 @@
   codex_unit_test_markdown_render_widgets_text_checks
   codex_top_misc_pets_ui_tree_state
   codex_unit_test_top_misc_pets_ui_tree_census
-  codex_unit_test_top_misc_pets_ui_tree_checks))
+  codex_unit_test_top_misc_pets_ui_tree_checks
+  codex_bottom_pane_live_dispatch_checks))
 
 (executable
  (name codex_tui_selftest)
