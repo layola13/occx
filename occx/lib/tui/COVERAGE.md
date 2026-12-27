@@ -12160,3 +12160,60 @@ selftest 4706 checks ok (4619 baseline + 85 pins + census
 isolated worktree; first pin run froze one failure,
 page-up spec parsing, root-fixed in production,
 assertion not weakened).
+
+### Unit-test surface tui support round 6 line A app session/catalog (2026-12-27)
+
+App session/catalog cluster on the round-5 integrated
+base (registered 4,400, residual 3,007 of 7,407):
+new_session_tests.rs remaining 38 (first test already
+registered round 5 A) + realtime_requests.rs 25 +
+model_catalog.rs 15 + rate_limits.rs 11 = 89 gross,
+all net new, checked by name against every prior
+census and the verdicts registry (none census-named
+before); other round-6 lines avoided. Lion four-way
+by primary assertion surface: A pure semantic 18,
+B mock IO 53 (app-server/channel/fs harness),
+D snapshot golden 18 (format frozen, state/wording
+pinned, no auto-accept), C platform blocked 0 whole
+tests (windows voice-snapshot path is a data branch
+simulated on Linux). Dual caliber, never mixed:
+A+B semantic pins 71 versus D 18. Standalone
+registered 4,400 -> 4,489, residual 3,007 -> 2,918
+of 7,407; parallel round-6 lines must not sum
+standalone figures.
+
+Executable pins: 89 in
+codex_unit_test_app_session_catalog_checks over new
+production state codex_app_session_catalog_state.
+Fail-open first: quota/account/catalog/rate-limit
+data scoped to active provider/account/thread/
+generation, stale or mismatched completions never
+actionable and never dismiss hard stops/advisories;
+replacement failure keeps current task, draft,
+config and policy with no unsubscribe; resume
+requires the exact requested id; voice captions and
+delegated speech delivered once to the owning thread
+only, cancelled/stale attempts rejected, inactive
+replay bounded at 16; migration/NUX only for
+eligible deprecated/newest-announcement models with
+visible existing targets; cloud-switch wait never
+submits to the local thread and first Ctrl+C clears
+the draft before quitting. Assertions not weakened;
+pin-freeze fix in production: NUX selection now
+takes the newest announcement first, so an exhausted
+newest model yields none instead of falling back to
+an older announcement. Registered unwired gap: live
+app loop does not yet delegate to the new state
+module; pins cover decision surfaces, not PTY
+frames. Journey criteria: empty/error states via
+unopened cloud resume, unavailable plan attachment,
+replacement/handoff errors, failed voice save and
+failed rate-limit read pins; overlay gate via
+approval-pending named-resume and cloud-wait pins.
+ococ overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+selftest 5149 checks ok (5058 baseline + 89 pins +
+census + verdicts registry; dune build -j 2,
+isolated worktree at this commit; shared-tree build
+was blocked by a concurrent line syntax error and a
+disk-quota failure, both outside this line).

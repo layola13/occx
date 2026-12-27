@@ -770,7 +770,10 @@
   codex_unit_test_markdown_text_render_adjacent_checks
   codex_keymap_terminal_theme_statusline_state
   codex_unit_test_keymap_terminal_theme_statusline_census
-  codex_unit_test_keymap_terminal_theme_statusline_checks))
+  codex_unit_test_keymap_terminal_theme_statusline_checks
+  codex_app_session_catalog_state
+  codex_unit_test_app_session_catalog_census
+  codex_unit_test_app_session_catalog_checks))
 
 (executable
  (name codex_tui_selftest)

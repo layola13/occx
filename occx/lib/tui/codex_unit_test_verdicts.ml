@@ -4349,3 +4349,58 @@ let support_round_five_integration_registry_pin =
      = support_round_five_gross_mapped
   && registered_total_after_support_round_five = 4_400
   && residual_after_support_round_five = 3_007
+
+(* ---- tui support round 6 line A (2026-12-27):
+   App session/catalog cluster on the round-5 integrated
+   base (registered 4,400, residual 3,007 of 7,407):
+   new_session_tests remaining 38 + realtime_requests
+   25 + model_catalog 15 + rate_limits 11 = 89 gross,
+   all net new, blocked 0 whole tests (windows voice
+   path is a data branch on Linux).  Dual caliber,
+   never mixed: A+B semantic 71 (A18 B53) versus D
+   snapshot frozen 18.  Standalone registered 4,489,
+   residual 2,918; parallel round-6 lines must not sum
+   standalone figures.  New production state
+   codex_app_session_catalog_state; registered unwired
+   gap: live app loop does not yet delegate to it.
+   ococ overlap registered only. *)
+
+let app_session_catalog_clusters =
+  [ { upstream_file = "src/app/tests/new_session_tests.rs";
+      upstream_tests = 38; verdict = Consistent;
+      occx_check = "unit app session catalog";
+      note = "replacement failure keeps current; quota scoped" };
+    { upstream_file = "src/app/tests/realtime_requests.rs";
+      upstream_tests = 25; verdict = Consistent;
+      occx_check = "unit app session catalog";
+      note = "captions/speech once to owner; stale rejected" };
+    { upstream_file = "src/app/tests/model_catalog.rs";
+      upstream_tests = 15; verdict = Consistent;
+      occx_check = "unit app session catalog";
+      note = "migration/NUX eligible only; replies expire" };
+    { upstream_file = "src/app/tests/rate_limits.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit app session catalog";
+      note = "stale reads never dismiss hard stop/advisory" } ]
+
+let app_session_catalog_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_session_catalog_clusters
+
+let app_session_catalog_blocked_tests = 0
+
+let registered_total_after_app_session_catalog =
+  registered_total_after_support_round_five
+  + app_session_catalog_mapped_tests
+  - app_session_catalog_blocked_tests
+
+let residual_after_app_session_catalog =
+  upstream_denominator
+  - registered_total_after_app_session_catalog
+
+let app_session_catalog_registry_pin =
+  app_session_catalog_mapped_tests = 89
+  && List.length app_session_catalog_clusters = 4
+  && app_session_catalog_blocked_tests = 0
+  && registered_total_after_app_session_catalog = 4_489
+  && residual_after_app_session_catalog = 2_918

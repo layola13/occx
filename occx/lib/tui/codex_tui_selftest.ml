@@ -5652,4 +5652,12 @@ let () =
   check "unit test verdicts support round five integration registry"
     Codex_unit_test_verdicts
     .support_round_five_integration_registry_pin;
+  check "unit app session catalog census registry"
+    Codex_unit_test_app_session_catalog_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app session catalog " ^ name) ok)
+    Codex_unit_test_app_session_catalog_checks.all_pins;
+  check "unit test verdicts app session catalog registry"
+    Codex_unit_test_verdicts.app_session_catalog_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
