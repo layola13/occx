@@ -208,7 +208,7 @@ let parse_token_data j =
           let* refresh_token = req_string_field fields "refresh_token" in
           let* account_id =
             match List.assoc_opt "account_id" fields with
-            | None -> Error "missing field `account_id`"
+            | None -> Ok None
             | Some J.Null -> Ok None
             | Some (J.Str s) -> Ok (Some s)
             | Some _ -> Error "invalid type for field `account_id`"

@@ -351,7 +351,12 @@ let production_agrees () =
   && auth_err (with_tokens (tokens_drop "id_token"))
   && auth_err (with_tokens (tokens_drop "access_token"))
   && auth_err (with_tokens (tokens_drop "refresh_token"))
-  && auth_err (with_tokens (tokens_drop "account_id"))
+  && auth_val
+       (fun a ->
+         match a.A.tokens with
+         | Some t -> t.A.account_id = None
+         | None -> false)
+       (with_tokens (tokens_drop "account_id"))
   && auth_val
        (fun a ->
          match a.A.tokens with

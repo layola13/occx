@@ -181,8 +181,8 @@ let whoami_path = "/v1/user-auth-credential/whoami"
 let whoami_endpoint authapi_base_url =
   Codex_retry.trim_end_slashes authapi_base_url ^ whoami_path
 
-let pat_authapi_base_url () =
-  match Sys.getenv_opt codex_authapi_base_url_env_var with
+let pat_authapi_base_url ?(getenv = Sys.getenv_opt) () =
+  match getenv codex_authapi_base_url_env_var with
   | Some v ->
       let v = Codex_retry.trim_end_slashes (unicode_trim v) in
       if v = "" then prod_authapi_base_url else v
@@ -353,15 +353,13 @@ let workload_identity_markers =
     openai_federation_rule_id_env_var;
     openai_identity_token_file_env_var;
     openai_identity_token_source_env_var;
-    openai_workload_identity_context_env_var;
+    openai_spiffe_audience_env_var;
+    openai_spiffe_id_env_var;
   ]
 
 (* An ambient SPIFFE socket alone does not select the mode. *)
 let is_workload_identity_selected ?(getenv = Sys.getenv_opt) () =
-  List.exists
-    (fun name ->
-      match getenv name with Some v -> String.trim v <> "" | None -> false)
-    workload_identity_markers
+  List.exists (fun name -> getenv name <> None) workload_identity_markers
 
 type workload_identity_session_error =
   | Conflicting_configuration

@@ -792,7 +792,7 @@ let manager_new ~hydration ~send ?(getenv = Sys.getenv_opt) config
     ~chatgpt_base_url:config.cfg_chatgpt_base_url
     ~agent_identity_authapi_base_url:
       (match
-         M.agent_identity_authapi_base_url
+         M.agent_identity_authapi_base_url ~getenv
            ~chatgpt_base_url:config.cfg_chatgpt_base_url ()
        with
       | Ok url -> Some url
@@ -847,6 +847,282 @@ let manager_external_bearer ~hydration ~send ~config ~env ~codex_home =
     ~managed_policy:managed_auth_policy_default ~chatgpt_base_url:None
     ~agent_identity_authapi_base_url:None ~workload_identity_selected:false
     ~owns_network_policy:false ~allowed_auth_modes:None
+
+(* ---------- saved accounts (single-login gate) ---------- *)
+
+let manager_saved_account_policy manager = manager.mgr_inner.saved_accounts
+
+let supports_saved_accounts manager =
+  (not (has_external_auth manager))
+  &&
+  match auth_cached manager with
+  | Some (Auth_chatgpt { chatgpt_storage; _ }) ->
+      ST.committed_saved_accounts_enabled chatgpt_storage
+  | _ -> false
+
+let saved_accounts manager =
+  match auth_cached manager with
+  | Some (Auth_chatgpt { chatgpt_storage; _ })
+    when not (has_external_auth manager) -> (
+      match ST.committed_sessions chatgpt_storage with
+      | Ok (Some doc) -> Ok (ST.document_logins doc)
+      | Ok None ->
+          Error (other_error "No saved ChatGPT login is available")
+      | Error e -> Error e)
+  | _ -> Error (other_error "Saved accounts are disabled")
+
+(* ---------- workload identity process config ---------- *)
+
+module W = Codex_workload_identity
+
+let workload_invalid message = Error (other_error message)
+
+let workload_required_unicode getenv name =
+  match getenv name with
+  | None ->
+      workload_invalid
+        (Printf.sprintf "workload identity requires %s" name)
+  | Some value ->
+      let value = M.unicode_trim value in
+      if value = "" || not (U.utf8_is_valid value) then
+        workload_invalid
+          (Printf.sprintf "workload identity variable %s is invalid" name)
+      else Ok value
+
+let workload_optional_unicode getenv name =
+  match getenv name with
+  | None -> Ok None
+  | Some value ->
+      if U.utf8_is_valid value then Ok (Some value)
+      else
+        workload_invalid
+          (Printf.sprintf "workload identity variable %s is invalid" name)
+
+let workload_classify_environment chatgpt_base_url =
+  match M.unicode_trim chatgpt_base_url with
+  | "https://chatgpt.com" | "https://chatgpt.com/backend-api"
+  | "https://chatgpt.com/codex" | "https://chatgpt.com/backend-api/codex"
+  | "https://chat.openai.com" | "https://chat.openai.com/backend-api"
+  | "https://chat.openai.com/codex"
+  | "https://chat.openai.com/backend-api/codex" ->
+      Ok M.Production
+  | "https://chatgpt-staging.com" | "https://chatgpt-staging.com/backend-api"
+  | "https://chatgpt-staging.com/codex"
+  | "https://chatgpt-staging.com/backend-api/codex" ->
+      Ok M.Staging
+  | _ ->
+      workload_invalid
+        "Workload identity requires a supported production or staging \
+         ChatGPT URL. Check `chatgpt_base_url` in your Codex configuration."
+
+(* resolve_config: markers select workload identity and partial
+   configuration fails closed; it never falls back to an explicit
+   access token or stored credentials. *)
+let workload_resolve_config ~getenv ~chatgpt_base_url =
+  if not (M.is_workload_identity_selected ~getenv ()) then Ok None
+  else
+    let ( let* ) = Result.bind in
+    let* federation_rule_id =
+      workload_required_unicode getenv M.openai_federation_rule_id_env_var
+    in
+    let* source =
+      workload_optional_unicode getenv M.openai_identity_token_source_env_var
+    in
+    let* assertion_source =
+      match source with
+      | None | Some "file" ->
+          if
+            getenv M.openai_spiffe_audience_env_var <> None
+            || getenv M.openai_spiffe_id_env_var <> None
+          then
+            workload_invalid
+              "SPIFFE settings require OPENAI_IDENTITY_TOKEN_SOURCE=spiffe"
+          else
+            let* path =
+              match getenv M.openai_identity_token_file_env_var with
+              | None ->
+                  workload_invalid
+                    (Printf.sprintf "workload identity requires %s"
+                       M.openai_identity_token_file_env_var)
+              | Some path -> Ok path
+            in
+            if Filename.is_relative path then
+              workload_invalid
+                (Printf.sprintf "%s must be an absolute path"
+                   M.openai_identity_token_file_env_var)
+            else Ok (W.File path)
+      | Some "spiffe" ->
+          if getenv M.openai_identity_token_file_env_var <> None then
+            workload_invalid
+              "SPIFFE authentication cannot also set \
+               OPENAI_IDENTITY_TOKEN_FILE"
+          else
+            let* endpoint =
+              workload_required_unicode getenv M.spiffe_endpoint_socket_env_var
+            in
+            let* audience =
+              workload_required_unicode getenv M.openai_spiffe_audience_env_var
+            in
+            let* spiffe_id =
+              workload_optional_unicode getenv M.openai_spiffe_id_env_var
+            in
+            (match W.spiffe_api_create ~endpoint ~audience ~spiffe_id with
+            | Ok api -> Ok (W.Spiffe api)
+            | Error e -> workload_invalid (W.workload_error_to_string e))
+      | Some _ ->
+          workload_invalid
+            "OPENAI_IDENTITY_TOKEN_SOURCE must be file or spiffe"
+    in
+    let* workload_identity_context =
+      workload_optional_unicode getenv
+        M.openai_workload_identity_context_env_var
+    in
+    let* environment = workload_classify_environment chatgpt_base_url in
+    match
+      W.config_create ~federation_rule_id ~assertion_source
+        ~workload_identity_context
+    with
+    | Ok config -> Ok (Some (config, environment))
+    | Error e -> workload_invalid (W.workload_error_to_string e)
+
+let workload_external_auth ~send ~config ~environment =
+  let token_url = M.workload_token_url environment in
+  let state = W.cache_create () in
+  let subject = ref None in
+  let observed_version = ref 0 in
+  let validate (token : W.workload_token) previous_account_id =
+    let account_id =
+      match token.metadata with
+      | W.Chatgpt_meta meta -> Some meta.chatgpt_account_id
+      | W.Api_meta _ -> None
+    in
+    if
+      previous_account_id <> None && previous_account_id <> account_id
+    then Error (other_error (W.workload_error_to_string W.Invalid_exchange_response))
+    else
+      let subject_key =
+        match token.metadata with
+        | W.Chatgpt_meta meta ->
+            Printf.sprintf "chatgpt:%s:%s:%s" meta.chatgpt_account_id
+              meta.chatgpt_account_user_id meta.user_id
+        | W.Api_meta meta ->
+            Printf.sprintf "api:%s:%s:%s" meta.api_organization_id
+              meta.api_project_id meta.api_user_id
+      in
+      match !subject with
+      | Some current when current <> subject_key ->
+          Error
+            (other_error
+               (W.workload_error_to_string W.Invalid_exchange_response))
+      | _ -> (
+          let auth =
+            match token.metadata with
+            | W.Api_meta meta ->
+                if not (has_session_claim token.access_token) then
+                  Error
+                    (other_error
+                       (W.workload_error_to_string
+                          W.Invalid_exchange_response))
+                else
+                  Ok
+                    (Auth_api_key
+                       {
+                         api_key = token.access_token;
+                         workload_identity =
+                           Some
+                             {
+                               wi_user_id = meta.api_user_id;
+                               wi_api_project_id = meta.api_project_id;
+                             };
+                       })
+            | W.Chatgpt_meta meta -> (
+                match
+                  from_external_chatgpt_tokens
+                    ~access_token:token.access_token
+                    ~chatgpt_account_id:meta.chatgpt_account_id
+                    ~chatgpt_plan_type:meta.chatgpt_plan_type
+                with
+                | Ok auth
+                  when get_chatgpt_user_id auth = Some meta.user_id ->
+                    Ok auth
+                | _ ->
+                    Error
+                      (other_error
+                         (W.workload_error_to_string
+                            W.Invalid_exchange_response)))
+          in
+          match auth with
+          | Ok auth ->
+              subject := Some subject_key;
+              observed_version := token.version;
+              Ok auth
+          | Error e ->
+              W.invalidate_if_current state
+                ~observed_token_version:token.version;
+              Error e)
+  in
+  {
+    ext_resolve =
+      (fun () ->
+        match W.resolve ~send ~config ~token_url state with
+        | Ok token -> validate token None
+        | Error e -> Error (other_error (W.workload_error_to_string e)));
+    ext_refresh =
+      (fun ~previous_account_id ->
+        match
+          W.refresh ~send ~config ~token_url state
+            ~observed_token_version:!observed_version
+        with
+        | Ok token -> validate token previous_account_id
+        | Error e -> Error (other_error (W.workload_error_to_string e)));
+    ext_classify =
+      (fun e ->
+        (* Policy/transient classification rides the message
+           surface at this seam. *)
+        if
+          let needle = "policy" in
+          let n = String.length e.message and m = String.length needle in
+          let rec go i =
+            i + m <= n
+            && (String.lowercase_ascii (String.sub e.message i m) = needle
+               || go (i + 1))
+          in
+          go 0
+        then Refresh_policy e.message
+        else Refresh_transient e);
+  }
+
+(* shared_from_auth_config: workload identity, when selected,
+   is resolved before any explicit or stored credential and a
+   partial configuration is an initialization error. *)
+let shared_from_auth_config ~hydration ~send ?(getenv = Sys.getenv_opt) config
+    ~enable_codex_api_key_env =
+  let chatgpt_base_url =
+    Option.value config.cfg_chatgpt_base_url
+      ~default:"https://chatgpt.com/backend-api"
+  in
+  match workload_resolve_config ~getenv ~chatgpt_base_url with
+  | Error e -> Error e
+  | Ok None ->
+      Ok (manager_new ~hydration ~send ~getenv config ~enable_codex_api_key_env)
+  | Ok (Some (workload_config, environment)) ->
+      let manager =
+        manager_new ~hydration ~send ~getenv config ~enable_codex_api_key_env
+      in
+      let provider =
+        workload_external_auth ~send ~config:workload_config ~environment
+      in
+      let manager =
+        { manager with mgr_workload_identity_selected = true }
+      in
+      (match install_external_auth manager provider with
+      | Ok () -> Ok manager
+      | Error e -> Error (other_error (refresh_error_to_string e)))
+
+let shared_from_config ~hydration ~send ?(getenv = Sys.getenv_opt) source
+    ~enable_codex_api_key_env =
+  shared_from_auth_config ~hydration ~send ~getenv (auth_config_from source)
+    ~enable_codex_api_key_env
 
 (* ---------- UnauthorizedRecovery ---------- *)
 

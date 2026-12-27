@@ -1866,3 +1866,97 @@ unit surface round nineteen registry check; the only
 previously passing check that flipped was the r78 strictness
 pin encoding the old generic Api shape, corrected to the
 Transport_http shape.
+
+## Round twenty expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 879 -> 928 (+49 new
+cases pinned in codex_provider_auth_login_unit_surface.ml,
+registry_count 49, plus 2 extra permanent negative probes
+not counted in the registry). Remaining unregistered: 326,
+same exclusion classes as round nineteen. No cross-track
+sums.
+
+Cluster: the login auth main path in
+login/src/auth/auth_tests.rs (49 of 77: header account id,
+login_with_api_key/access_token agent-identity and
+personal-access-token arms with staging endpoint overrides,
+stored/missing/pro/api-key loads, logout,
+unauthorized-recovery names, auth config preservation,
+workload-identity preference over an explicit access token,
+env access-token loads and workspace rejection, login
+restriction enforcement, plan-type mapping, failed logout
+keeping the external identity). Lion four-class split: pure
+semantic 14 (header account id, endpoint-override
+validation, auth config preservation, plan mapping, recovery
+names), mock IO 35 (capturing send seam in the wiremock role
+for JWKS, task registration and whoami; temp homes; injected
+env; an openssl-generated RS256 signing key whose private
+half never enters the tree), blocked 0, implementation
+detail 2 arms (the saved-account single-login gate pins
+through the manager policy surface; the workload-identity
+process-session registry conflict is not modelled, while a
+selected partial configuration still fails closed before any
+other credential source).
+
+True-difference roots found and fixed in production
+(fail-open first: agent-identity verification, credential
+source selection):
+
+- R74 agent-identity JWT verification was decode-only: the
+  default hydration never fetched JWKS or checked the RS256
+  signature, so an unsigned or tampered JWT yielded a usable
+  record, and task registration never ran on stored, env or
+  from-JWT loads. Verification now decodes first, selects
+  the JWKS base without letting an override bypass ChatGPT
+  environment validation, fetches JWKS and verifies RS256;
+  from-record loads validate the private key and register a
+  missing/blank task id with retryable-failure retries,
+  while login_with_access_token still verifies without
+  registering, matching upstream.
+- R75 stored ChatGPT tokens without an account_id field were
+  rejected: both token decoders required the field where
+  serde treats a missing Option field as None, so legacy
+  auth.json records could not load. A missing account_id now
+  decodes as None; a wrong-typed one still fails.
+- R76 header account id and plan mapping leaked raw values:
+  a non-UTF-8 chatgpt-account-id header was exposed where
+  upstream drops it, and an unrecognized plan spelling was
+  carried where the account plan type is the Unknown
+  variant. Both now normalize at the production getters.
+- R77 shared manager construction ignored workload
+  identity: there was no auth_config_from or
+  shared_from_config entry, the marker set named the wrong
+  variables, and an explicit access token could win over a
+  partial workload-identity configuration. Markers are the
+  upstream five, resolve_config validation fails closed on
+  partial configuration before any other credential source,
+  and a complete configuration installs the workload
+  external-auth provider (exchange, subject binding,
+  session-claim gate for API metadata).
+- R78 the saved-account single-login gate had no manager
+  surface and authapi derivation ignored the injected env:
+  supports_saved_accounts/saved_accounts and the manager
+  policy accessor now exist, and config load, restriction
+  enforcement and manager construction derive the agent
+  authapi base through the same env they load with.
+
+Negative probes permanent in the same checks: a tampered
+agent JWT never writes auth.json (extra), a stored agent
+record with a bad private key fails before any registration
+request (extra), unsigned JWTs and workspace mismatches
+reject before persistence, endpoint overrides never bypass
+environment validation, rejected access tokens and agent
+identities never reach hydration, and a failed logout never
+drops the selected external identity. Wiring: every probe
+drives production entries (login_with_api_key/access_token,
+load_auth and config load, from_agent_identity_jwt,
+verified_record_from_jwt, enforce_login_restrictions,
+shared_from_config, manager auth/logout/recovery), not local
+models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+763 ok checks, all self-checks passed, including the new
+unit surface round twenty registry check; the only
+previously passing check that flipped was the r70 strictness
+pin encoding the missing-account_id rejection, corrected to
+upstream serde Option semantics.

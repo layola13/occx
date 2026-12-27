@@ -188,7 +188,10 @@ let get_account_id auth =
       List.find_map
         (fun (name, value) ->
           if String.lowercase_ascii name = chatgpt_account_id_header then
-            if value <> "" && U.trim value = value then Some value else None
+            if
+              value <> "" && U.utf8_is_valid value && U.trim value = value
+            then Some value
+            else None
           else None)
         headers
   | Auth_agent_identity ai -> Some ai.ai_record.account_id
@@ -246,19 +249,26 @@ let get_chatgpt_account_user_id auth =
       | None -> None)
   | None -> None
 
+(* AccountPlanType conversion: an unrecognized raw plan is the
+   Unknown variant, its spelling is not carried. *)
+let account_plan_of_raw raw =
+  match A.plan_type_of_raw raw with
+  | A.Known _ as plan -> plan
+  | A.Unknown _ -> A.Unknown "unknown"
+
 let account_plan_type auth =
   match auth with
   | Auth_headers _ -> None
-  | Auth_agent_identity ai ->
-      Some (A.plan_type_of_raw ai.ai_record.plan_type)
+  | Auth_agent_identity ai -> Some (account_plan_of_raw ai.ai_record.plan_type)
   | Auth_personal_access_token pat ->
-      Some (A.plan_type_of_raw pat.pat_chatgpt_plan_type)
+      Some (account_plan_of_raw pat.pat_chatgpt_plan_type)
   | _ -> (
       match get_current_token_data auth with
       | Some tokens ->
           Some
-            (Option.value tokens.id_token.chatgpt_plan_type
-               ~default:(A.Unknown "unknown"))
+            (match tokens.id_token.chatgpt_plan_type with
+            | Some (A.Known _ as plan) -> plan
+            | Some (A.Unknown _) | None -> A.Unknown "unknown")
       | None -> None)
 
 let is_workspace_account auth =
@@ -456,6 +466,10 @@ type auth_hydration = {
     binding:managed_binding ->
     authapi_base_url:string ->
     (M.agent_identity_record, io_error) result;
+  register_agent_task :
+    record:M.agent_identity_record ->
+    authapi_base_url:string ->
+    (M.agent_identity_record, io_error) result;
 }
 
 and managed_binding = {
@@ -467,7 +481,20 @@ and managed_binding = {
   binding_access_token : string;
 }
 
-let default_hydration ?(send = default_send) () =
+let record_of_claims (claims : Codex_agent_identity.jwt_claims) :
+    M.agent_identity_record =
+  {
+    M.agent_runtime_id = claims.agent_runtime_id;
+    agent_private_key = claims.agent_private_key;
+    account_id = claims.account_id;
+    chatgpt_user_id = claims.chatgpt_user_id;
+    email = claims.email;
+    plan_type = claims.plan_type;
+    chatgpt_account_is_fedramp = claims.chatgpt_account_is_fedramp;
+    task_id = None;
+  }
+
+let default_hydration ?(send = default_send) ?(getenv = Sys.getenv_opt) () =
   {
     hydrate_pat =
       (fun access_token ->
@@ -480,37 +507,145 @@ let default_hydration ?(send = default_send) () =
         in
         match
           M.hydrate_personal_access_token ~get
-            ~endpoint:(M.whoami_endpoint (M.pat_authapi_base_url ()))
+            ~endpoint:(M.whoami_endpoint (M.pat_authapi_base_url ~getenv ()))
             ~access_token
         with
         | Ok pat -> Ok pat
         | Error msg -> Error (other_error msg));
     verify_agent_identity_jwt =
-      (fun ~jwt ~chatgpt_base_url:_ ->
-        (* JWKS verification is Codex_agent_identity's; the
-           record decode is the local half *)
+      (fun ~jwt ~chatgpt_base_url ->
+        (* verified_record_from_jwt: the payload decode runs
+           first, the JWKS base override never bypasses ChatGPT
+           environment validation, and the RS256 signature is
+           verified against the fetched JWKS.  An unsigned or
+           tampered JWT never yields a record. *)
         match Codex_agent_identity.decode_agent_identity_jwt jwt None with
-        | Ok claims ->
-            Ok
-              {
-                M.agent_runtime_id = claims.agent_runtime_id;
-                agent_private_key = claims.agent_private_key;
-                account_id = claims.account_id;
-                chatgpt_user_id = claims.chatgpt_user_id;
-                email = claims.email;
-                plan_type = claims.plan_type;
-                chatgpt_account_is_fedramp =
-                  claims.chatgpt_account_is_fedramp;
-                task_id = None;
-              }
         | Error msg ->
             Error
               (ST.with_context "failed to decode agent identity JWT"
-                 (other_error msg)));
+                 (other_error msg))
+        | Ok _ -> (
+            match
+              M.agent_identity_jwks_base_url ~getenv ~chatgpt_base_url ()
+            with
+            | Error msg -> Error (other_error msg)
+            | Ok jwks_base_url -> (
+                match
+                  Codex_agent_identity.fetch_jwks ~send
+                    ~jwt_base_url:jwks_base_url
+                with
+                | Error msg -> Error (other_error msg)
+                | Ok keys -> (
+                    match
+                      Codex_agent_identity.decode_agent_identity_jwt jwt
+                        (Some keys)
+                    with
+                    | Ok claims -> Ok (record_of_claims claims)
+                    | Error msg -> Error (other_error msg)))));
     register_agent_identity =
       (fun ~binding:_ ~authapi_base_url:_ ->
         Error (other_error "agent identity registration is unavailable"));
+    register_agent_task =
+      (fun ~record ~authapi_base_url ->
+        (* AgentIdentityAuth::from_record: the private key is
+           validated even when a task id is already present,
+           and a missing/blank task id registers with retries
+           on retryable registration failures. *)
+        match
+          Codex_agent_identity.public_key_ssh_from_private_key
+            record.M.agent_private_key
+        with
+        | Error msg -> Error (other_error msg)
+        | Ok _ ->
+            if not (M.record_needs_task_registration record) then Ok record
+            else
+              let key : Codex_agent_identity.agent_identity_key =
+                {
+                  agent_runtime_id = record.M.agent_runtime_id;
+                  private_key_pkcs8_base64 = record.M.agent_private_key;
+                }
+              in
+              let retryable message =
+                let contains needle =
+                  let n = String.length message
+                  and m = String.length needle in
+                  let rec go i =
+                    i + m <= n
+                    && (String.sub message i m = needle || go (i + 1))
+                  in
+                  m = 0 || go 0
+                in
+                contains "status 429"
+                || List.exists
+                     (fun status ->
+                       contains (Printf.sprintf "status %d" status))
+                     [ 500; 501; 502; 503; 504; 505; 506; 507; 508; 510; 511 ]
+              in
+              let rec attempt n =
+                match
+                  Codex_agent_identity.register_agent_task ~send
+                    ~authapi_base_url key
+                with
+                | Ok task_id -> Ok { record with M.task_id = Some task_id }
+                | Error msg
+                  when n < M.max_agent_identity_bootstrap_attempts
+                       && retryable msg ->
+                    attempt (n + 1)
+                | Error msg -> Error (other_error msg)
+              in
+              attempt 1);
   }
+
+(* AgentIdentityAuth::from_record / from_jwt over the hydration
+   seam: a verified or stored record is only usable once its
+   task registration has settled. *)
+let agent_identity_auth_of_record ~hydration ~record ~authapi_base_url =
+  match hydration.register_agent_task ~record ~authapi_base_url with
+  | Ok record ->
+      Ok
+        (Auth_agent_identity
+           { ai_record = record; ai_authapi_base_url = authapi_base_url })
+  | Error e -> Error e
+
+let verified_record_from_jwt ~hydration ~jwt ~chatgpt_base_url =
+  hydration.verify_agent_identity_jwt ~jwt ~chatgpt_base_url
+
+let from_agent_identity_jwt_with_authapi_base_url ~hydration ~jwt
+    ~chatgpt_base_url ~authapi_base_url =
+  let base_url =
+    match chatgpt_base_url with
+    | Some url -> url
+    | None -> "https://chatgpt.com/backend-api"
+  in
+  let base_url =
+    let n = ref (String.length base_url) in
+    while !n > 0 && base_url.[!n - 1] = '/' do
+      decr n
+    done;
+    String.sub base_url 0 !n
+  in
+  match verified_record_from_jwt ~hydration ~jwt ~chatgpt_base_url:base_url with
+  | Error e -> Error e
+  | Ok record ->
+      agent_identity_auth_of_record ~hydration ~record ~authapi_base_url
+
+let from_agent_identity_jwt ~hydration ?(getenv = Sys.getenv_opt) ~jwt
+    ~chatgpt_base_url () =
+  match
+    M.agent_identity_authapi_base_url ~getenv ~chatgpt_base_url ()
+  with
+  | Error msg -> Error (other_error msg)
+  | Ok authapi_base_url ->
+      from_agent_identity_jwt_with_authapi_base_url ~hydration ~jwt
+        ~chatgpt_base_url ~authapi_base_url
+
+let agent_identity_record_of_auth = function
+  | Auth_agent_identity ai -> Some ai.ai_record
+  | _ -> None
+
+let run_task_id = function
+  | Auth_agent_identity ai -> ai.ai_record.M.task_id
+  | _ -> None
 
 let trim_end_slashes s =
   let n = ref (String.length s) in
@@ -560,22 +695,14 @@ let from_auth_dot_json ~hydration ~codex_home ~auth_dot_json ~store_mode
                       ~chatgpt_base_url:base_url
                   with
                   | Ok record ->
-                      Ok
-                        (Auth_agent_identity
-                           {
-                             ai_record = record;
-                             ai_authapi_base_url = authapi_base_url;
-                           })
+                      agent_identity_auth_of_record ~hydration ~record
+                        ~authapi_base_url
                   | Error e -> Error e)
               | _ -> (
                   match record_of_agent_identity_json material with
                   | Some record ->
-                      Ok
-                        (Auth_agent_identity
-                           {
-                             ai_record = record;
-                             ai_authapi_base_url = authapi_base_url;
-                           })
+                      agent_identity_auth_of_record ~hydration ~record
+                        ~authapi_base_url
                   | None ->
                       Error
                         (other_error
@@ -1064,6 +1191,29 @@ let auth_config_default codex_home =
     cfg_managed_policy = managed_auth_policy_default;
   }
 
+(* AuthManagerConfig view: every field carries over, the
+   ChatGPT base URL becomes present. *)
+type auth_manager_config_source = {
+  src_codex_home : string;
+  src_store_mode : M.auth_credentials_store_mode;
+  src_keyring_kind : M.auth_keyring_backend_kind;
+  src_forced_login_method : forced_login_method option;
+  src_forced_workspace_id : string list option;
+  src_managed_policy : managed_auth_policy;
+  src_chatgpt_base_url : string;
+}
+
+let auth_config_from source =
+  {
+    cfg_codex_home = source.src_codex_home;
+    cfg_store_mode = source.src_store_mode;
+    cfg_keyring_kind = source.src_keyring_kind;
+    cfg_forced_login_method = source.src_forced_login_method;
+    cfg_chatgpt_base_url = Some source.src_chatgpt_base_url;
+    cfg_forced_workspace_id = source.src_forced_workspace_id;
+    cfg_managed_policy = source.src_managed_policy;
+  }
+
 let config_is_login_method_allowed config method_ =
   policy_allows_login_method config.cfg_managed_policy method_
     config.cfg_forced_login_method config.cfg_forced_workspace_id
@@ -1273,13 +1423,11 @@ let load_auth ~hydration ?(getenv = Sys.getenv_opt) ~codex_home
                           hydration.verify_agent_identity_jwt ~jwt
                             ~chatgpt_base_url:base_url
                         in
-                        Ok
-                          (Some
-                             (Auth_agent_identity
-                                {
-                                  ai_record = verified;
-                                  ai_authapi_base_url = authapi_base_url;
-                                })))
+                        let* auth =
+                          agent_identity_auth_of_record ~hydration
+                            ~record:verified ~authapi_base_url
+                        in
+                        Ok (Some auth))
               | None -> (
                   if store_mode = M.Ephemeral then Ok None
                   else
@@ -1331,19 +1479,20 @@ let load_auth ~hydration ?(getenv = Sys.getenv_opt) ~codex_home
                       | None -> Ok ()
                     in
                     from_json auth_dot_json store_mode))
-let config_load_auth_with_cached ~hydration ?getenv config
+let config_load_auth_with_cached ~hydration ?(getenv = Sys.getenv_opt) config
     ~enable_codex_api_key_env ~allowed_auth_modes ~cached_auth =
   let allowed = config_allowed_login_methods config in
   let workspaces = config_effective_workspaces config in
   let agent_identity_authapi_base_url =
     match
-      M.agent_identity_authapi_base_url ~chatgpt_base_url:config.cfg_chatgpt_base_url ()
+      M.agent_identity_authapi_base_url ~getenv
+        ~chatgpt_base_url:config.cfg_chatgpt_base_url ()
     with
     | Ok url -> Some url
     | Error _ -> None
   in
   let result =
-    load_auth ~hydration ?getenv ~codex_home:config.cfg_codex_home
+    load_auth ~hydration ~getenv ~codex_home:config.cfg_codex_home
       ~enable_codex_api_key_env ~store_mode:config.cfg_store_mode
       ~allowed_login_methods:(Some allowed) ~forced_workspace_id:workspaces
       ~chatgpt_base_url:config.cfg_chatgpt_base_url
@@ -1380,22 +1529,15 @@ let logout_with_message ~codex_home ~message ~store_mode ~keyring_kind =
   in
   Error (other_error error_message)
 
-let enforce_login_restrictions ~hydration ?getenv config =
+let enforce_login_restrictions_with_agent_identity_authapi_base_url ~hydration
+    ?(getenv = Sys.getenv_opt) config ~agent_identity_authapi_base_url =
   if
     config.cfg_forced_login_method = None
     && config.cfg_forced_workspace_id = None
   then Ok ()
   else
-    let agent_identity_authapi_base_url =
-      match
-        M.agent_identity_authapi_base_url
-          ~chatgpt_base_url:config.cfg_chatgpt_base_url ()
-      with
-      | Ok url -> Some url
-      | Error _ -> None
-    in
     match
-      load_auth ~hydration ?getenv ~codex_home:config.cfg_codex_home
+      load_auth ~hydration ~getenv ~codex_home:config.cfg_codex_home
         ~enable_codex_api_key_env:true ~store_mode:config.cfg_store_mode
         ~allowed_login_methods:None ~forced_workspace_id:None
         ~chatgpt_base_url:config.cfg_chatgpt_base_url
@@ -1485,6 +1627,18 @@ let enforce_login_restrictions ~hydration ?getenv config =
                             ~codex_home:config.cfg_codex_home ~message
                             ~store_mode:config.cfg_store_mode
                             ~keyring_kind:config.cfg_keyring_kind))))
+
+let enforce_login_restrictions ~hydration ?(getenv = Sys.getenv_opt) config =
+  let agent_identity_authapi_base_url =
+    match
+      M.agent_identity_authapi_base_url ~getenv
+        ~chatgpt_base_url:config.cfg_chatgpt_base_url ()
+    with
+    | Ok url -> Some url
+    | Error _ -> None
+  in
+  enforce_login_restrictions_with_agent_identity_authapi_base_url ~hydration
+    ~getenv config ~agent_identity_authapi_base_url
 
 (* ---------- token refresh ---------- *)
 

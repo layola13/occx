@@ -1150,7 +1150,7 @@ let token_data_of_json j =
             | Some _ -> Error "invalid type for field `oauth_provenance`"
           in
           let* login_owner_id = serde_opt_string fields "login_owner_id" in
-          let* account_id = serde_req_opt_string fields "account_id" in
+          let* account_id = serde_opt_string fields "account_id" in
           let* id_token = parse_chatgpt_jwt_claims id_jwt in
           Ok
             { id_token; access_token; refresh_token; oauth_provenance;
