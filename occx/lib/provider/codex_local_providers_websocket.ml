@@ -844,6 +844,250 @@ let cli_pull_reporter_on_event reporter ~now = function
         reporter.cpr_last_line_len <- String.length text;
         header ^ "\r" ^ text ^ String.make pad ' '
 
+
+(* ---------- local provider client execution ----------
+   The verdict functions above are driven through an injected
+   send seam (the route-aware pool role upstream): a request
+   is (meth, url, headers, body); a transport failure is
+   either a route-construction error (surfaced verbatim by
+   the Ollama probe) or an ordinary transport error. The
+   connect timeout bounds connection establishment only, so
+   a slow response after connecting still passes. *)
+
+type local_send_error =
+  | Local_route_error of string
+  | Local_transport_error of string
+
+type local_send =
+  meth:string ->
+  url:string ->
+  headers:(string * string) list ->
+  body:string option ->
+  (int * string, local_send_error) result
+
+let local_send_error_message = function
+  | Local_route_error e | Local_transport_error e -> e
+
+type outbound_proxy_policy = Reqwest_default | Respect_system_proxy
+
+(* LM Studio client execution. *)
+type lmstudio_conn = {
+  lm_conn_base_url : string;
+  lm_conn_send : local_send;
+  lm_conn_connect_timeout_secs : float;
+}
+
+let lmstudio_check_server conn =
+  match
+    conn.lm_conn_send ~meth:"GET"
+      ~url:(lmstudio_models_url conn.lm_conn_base_url) ~headers:[]
+      ~body:None
+  with
+  | Error e -> lmstudio_check_server_verdict (Error (local_send_error_message e))
+  | Ok (status, _body) -> lmstudio_check_server_verdict (Ok status)
+
+let lmstudio_connect ~send ?(connect_timeout_secs = 5.0) base_url =
+  let conn =
+    {
+      lm_conn_base_url = base_url;
+      lm_conn_send = send;
+      lm_conn_connect_timeout_secs = connect_timeout_secs;
+    }
+  in
+  match lmstudio_check_server conn with
+  | Ok () -> Ok conn
+  | Error e -> Error e
+
+let lmstudio_fetch_models conn =
+  match
+    conn.lm_conn_send ~meth:"GET"
+      ~url:(lmstudio_models_url conn.lm_conn_base_url) ~headers:[]
+      ~body:None
+  with
+  | Error e ->
+      lmstudio_fetch_models_verdict (Error (local_send_error_message e))
+  | Ok (status, body) -> lmstudio_fetch_models_verdict (Ok (status, body))
+
+let lmstudio_load_model conn model =
+  match
+    conn.lm_conn_send ~meth:"POST"
+      ~url:(lmstudio_responses_url conn.lm_conn_base_url)
+      ~headers:lmstudio_load_model_headers
+      ~body:(Some (J.to_string (lmstudio_load_model_body model)))
+  with
+  | Error e -> (
+      match lmstudio_load_model_verdict model (Error (local_send_error_message e)) with
+      | Ok _ -> Ok ()
+      | Error e -> Error e)
+  | Ok (status, _body) -> (
+      match lmstudio_load_model_verdict model (Ok status) with
+      | Ok _ -> Ok ()
+      | Error e -> Error e)
+
+(* find_lms_with_home_dir over the real filesystem: PATH
+   lookup first, then {home}/.lmstudio/bin/lms. *)
+let lmstudio_find_lms_real ?home_dir ?(getenv = Sys.getenv_opt) () =
+  let in_path =
+    match getenv "PATH" with
+    | None -> false
+    | Some path ->
+        String.split_on_char ':' path
+        |> List.exists (fun dir ->
+               dir <> ""
+               &&
+               let candidate = Filename.concat dir "lms" in
+               try
+                 Unix.access candidate [ Unix.X_OK ];
+                 true
+               with Unix.Unix_error _ -> false)
+  in
+  let home =
+    match home_dir with
+    | Some dir -> dir
+    | None -> Option.value (getenv "HOME") ~default:""
+  in
+  lmstudio_find_lms ~in_path ~home ~windows:false
+    ~fallback_exists:Sys.file_exists
+
+(* Ollama client execution. The client carries the factory
+   outbound-proxy policy and the legacy custom-CA fallback
+   flag connect sets; an invalid custom CA is fatal only
+   under RespectSystemProxy (the error names the CA env var
+   and no request is sent), while the reqwest-default route
+   falls back to system roots. *)
+type ollama_conn = {
+  ol_conn_client : ollama_client;
+  ol_conn_send : local_send;
+  ol_conn_policy : outbound_proxy_policy;
+  ol_conn_legacy_custom_ca_fallback : bool;
+  ol_conn_connect_timeout_secs : float;
+}
+
+let ollama_probe_server conn =
+  match
+    conn.ol_conn_send ~meth:"GET"
+      ~url:(ollama_probe_url conn.ol_conn_client) ~headers:[] ~body:None
+  with
+  | Error (Local_route_error e) ->
+      ollama_probe_verdict conn.ol_conn_client (Ol_probe_route_error e)
+  | Error (Local_transport_error e) ->
+      ollama_probe_verdict conn.ol_conn_client (Ol_probe_transport_error e)
+  | Ok (status, _body) ->
+      ollama_probe_verdict conn.ol_conn_client (Ol_probe_status status)
+
+let ollama_connect ~send ?(policy = Reqwest_default)
+    ?(connect_timeout_secs = 5.0) ?custom_ca base_url =
+  match (policy, custom_ca) with
+  | Respect_system_proxy, Some (env_name, false) ->
+      Error
+        (Printf.sprintf
+           "invalid custom CA certificate from %s: failed to parse PEM"
+           env_name)
+  | _ ->
+      let conn =
+        {
+          ol_conn_client = ollama_client_of_base_url base_url;
+          ol_conn_send = send;
+          ol_conn_policy = policy;
+          ol_conn_legacy_custom_ca_fallback =
+            ollama_legacy_custom_ca_fallback;
+          ol_conn_connect_timeout_secs = connect_timeout_secs;
+        }
+      in
+      (match ollama_probe_server conn with
+      | Ok () -> Ok conn
+      | Error e -> Error e)
+
+let ollama_fetch_models conn =
+  match
+    conn.ol_conn_send ~meth:"GET"
+      ~url:(ollama_tags_url conn.ol_conn_client) ~headers:[] ~body:None
+  with
+  | Error e -> ollama_fetch_models_verdict (Error (local_send_error_message e))
+  | Ok (status, body) -> ollama_fetch_models_verdict (Ok (status, body))
+
+let ollama_fetch_version conn =
+  match
+    conn.ol_conn_send ~meth:"GET"
+      ~url:(ollama_version_url conn.ol_conn_client) ~headers:[] ~body:None
+  with
+  | Error e -> ollama_fetch_version_verdict (Error (local_send_error_message e))
+  | Ok (status, body) -> ollama_fetch_version_verdict (Ok (status, body))
+
+(* pull_model_stream over a whole-body send: the NDJSON body
+   is fed through the line buffer in bounded chunks, so a
+   large line split across chunks still parses once its
+   newline arrives; events after error/success are dropped. *)
+let ollama_pull_model_stream conn model =
+  match
+    conn.ol_conn_send ~meth:"POST"
+      ~url:(ollama_pull_url conn.ol_conn_client)
+      ~headers:[ ("Content-Type", "application/json") ]
+      ~body:(Some (J.to_string (ollama_pull_body model)))
+  with
+  | Error e -> Error (local_send_error_message e)
+  | Ok (status, body) -> (
+      match ollama_pull_start_verdict (Ok status) with
+      | Error e -> Error e
+      | Ok () ->
+          let state = pull_stream_create () in
+          let events = ref [] in
+          let chunk_size = 8192 in
+          let rec feed offset =
+            if offset < String.length body then begin
+              let len = min chunk_size (String.length body - offset) in
+              events :=
+                !events
+                @ ollama_pull_feed_chunk state
+                    (String.sub body offset len);
+              feed (offset + len)
+            end
+          in
+          feed 0;
+          Ok !events)
+
+let ollama_pull_with_reporter conn model ~on_event =
+  match on_event (ollama_pull_initial_status model) with
+  | Error e -> Error e
+  | Ok () -> (
+      match ollama_pull_model_stream conn model with
+      | Error e -> Error e
+      | Ok events ->
+          let rec go = function
+            | [] ->
+                Error "Pull stream ended unexpectedly without success."
+            | Pull_success :: _ -> (
+                match on_event Pull_success with
+                | Ok () -> Ok ()
+                | Error e -> Error e)
+            | Pull_error err :: _ -> (
+                match on_event (Pull_error err) with
+                | Ok () -> Error (Printf.sprintf "Pull failed: %s" err)
+                | Error e -> Error e)
+            | event :: rest -> (
+                match on_event event with
+                | Ok () -> go rest
+                | Error e -> Error e)
+          in
+          go events)
+
+(* ensure_responses_supported / ensure_oss_ready over the
+   same client (version check reuses the existing client;
+   a fetch failure warns and is not fatal, a missing model
+   pulls). *)
+let ollama_ensure_responses_supported_conn conn =
+  match ollama_fetch_version conn with
+  | Error e -> Error e
+  | Ok version -> ollama_ensure_responses_supported version
+
+let ollama_ensure_oss_ready conn ?model ~on_event () =
+  let model = Option.value model ~default:ollama_default_oss_model in
+  match ollama_fetch_models conn with
+  | Error _err -> Ok ()
+  | Ok models ->
+      if List.exists (fun m -> m = model) models then Ok ()
+      else ollama_pull_with_reporter conn model ~on_event
+
 (* ================================================================== *)
 (* 3. Websocket auth (websocket-auth/src/lib.rs)                      *)
 (* ================================================================== *)

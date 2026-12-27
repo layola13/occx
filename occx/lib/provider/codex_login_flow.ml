@@ -22,8 +22,8 @@ module T = Codex_transport
 
 let send_http req = T.Sqrequest_transport.send req
 
-let post_form url form =
-  send_http
+let post_form_with send url form =
+  send
     {
       T.meth = "POST";
       url;
@@ -31,8 +31,8 @@ let post_form url form =
       body = Some form;
     }
 
-let post_json url json =
-  send_http
+let post_json_with send url json =
+  send
     {
       T.meth = "POST";
       url;
@@ -42,6 +42,9 @@ let post_json url json =
 
 let get_with_headers url headers =
   send_http { T.meth = "GET"; url; headers; body = None }
+
+let post_form url form = post_form_with send_http url form
+let post_json url json = post_json_with send_http url json
 
 (* ---------- oauth/error.rs surface ---------- *)
 
@@ -373,15 +376,20 @@ let parse_api_key_exchange_response body =
               Error "api key exchange response missing access_token")
       | None -> Error "api key exchange response missing access_token")
 
-let exchange_code_for_tokens ~issuer ~client_id ~redirect_uri ~pkce ~code =
+let exchange_code_for_tokens_send ~send ~issuer ~client_id ~redirect_uri
+    ~pkce ~code =
   let endpoint = A.token_endpoint_of_issuer issuer in
   let form = A.token_exchange_form ~client_id ~redirect_uri ~pkce ~code in
-  match post_form endpoint form with
+  match post_form_with send endpoint form with
   | Error msg -> Error (Transport_error msg)
   | Ok resp ->
       if resp.T.status >= 200 && resp.T.status < 300 then
         parse_exchanged_tokens resp.T.body
       else Error (Rejected { status = resp.T.status; body = resp.T.body })
+
+let exchange_code_for_tokens ~issuer ~client_id ~redirect_uri ~pkce ~code =
+  exchange_code_for_tokens_send ~send:send_http ~issuer ~client_id
+    ~redirect_uri ~pkce ~code
 
 (* exchange_code_for_tokens system-proxy fallback (server.rs):
    only a connect failure may retry the one-time code POST, and
@@ -470,7 +478,7 @@ let urlencoding_encode s =
 
 (* obtain_api_key: RFC 8693 token exchange for an API key,
    best-effort (caller ignores failure). *)
-let obtain_api_key ~issuer ~client_id ~id_token =
+let obtain_api_key_with_send ~send ~issuer ~client_id ~id_token =
   let endpoint = A.token_endpoint_of_issuer issuer in
   let form =
     String.concat "&"
@@ -484,7 +492,7 @@ let obtain_api_key ~issuer ~client_id ~id_token =
            ("subject_token_type", "urn:ietf:params:oauth:token-type:id_token");
          ])
   in
-  match post_form endpoint form with
+  match post_form_with send endpoint form with
   | Error msg -> Error msg
   | Ok resp ->
       if resp.T.status >= 200 && resp.T.status < 300 then
@@ -493,6 +501,9 @@ let obtain_api_key ~issuer ~client_id ~id_token =
         Error
           (Printf.sprintf "api key exchange failed with status %s"
              (U.http_status_display resp.T.status))
+
+let obtain_api_key ~issuer ~client_id ~id_token =
+  obtain_api_key_with_send ~send:send_http ~issuer ~client_id ~id_token
 
 (* Refresh: JSON body, 45s timeout upstream (sqrequest has no
    per-request timeout knob yet; registered in COVERAGE.md).
@@ -759,7 +770,8 @@ let revoke_auth_tokens auth =
 
 (* persist_tokens: Chatgpt mode, tokens + obtained api key,
    last_refresh = now. *)
-let persist_tokens ~codex_home ~mode ~api_key ~(tokens : exchanged_tokens) =
+let persist_tokens_gen ~issuer ~client_id ~codex_home ~mode ~api_key
+    ~(tokens : exchanged_tokens) =
   match A.parse_chatgpt_jwt_claims tokens.id_token with
   | Error e -> Error e
   | Ok id_token_info ->
@@ -774,14 +786,30 @@ let persist_tokens ~codex_home ~mode ~api_key ~(tokens : exchanged_tokens) =
                 A.id_token = id_token_info;
                 access_token = tokens.access_token;
                 refresh_token = tokens.refresh_token;
-                oauth_provenance = None;
-                login_owner_id = None;
+                oauth_provenance =
+                  (match (issuer, client_id) with
+                  | Some issuer, Some client_id ->
+                      Some { A.issuer; client_id }
+                  | _ -> None);
+                login_owner_id =
+                  (match (issuer, client_id) with
+                  | Some _, Some _ -> Some (A.generate_state ())
+                  | _ -> None);
                 account_id = id_token_info.chatgpt_account_id;
               };
           last_refresh = Some (Unix.gettimeofday ());
         }
       in
       Codex_auth_modes.save_auth ~codex_home ~mode auth
+
+let persist_tokens ~codex_home ~mode ~api_key ~tokens =
+  persist_tokens_gen ~issuer:None ~client_id:None ~codex_home ~mode
+    ~api_key ~tokens
+
+let persist_tokens_with_provenance ~issuer ~client_id ~codex_home ~mode
+    ~api_key ~tokens =
+  persist_tokens_gen ~issuer:(Some issuer) ~client_id:(Some client_id)
+    ~codex_home ~mode ~api_key ~tokens
 
 (* ---------- success_page.rs compose_success_url ---------- *)
 
@@ -947,7 +975,13 @@ let bind_server port =
   in
   let rec attempt p ~cancel_attempted ~using_fallback ~attempts =
     match try_bind p with
-    | Ok fd -> Ok (fd, p)
+    | Ok fd ->
+        let actual =
+          match Unix.getsockname fd with
+          | Unix.ADDR_INET (_, actual) -> actual
+          | Unix.ADDR_UNIX _ -> p
+        in
+        Ok (fd, actual)
     | Error Unix.EADDRINUSE ->
         let cancel_attempted =
           if (not cancel_attempted) && not using_fallback then begin
@@ -1095,9 +1129,17 @@ let run_login_server options =
 let cancel_login_server server =
   ignore (send_cancel_request server.actual_port)
 
+type login_error = { login_error_kind : string; login_error_message : string }
+
+let login_error kind message =
+  { login_error_kind = kind; login_error_message = message }
+
 (* block_until_done: accept loop with upstream route semantics.
-   Returns the callback result (onboarding entrypoint). *)
-let block_until_done server =
+   Returns the callback result (onboarding entrypoint). The
+   typed form carries the io::ErrorKind spelling upstream
+   attaches (PermissionDenied for provider/workspace denials,
+   InvalidData for a missing code, Interrupted for cancel). *)
+let block_until_done_with_send_typed ~send server =
   let opts = server.options in
   let callback_result = ref None in
   let rec loop () =
@@ -1155,7 +1197,7 @@ let block_until_done server =
               [ ("content-type", "text/html; charset=utf-8") ]
               (render_login_error_page ~message ~error_code:(Some code)
                  ~error_description:description);
-            finish (Error message)
+            finish (Error (login_error "PermissionDenied" message))
         | Error A.Missing_code ->
             let message =
               "Missing authorization code. Sign-in could not be completed."
@@ -1165,10 +1207,10 @@ let block_until_done server =
               (render_login_error_page ~message
                  ~error_code:(Some "missing_authorization_code")
                  ~error_description:None);
-            finish (Error message)
+            finish (Error (login_error "InvalidData" message))
         | Ok code -> (
             match
-              exchange_code_for_tokens ~issuer:opts.issuer
+              exchange_code_for_tokens_send ~send ~issuer:opts.issuer
                 ~client_id:opts.client_id
                 ~redirect_uri:server.redirect_uri ~pkce:server.pkce ~code
             with
@@ -1182,7 +1224,7 @@ let block_until_done server =
                   (render_login_error_page ~message
                      ~error_code:(Some "token_exchange_failed")
                      ~error_description:None);
-                finish (Error message)
+                finish (Error (login_error "Other" message))
             | Ok tokens -> (
                 let id_info = A.parse_chatgpt_jwt_claims tokens.id_token in
                 let workspace_check =
@@ -1199,11 +1241,11 @@ let block_until_done server =
                       (render_login_error_page ~message
                          ~error_code:(Some "workspace_restriction")
                          ~error_description:None);
-                    finish (Error message)
+                    finish (Error (login_error "PermissionDenied" message))
                 | Ok () ->
                     let api_key =
                       match
-                        obtain_api_key ~issuer:opts.issuer
+                        obtain_api_key_with_send ~send ~issuer:opts.issuer
                           ~client_id:opts.client_id
                           ~id_token:tokens.id_token
                       with
@@ -1211,8 +1253,10 @@ let block_until_done server =
                       | Error _ -> None
                     in
                     (match
-                       persist_tokens ~codex_home:opts.codex_home
-                         ~mode:opts.store_mode ~api_key ~tokens
+                       persist_tokens_with_provenance ~issuer:opts.issuer
+                         ~client_id:opts.client_id
+                         ~codex_home:opts.codex_home ~mode:opts.store_mode
+                         ~api_key ~tokens
                      with
                     | Error err ->
                         let message =
@@ -1224,7 +1268,7 @@ let block_until_done server =
                           (render_login_error_page ~message
                              ~error_code:(Some "persist_failed")
                              ~error_description:(Some err));
-                        finish (Error message)
+                        finish (Error (login_error "Other" message))
                     | Ok () ->
                         callback_result :=
                           Some
@@ -1282,13 +1326,24 @@ let block_until_done server =
                   { Codex_auth_modes.onboarding_entrypoint = None }))
     | "/cancel" ->
         write_response client_fd 200 [] "Login cancelled";
-        finish (Error "Login cancelled")
+        finish (Error (login_error "Interrupted" "Login cancelled"))
     | _ ->
         write_response client_fd 404 [] "Not Found";
         Unix.close client_fd;
         loop ()
   in
   loop ()
+
+let block_until_done_with_send ~send server =
+  match block_until_done_with_send_typed ~send server with
+  | Ok _ as ok -> ok
+  | Error e -> Error e.login_error_message
+
+let block_until_done_typed server =
+  block_until_done_with_send_typed ~send:send_http server
+
+let block_until_done server =
+  block_until_done_with_send ~send:send_http server
 
 (* ---------- device_code_auth.rs execution ---------- *)
 
@@ -1367,9 +1422,9 @@ let parse_user_code_response body =
         | _ -> Error "device code response missing device_auth_id/user_code")
   | Ok _ -> Error "device code response is not an object"
 
-let request_device_code ~issuer ~client_id =
+let request_device_code_with_send ~send ~issuer ~client_id =
   let url = A.device_usercode_url issuer in
-  match post_json url (A.device_usercode_request_json ~client_id) with
+  match post_json_with send url (A.device_usercode_request_json ~client_id) with
   | Error msg -> Error msg
   | Ok resp ->
       if resp.T.status = 404 then Error A.device_code_not_enabled_message
@@ -1388,6 +1443,9 @@ let request_device_code ~issuer ~client_id =
                 device_auth_id;
                 interval;
               }
+
+let request_device_code ~issuer ~client_id =
+  request_device_code_with_send ~send:send_http ~issuer ~client_id
 
 type device_code_success = {
   authorization_code : string;
@@ -1418,13 +1476,14 @@ let parse_device_code_success body =
           | _ -> Error "device auth response missing code fields")
       | None -> Error "device auth response missing code fields")
 
-let poll_for_token ~issuer ~device_auth_id ~user_code ~interval =
+let poll_for_token_with_send ~send ~issuer ~device_auth_id ~user_code
+    ~interval =
   let url = A.device_token_url issuer in
   let max_wait = float_of_int A.device_auth_max_wait_seconds in
   let start = Unix.gettimeofday () in
   let rec loop () =
     match
-      post_json url
+      post_json_with send url
         (A.device_token_poll_request_json ~device_auth_id ~user_code)
     with
     | Error msg -> Error msg
@@ -1445,13 +1504,17 @@ let poll_for_token ~issuer ~device_auth_id ~user_code ~interval =
   in
   loop ()
 
-let complete_device_code_login ~options ~device_code =
+let poll_for_token ~issuer ~device_auth_id ~user_code ~interval =
+  poll_for_token_with_send ~send:send_http ~issuer ~device_auth_id
+    ~user_code ~interval
+
+let complete_device_code_login_with_send_typed ~send ~options ~device_code =
   let issuer = options.issuer in
   match
-    poll_for_token ~issuer ~device_auth_id:device_code.A.device_auth_id
+    poll_for_token_with_send ~send ~issuer ~device_auth_id:device_code.A.device_auth_id
       ~user_code:device_code.A.user_code ~interval:device_code.A.interval
   with
-  | Error e -> Error e
+  | Error e -> Error (login_error "Other" e)
   | Ok success -> (
       let pkce =
         {
@@ -1460,39 +1523,67 @@ let complete_device_code_login ~options ~device_code =
         }
       in
       match
-        exchange_code_for_tokens ~issuer ~client_id:options.client_id
+        exchange_code_for_tokens_send ~send ~issuer
+          ~client_id:options.client_id
           ~redirect_uri:(A.device_redirect_uri issuer) ~pkce
           ~code:success.authorization_code
       with
       | Error err ->
           Error
-            (Printf.sprintf "device code exchange failed: %s"
-               (oauth_error_to_string err))
+            (login_error "Other"
+               (Printf.sprintf "device code exchange failed: %s"
+                  (oauth_error_to_string err)))
       | Ok tokens -> (
           match A.parse_chatgpt_jwt_claims tokens.id_token with
-          | Error e -> Error e
+          | Error e -> Error (login_error "Other" e)
           | Ok info -> (
               match
                 A.ensure_workspace_allowed
                   options.forced_chatgpt_workspace_id info
               with
-              | Error message -> Error message
-              | Ok () ->
-                  persist_tokens ~codex_home:options.codex_home
-                    ~mode:options.store_mode ~api_key:None ~tokens)))
+              | Error message ->
+                  Error (login_error "PermissionDenied" message)
+              | Ok () -> (
+                  match
+                    persist_tokens_with_provenance ~issuer
+                      ~client_id:options.client_id
+                      ~codex_home:options.codex_home
+                      ~mode:options.store_mode ~api_key:None ~tokens
+                  with
+                  | Ok () -> Ok ()
+                  | Error e -> Error (login_error "Other" e)))))
 
-let run_device_code_login ~options ~version =
+let complete_device_code_login ~options ~device_code =
   match
-    request_device_code ~issuer:options.issuer ~client_id:options.client_id
+    complete_device_code_login_with_send_typed ~send:send_http ~options
+      ~device_code
   with
-  | Error e -> Error e
+  | Ok () -> Ok ()
+  | Error e -> Error e.login_error_message
+
+let run_device_code_login_with_send_typed ~send ~options ~version =
+  match
+    request_device_code_with_send ~send ~issuer:options.issuer
+      ~client_id:options.client_id
+  with
+  | Error e ->
+      let kind =
+        if e = A.device_code_not_enabled_message then "NotFound"
+        else "Other"
+      in
+      Error (login_error kind e)
   | Ok device_code ->
       print_string
         (A.device_code_prompt ~version
            ~verification_url:device_code.A.verification_url
            ~code:device_code.A.user_code);
       flush stdout;
-      complete_device_code_login ~options ~device_code
+      complete_device_code_login_with_send_typed ~send ~options ~device_code
+
+let run_device_code_login ~options ~version =
+  match run_device_code_login_with_send_typed ~send:send_http ~options ~version with
+  | Ok () -> Ok ()
+  | Error e -> Error e.login_error_message
 
 (* ---------- oauth_session surface (gateway/managed OAuth) ---- *)
 

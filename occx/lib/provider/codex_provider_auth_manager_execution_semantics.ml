@@ -494,6 +494,70 @@ let record_of_claims (claims : Codex_agent_identity.jwt_claims) :
     task_id = None;
   }
 
+(* Retryable registration classification (agent-identity
+   is_retryable_registration_error): HTTP 429 or any 5xx. The
+   send seam surfaces the status in the error message. *)
+let registration_error_retryable message =
+  let contains needle =
+    let n = String.length message and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub message i m = needle || go (i + 1))
+    in
+    m = 0 || go 0
+  in
+  contains "status 429"
+  || List.exists
+       (fun status -> contains (Printf.sprintf "status %d" status))
+       [ 500; 501; 502; 503; 504; 505; 506; 507; 508; 510; 511 ]
+
+(* classify_bootstrap_error over io_error: a retryable
+   registration failure that exhausted its attempts becomes
+   BootstrapUnavailable (fallback-eligible); anything else
+   passes through unchanged (hard failure). *)
+let classify_bootstrap_io_error ~operation error =
+  if registration_error_retryable error.ST.message then
+    other_error
+      (Printf.sprintf
+         "agent identity bootstrap unavailable after %d attempts during           %s: %s"
+         M.max_agent_identity_bootstrap_attempts operation
+         error.ST.message)
+  else error
+
+let bootstrap_unavailable_of_io_error error =
+  let prefix = "agent identity bootstrap unavailable after " in
+  let n = String.length error.ST.message and m = String.length prefix in
+  if n >= m && String.sub error.ST.message 0 m = prefix then Some error
+  else None
+
+let register_task_with_retries ~send ~record ~authapi_base_url =
+  match
+    Codex_agent_identity.public_key_ssh_from_private_key
+      record.M.agent_private_key
+  with
+  | Error msg -> Error (other_error msg)
+  | Ok _ ->
+      if not (M.record_needs_task_registration record) then Ok record
+      else
+        let key : Codex_agent_identity.agent_identity_key =
+          {
+            agent_runtime_id = record.M.agent_runtime_id;
+            private_key_pkcs8_base64 = record.M.agent_private_key;
+          }
+        in
+        let rec attempt n =
+          match
+            Codex_agent_identity.register_agent_task ~send
+              ~authapi_base_url key
+          with
+          | Ok task_id -> Ok { record with M.task_id = Some task_id }
+          | Error msg
+            when n < M.max_agent_identity_bootstrap_attempts
+                 && registration_error_retryable msg ->
+              attempt (n + 1)
+          | Error msg -> Error (other_error msg)
+        in
+        attempt 1
+
 let default_hydration ?(send = default_send) ?(getenv = Sys.getenv_opt) () =
   {
     hydrate_pat =
@@ -543,57 +607,62 @@ let default_hydration ?(send = default_send) ?(getenv = Sys.getenv_opt) () =
                     | Ok claims -> Ok (record_of_claims claims)
                     | Error msg -> Error (other_error msg)))));
     register_agent_identity =
-      (fun ~binding:_ ~authapi_base_url:_ ->
-        Error (other_error "agent identity registration is unavailable"));
+      (fun ~binding ~authapi_base_url ->
+        (* register_managed_chatgpt_agent_identity: fresh key
+           material, registration retried on retryable failures
+           and classified under "agent identity registration",
+           then from_record task registration classified under
+           "agent task registration". *)
+        let key_material =
+          Codex_agent_identity.generate_agent_key_material ()
+        in
+        let abom =
+          Codex_agent_identity.build_abom ~version:"0.0.0"
+            ~session_source:"cli"
+        in
+        let rec attempt n =
+          match
+            Codex_agent_identity.register_agent_identity ~send
+              ~authapi_base_url ~access_token:binding.binding_access_token
+              ~is_fedramp_account:binding.binding_is_fedramp ~key_material
+              ~abom ~capabilities:M.managed_registration_capabilities
+          with
+          | Ok runtime_id -> Ok runtime_id
+          | Error msg
+            when n < M.max_agent_identity_bootstrap_attempts
+                 && registration_error_retryable msg ->
+              attempt (n + 1)
+          | Error msg -> Error (other_error msg)
+        in
+        match attempt 1 with
+        | Error e ->
+            Error
+              (classify_bootstrap_io_error
+                 ~operation:M.managed_registration_operation e)
+        | Ok runtime_id ->
+            let record =
+              M.record_of_managed_binding ~runtime_id
+                ~private_key:key_material.private_key_pkcs8_base64
+                ~account_id:binding.binding_account_id
+                ~chatgpt_user_id:binding.binding_chatgpt_user_id
+                ~email:binding.binding_email
+                ~plan_type:
+                  (match binding.binding_plan_type with
+                  | A.Known plan -> A.known_plan_raw_value plan
+                  | A.Unknown raw -> raw)
+                ~chatgpt_account_is_fedramp:binding.binding_is_fedramp
+            in
+            (match
+               register_task_with_retries ~send ~record ~authapi_base_url
+             with
+            | Ok record -> Ok record
+            | Error e ->
+                Error
+                  (classify_bootstrap_io_error
+                     ~operation:M.managed_task_registration_operation e)));
     register_agent_task =
       (fun ~record ~authapi_base_url ->
-        (* AgentIdentityAuth::from_record: the private key is
-           validated even when a task id is already present,
-           and a missing/blank task id registers with retries
-           on retryable registration failures. *)
-        match
-          Codex_agent_identity.public_key_ssh_from_private_key
-            record.M.agent_private_key
-        with
-        | Error msg -> Error (other_error msg)
-        | Ok _ ->
-            if not (M.record_needs_task_registration record) then Ok record
-            else
-              let key : Codex_agent_identity.agent_identity_key =
-                {
-                  agent_runtime_id = record.M.agent_runtime_id;
-                  private_key_pkcs8_base64 = record.M.agent_private_key;
-                }
-              in
-              let retryable message =
-                let contains needle =
-                  let n = String.length message
-                  and m = String.length needle in
-                  let rec go i =
-                    i + m <= n
-                    && (String.sub message i m = needle || go (i + 1))
-                  in
-                  m = 0 || go 0
-                in
-                contains "status 429"
-                || List.exists
-                     (fun status ->
-                       contains (Printf.sprintf "status %d" status))
-                     [ 500; 501; 502; 503; 504; 505; 506; 507; 508; 510; 511 ]
-              in
-              let rec attempt n =
-                match
-                  Codex_agent_identity.register_agent_task ~send
-                    ~authapi_base_url key
-                with
-                | Ok task_id -> Ok { record with M.task_id = Some task_id }
-                | Error msg
-                  when n < M.max_agent_identity_bootstrap_attempts
-                       && retryable msg ->
-                    attempt (n + 1)
-                | Error msg -> Error (other_error msg)
-              in
-              attempt 1);
+        register_task_with_retries ~send ~record ~authapi_base_url);
   }
 
 (* AgentIdentityAuth::from_record / from_jwt over the hydration
@@ -1744,6 +1813,146 @@ let persist_managed_chatgpt_agent_identity_record auth record =
                           | None -> ());
                           Ok ()))))
   | _ -> Ok ()
+
+(* ---------- CodexAuth::agent_identity_auth ---------- *)
+
+let stored_managed_chatgpt_agent_identity_record auth account_id =
+  match get_current_auth_json auth with
+  | Some json -> (
+      match json.A.agent_identity with
+      | Some material -> (
+          match record_of_agent_identity_json material with
+          | Some record when record.M.account_id = account_id ->
+              Some record
+          | _ -> None)
+      | None -> None)
+  | None -> None
+
+let managed_binding_of_auth auth forced_workspace_id =
+  if not (is_chatgpt_auth auth) then None
+  else
+    match get_token_data auth with
+    | Error _ -> None
+    | Ok token_data ->
+        let forced =
+          match forced_workspace_id with
+          | Some [ workspace_id ] when workspace_id <> "" ->
+              Some workspace_id
+          | _ -> None
+        in
+        let account_id =
+          match forced with
+          | Some _ as f -> f
+          | None -> (
+              match token_data.account_id with
+              | Some account when account <> "" -> Some account
+              | _ -> token_data.id_token.chatgpt_account_id)
+        in
+        let chatgpt_user_id =
+          match token_data.id_token.chatgpt_user_id with
+          | Some user when user <> "" -> Some user
+          | _ -> None
+        in
+        (match (account_id, chatgpt_user_id) with
+        | Some account_id, Some chatgpt_user_id ->
+            Some
+              {
+                binding_account_id = account_id;
+                binding_chatgpt_user_id = chatgpt_user_id;
+                binding_email = token_data.id_token.email;
+                binding_plan_type =
+                  Option.value (account_plan_type auth)
+                    ~default:(A.Unknown "unknown");
+                binding_is_fedramp = is_fedramp_account auth;
+                binding_access_token = token_data.access_token;
+              }
+        | _ -> None)
+
+let ensure_managed_chatgpt_agent_identity ~hydration auth
+    ~authapi_base_url ~forced_workspace_id =
+  match managed_binding_of_auth auth forced_workspace_id with
+  | None -> Error (other_error "ChatGPT auth is unavailable")
+  | Some binding -> (
+      let stored =
+        match
+          stored_managed_chatgpt_agent_identity_record auth
+            binding.binding_account_id
+        with
+        | Some record
+          when M.record_matches_managed_chatgpt_binding record
+                 ~account_id:binding.binding_account_id
+                 ~chatgpt_user_id:binding.binding_chatgpt_user_id ->
+            Some record
+        | _ -> None
+      in
+      match stored with
+      | Some record -> (
+          let should_persist = M.record_needs_task_registration record in
+          match
+            hydration.register_agent_task ~record ~authapi_base_url
+          with
+          | Error e ->
+              Error
+                (classify_bootstrap_io_error
+                   ~operation:M.managed_task_registration_operation e)
+          | Ok record ->
+              if should_persist then
+                match
+                  persist_managed_chatgpt_agent_identity_record auth record
+                with
+                | Error e -> Error e
+                | Ok () ->
+                    Ok
+                      (Auth_agent_identity
+                         { ai_record = record; ai_authapi_base_url = authapi_base_url })
+              else
+                Ok
+                  (Auth_agent_identity
+                     { ai_record = record; ai_authapi_base_url = authapi_base_url }))
+      | None -> (
+          match
+            hydration.register_agent_identity ~binding ~authapi_base_url
+          with
+          | Error e -> Error e
+          | Ok record -> (
+              match
+                persist_managed_chatgpt_agent_identity_record auth record
+              with
+              | Error e -> Error e
+              | Ok () ->
+                  Ok
+                    (Auth_agent_identity
+                       {
+                         ai_record = record;
+                         ai_authapi_base_url = authapi_base_url;
+                       }))))
+
+(* AgentIdentityAuthPolicy: JwtOnly never registers managed
+   identity for ChatGPT auth; non-ChatGPT modes yield None;
+   an existing agent-identity auth is itself. *)
+let agent_identity_auth ~hydration auth ~policy
+    ~agent_identity_authapi_base_url ~forced_workspace_id =
+  match auth with
+  | Auth_agent_identity _ -> Ok (Some auth)
+  | Auth_chatgpt _ ->
+      if policy = M.Jwt_only then Ok None
+      else
+        (match
+           M.require_agent_identity_authapi_base_url
+             agent_identity_authapi_base_url
+         with
+        | Error msg -> Error (other_error msg)
+        | Ok authapi_base_url -> (
+            match
+              ensure_managed_chatgpt_agent_identity ~hydration auth
+                ~authapi_base_url ~forced_workspace_id
+            with
+            | Ok agent_auth -> Ok (Some agent_auth)
+            | Error e -> Error e))
+  | Auth_api_key _ | Auth_chatgpt_tokens _ | Auth_headers _
+  | Auth_personal_access_token _ | Auth_bedrock_api_key _
+  | Auth_bedrock_access_keys _ ->
+      Ok None
 
 type refresh_response = {
   rr_id_token : string option;

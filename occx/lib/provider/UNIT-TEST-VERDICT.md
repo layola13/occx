@@ -2524,3 +2524,92 @@ Selftest: dune build -j 2 green; full provider selftest
 771 ok checks, all self-checks passed, including the new
 unit surface round twenty-six registry checks; no
 previously passing check flipped.
+
+## Round twenty-seven expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 1,116 -> 1,153 (+37 new
+cases pinned in codex_provider_login_local_unit_surface.ml,
+registry_count 37, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 101, same
+exclusion classes as round twenty-six. No cross-track sums.
+
+Cluster: the login/local remainder (auth_tests.rs agent-identity
+registration 6, tests/suite/device_code_login.rs 5,
+tests/suite/login_server_e2e.rs 9, ollama client/lib 9,
+lmstudio client 8), closing the login, ollama and lmstudio
+crates. Lion four-class split: pure semantic 4
+(forced-workspace query shaping, find_lms fallback shaping,
+proxy-policy and custom-CA policy decisions), mock IO 33
+(scripted send seam in the wiremock role, real loopback login
+server, temp homes, openssl-generated RS256 signing key),
+blocked 0 (the fallback-port case skips only when 1455/1457
+are already occupied, as upstream), implementation detail 3
+arms (connect timeout pinned as connect-only through a slow
+scripted response, proxy routing pinned at the send seam with
+the policy carried on the client, custom-CA validity injected
+at the connect seam).
+
+True-difference roots found and fixed in production
+(fail-open first: managed identity registration, credential
+provenance, callback error classification):
+
+- R108 managed agent-identity registration was a stub: the
+  default hydration returned "agent identity registration is
+  unavailable" and CodexAuth::agent_identity_auth had no
+  production entry, so ChatGPT auth could never register,
+  reuse or persist a managed identity and JwtOnly was
+  unobservable. The hydration now registers with fresh key
+  material, retries retryable failures three attempts,
+  classifies exhaustion as BootstrapUnavailable
+  (fallback-eligible) under "agent identity registration" /
+  "agent task registration", and agent_identity_auth applies
+  the policy ladder (existing identity is itself, non-ChatGPT
+  modes yield None, JwtOnly registers nothing, stored records
+  matching the binding are reused and only re-persisted when
+  task registration was needed). The registration HTTP error
+  now carries its status, without which retryable
+  classification could never fire.
+- R109 login persistence dropped provenance and owner:
+  persist_tokens wrote oauth_provenance and login_owner_id as
+  None, so a completed browser/device login lost its issuer,
+  client id and stable login identity. Server and device
+  completion now persist both (owner freshly generated, as
+  upstream).
+- R110 the login server had no send seam, no typed error
+  kind, and reported port 0: token exchange and api-key
+  obtain always rode sqrequest, terminal errors were bare
+  strings (PermissionDenied workspace/entitlement denials and
+  Interrupted cancellation were unobservable), and a port-0
+  bind returned 0 as the actual port, corrupting the redirect
+  URI. Send-seam and typed variants now thread through the
+  server and device flows, and the bound port is read back
+  from the socket.
+- R111 ollama/lmstudio clients were verdict-only: no
+  production entry connected, probed, fetched, pulled or
+  located lms, so proxy-policy preservation, invalid-CA
+  handling by policy, connect-only timeout and pull error
+  events were unwired. Client execution now drives the
+  verdicts through an injected send seam; an invalid custom
+  CA under RespectSystemProxy fails naming the CA env var
+  before any request, the reqwest-default route falls back,
+  and find_lms searches PATH then the home fallback on the
+  real filesystem.
+
+Negative probes permanent in the same checks: workspace
+mismatch and entitlement denial never persist credentials,
+unrecognized state metadata is rejected before code or
+provider-error processing with the stale auth file untouched,
+a non-retryable registration is a hard failure with no stored
+record, JWT task-registration exhaustion stays strict (not
+bootstrap-unavailable), a missing ollama server yields the
+exact connection error, and an in-stream pull error fails the
+pull (extra). Wiring: every probe drives production entries
+(agent_identity_auth, run_device_code_login_with_send_typed,
+run_login_server + block_until_done_with_send_typed,
+ollama_connect/fetch/pull/ensure, lmstudio_connect/fetch/
+check/find_lms_real), not local models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+772 ok checks, all self-checks passed, including the new
+unit surface round twenty-seven registry check; no previously
+passing check flipped.

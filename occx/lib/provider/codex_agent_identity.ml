@@ -391,7 +391,10 @@ let register_agent_identity ~send ~authapi_base_url ~access_token
         (Printf.sprintf "failed to send agent identity registration request to %s" url)
   | Ok resp ->
       if resp.T.status < 200 || resp.T.status >= 300 then
-        Error (Printf.sprintf "agent identity registration failed for %s" url)
+        Error
+          (Printf.sprintf
+             "agent identity registration failed for %s: status %d" url
+             resp.T.status)
       else
         match J.of_string resp.T.body with
         | Ok j -> (
