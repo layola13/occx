@@ -6831,3 +6831,69 @@ let bottom_pane_gap_registry_pin =
   && bottom_pane_gap_wiring_debt = 70
   && registered_total_after_bottom_pane_gap = 6_982
   && residual_after_bottom_pane_gap = 425
+(* ---- tui support round 11 line D: ui-tree layout/badge
+   remainder (2026-12-28).  Assigned history_cell +
+   transcript* cluster and diff*/exec_cell fallback were
+   name-by-name exhausted at c6f43ba2 (0 unregistered in
+   each against this registry, the selftest and every
+   prior census/checks module), so this line supplements
+   from the adjacent render-tree remainder
+   src/ui_tree_tests.rs (89 unregistered of 115, same
+   cluster as round-10 line D), first 72 in file order,
+   17 left.  Lion four-way: A 35, B 23, D 14 (format
+   frozen, state/wording pinned, never auto-accepted),
+   C 0 skip-counted.  Dual caliber, never mixed: A+B 58
+   versus D 14.  Pin/live: 72 pins, live-wired 0, wiring
+   debt 72.  Standalone registered 6,912 -> 6,984,
+   residual 495 -> 423; parallel round-11 lines must not
+   sum standalone figures, and integration should
+   re-derive name by name (only 126 upstream names appear
+   in no tui module, so the arithmetic residual overstates
+   the name-level pool).  Fail-open first: terminal
+   commands stripped, invalid colors/props/spacer/badge
+   shapes reject, links require unanimous destinations,
+   clipping never splits a wide glyph or a whole badge.
+   Assertions not weakened.  ococ overlap registered
+   only; no replacement.  Only occx/lib/tui/ files
+   changed; not pushed. *)
+let ui_tree_layout_badge_clusters =
+  [ { upstream_file = "src/ui_tree_tests.rs layout/justify/wrap";
+      upstream_tests = 40; verdict = Consistent;
+      occx_check = "unit ui tree layout badge";
+      note = "between rounds to nearest cell; gaps only between bands" };
+    { upstream_file = "src/ui_tree_tests.rs spacer/badge/list";
+      upstream_tests = 32; verdict = Consistent;
+      occx_check = "unit ui tree layout badge";
+      note = "spacer empty leaf; badge whole or marker; list hang indent" } ]
+
+let ui_tree_layout_badge_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    ui_tree_layout_badge_clusters
+
+let ui_tree_layout_badge_blocked_tests = 0
+let ui_tree_layout_badge_semantic_pins = 35 + 23
+let ui_tree_layout_badge_snapshot_frozen = 14
+let ui_tree_layout_badge_live_wired = 0
+let ui_tree_layout_badge_wiring_debt = 72
+
+let registered_total_after_ui_tree_layout_badge =
+  registered_total_after_support_round_ten
+  + ui_tree_layout_badge_mapped_tests
+
+let residual_after_ui_tree_layout_badge =
+  upstream_denominator
+  - registered_total_after_ui_tree_layout_badge
+
+let ui_tree_layout_badge_registry_pin =
+  ui_tree_layout_badge_mapped_tests = 72
+  && List.length ui_tree_layout_badge_clusters = 2
+  && ui_tree_layout_badge_blocked_tests = 0
+  && ui_tree_layout_badge_semantic_pins = 58
+  && ui_tree_layout_badge_snapshot_frozen = 14
+  && ui_tree_layout_badge_semantic_pins
+     + ui_tree_layout_badge_snapshot_frozen
+     = ui_tree_layout_badge_mapped_tests
+  && ui_tree_layout_badge_live_wired = 0
+  && ui_tree_layout_badge_wiring_debt = 72
+  && registered_total_after_ui_tree_layout_badge = 6_984
+  && residual_after_ui_tree_layout_badge = 423

@@ -5979,4 +5979,11 @@ let () =
     Codex_unit_test_bottom_pane_gap_checks.all_pins;
   check "unit test verdicts bottom pane gap registry"
     Codex_unit_test_verdicts.bottom_pane_gap_registry_pin;
+  check "unit ui tree layout badge census registry"
+    Codex_unit_test_ui_tree_layout_badge_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit ui tree layout badge " ^ name) ok)
+    Codex_unit_test_ui_tree_layout_badge_checks.all_pins;
+  check "unit test verdicts ui tree layout badge registry"
+    Codex_unit_test_verdicts.ui_tree_layout_badge_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

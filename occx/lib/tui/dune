@@ -867,6 +867,9 @@
   codex_bottom_pane_gap_state
   codex_unit_test_bottom_pane_gap_census
   codex_unit_test_bottom_pane_gap_checks))
+  codex_ui_tree_layout_badge_state
+  codex_unit_test_ui_tree_layout_badge_census
+  codex_unit_test_ui_tree_layout_badge_checks))
 
 (executable
  (name codex_tui_selftest)
