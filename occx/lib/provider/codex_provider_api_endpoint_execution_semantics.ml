@@ -221,13 +221,121 @@ let request_body_bytes = function
   | Some (Raw_body bytes) -> Some bytes
   | Some (Encoded_json_body body) -> Some (encoded_json_as_bytes body)
 
-(* Request::into_prepared: a Json body becomes EncodedJson. *)
+let request_has_private_body = function
+  | Some (Encoded_json_body body) -> body.private_json <> None
+  | _ -> false
+
+(* Request::prepare_wire_body (http-client request.rs): raw
+   bodies reject compression; encoded JSON compresses once
+   under zstd (a preset content-encoding is a build error,
+   never a double encoding) and gains the JSON content type
+   only when absent. *)
+let request_prepare_wire_body req =
+  match req.body with
+  | Some (Raw_body raw) ->
+      if req.compression <> Compression_none then
+        Error
+          (Build_error "request compression cannot be used with raw bodies")
+      else Ok (req.headers, Some raw)
+  | None -> Ok (req.headers, None)
+  | Some (Json_body json) ->
+      let body = encoded_json_encode json in
+      let req = { req with body = Some (Encoded_json_body body) } in
+      if req.compression = Compression_zstd then
+        if headers_contains req.headers "content-encoding" then
+          Error
+            (Build_error
+               "request compression was requested but content-encoding is \
+                already set")
+        else
+          let headers =
+            headers_insert req.headers "content-encoding" "zstd"
+          in
+          let headers =
+            if headers_contains headers "content-type" then headers
+            else headers_insert headers "content-type" "application/json"
+          in
+          Ok
+            ( headers,
+              Some
+                (Codex_http_engine.zstd_compress
+                   (encoded_json_as_bytes body)) )
+      else
+        let headers =
+          if headers_contains req.headers "content-type" then req.headers
+          else headers_insert req.headers "content-type" "application/json"
+        in
+        Ok (headers, Some (encoded_json_as_bytes body))
+  | Some (Encoded_json_body body) ->
+      if req.compression = Compression_zstd then
+        if headers_contains req.headers "content-encoding" then
+          Error
+            (Build_error
+               "request compression was requested but content-encoding is \
+                already set")
+        else
+          let headers =
+            headers_insert req.headers "content-encoding" "zstd"
+          in
+          let headers =
+            if headers_contains headers "content-type" then headers
+            else headers_insert headers "content-type" "application/json"
+          in
+          Ok
+            ( headers,
+              Some
+                (Codex_http_engine.zstd_compress
+                   (encoded_json_as_bytes body)) )
+      else
+        let headers =
+          if headers_contains req.headers "content-type" then req.headers
+          else headers_insert req.headers "content-type" "application/json"
+        in
+        Ok (headers, Some (encoded_json_as_bytes body))
+
+(* Request::prepare_body_for_send: private JSON is refused;
+   only into_prepared may carry it to the wire. *)
+let request_prepare_body_for_send req =
+  if request_has_private_body req.body then
+    Error (Build_error "private JSON requires Request::into_prepared")
+  else request_prepare_wire_body req
+
+(* Request::into_prepared: prepare once and store the exact
+   wire bytes so retries and signing reuse them; compression
+   is consumed (reset to none) exactly as upstream. *)
 let request_into_prepared req =
-  (match req.body with
-   | Some (Json_body json) ->
-       req.body <- Some (Encoded_json_body (encoded_json_encode json))
-   | _ -> ());
-  Ok req
+  match request_prepare_wire_body req with
+  | Error err -> Error err
+  | Ok (headers, wire) ->
+      let is_json =
+        match req.body with
+        | Some (Json_body _ | Encoded_json_body _) -> true
+        | _ -> false
+      in
+      let omit_from_logs =
+        match req.body with
+        | Some (Encoded_json_body body) -> body.omit_from_logs
+        | _ -> false
+      in
+      req.headers <- headers;
+      let was_private = request_has_private_body req.body in
+      req.body <-
+        (match (is_json, wire) with
+        | true, Some bytes ->
+            Some
+              (Encoded_json_body
+                 {
+                   bytes;
+                   (* A prepared private body stays private: the
+                      transport must still refuse to forward it
+                      across a redirect. *)
+                   private_json = (if was_private then Some bytes else None);
+                   omit_from_logs;
+                 })
+        | false, Some bytes -> Some (Raw_body bytes)
+        | _, None -> None);
+      req.compression <- Compression_none;
+      Ok req
 
 type response = { status : int; headers : headers; body : string }
 
@@ -351,23 +459,55 @@ let sqrequest_transport =
   {
     execute = send;
     stream =
-      (fun req ~deadline_ms:_ ->
-        match send req with
-        | Error err -> Error err
-        | Ok resp ->
-            let sent = ref false in
-            Ok
-              {
-                stream_status = resp.status;
-                stream_headers = resp.headers;
-                next_chunk =
-                  (fun () ->
-                    if !sent then Ok None
-                    else begin
-                      sent := true;
-                      Ok (Some resp.body)
-                    end);
-              });
+      (fun req ~deadline_ms ->
+        (* The head wait is bounded by the caller's deadline
+           (stream_idle_timeout upstream): a slow head is a
+           Timeout, never an unbounded wait. *)
+        let idle_timeout_ms =
+          match deadline_ms with
+          | None -> 0
+          | Some deadline ->
+              let remaining = Int64.sub deadline (now_ms ()) in
+              if remaining <= 0L then 1 else Int64.to_int remaining
+        in
+        let started = Unix.gettimeofday () in
+        let body = Buffer.create 4096 in
+        let head = ref None in
+        match
+          T.Sqrequest_transport.send_streaming_idle ~idle_timeout_ms
+            ~activity:(fun () -> started)
+            {
+              T.meth = req.meth;
+              url = req.url;
+              headers = req.headers;
+              body = request_body_bytes req.body;
+            }
+            ~on_head:(fun status headers -> head := Some (status, headers))
+            (Buffer.add_string body)
+        with
+        | Error T.Idle_timeout -> Error Timeout
+        | Error (T.Connection_failed msg) -> Error (Connection_error msg)
+        | Error (T.Transport_error msg) -> Error (Network_error msg)
+        | Ok (status, headers) ->
+            let resp = { status; headers; body = Buffer.contents body } in
+            if status >= 200 && status < 300 then
+              match enforce_body_limit req resp with
+              | Error err -> Error err
+              | Ok resp ->
+                  let sent = ref false in
+                  Ok
+                    {
+                      stream_status = resp.status;
+                      stream_headers = resp.headers;
+                      next_chunk =
+                        (fun () ->
+                          if !sent then Ok None
+                          else begin
+                            sent := true;
+                            Ok (Some resp.body)
+                          end);
+                    }
+            else Error (http_error_of_response req resp));
     without_request_logging = false;
   }
 
@@ -403,6 +543,13 @@ let run_with_request_telemetry ~policy ~telemetry ~make_request ~send
   | Ok resp -> Ok resp
   | Error R.Retry_limit when policy.R.max_attempts < 0L -> Error Retry_limit
   | Error _ -> Error !last_error
+
+let contains_substring haystack needle =
+  let n = String.length haystack and m = String.length needle in
+  let rec go i =
+    i + m <= n && (String.sub haystack i m = needle || go (i + 1))
+  in
+  m = 0 || go 0
 
 (* ---------- endpoint/session.rs ---------- *)
 
@@ -514,7 +661,91 @@ let endpoint_session_stream_encoded_json_with session meth path extra_headers
                    if idle < 0L then None
                    else Some (Int64.add (now_ms ()) idle)
                  in
-                 session.transport.stream req ~deadline_ms)
+                 (* Transport redirect policy (reqwest upstream):
+                    307/308 with a Location is followed with the
+                    body preserved, sensitive headers stripped
+                    cross-origin, at most ten hops.  A private
+                    body is never forwarded: its redirect
+                    surfaces so the caller can restart canonical. *)
+                 let origin_of url =
+                   match String.index_opt url '/' with
+                   | _ -> (
+                       let scheme_end =
+                         let rec find i =
+                           if i + 2 < String.length url
+                              && String.sub url i 3 = "://"
+                           then Some i
+                           else if i < String.length url then find (i + 1)
+                           else None
+                         in
+                         find 0
+                       in
+                       match scheme_end with
+                       | None -> url
+                       | Some i ->
+                           let rest =
+                             String.sub url (i + 3)
+                               (String.length url - i - 3)
+                           in
+                           let host =
+                             match String.index_opt rest '/' with
+                             | Some j -> String.sub rest 0 j
+                             | None -> rest
+                           in
+                           String.lowercase_ascii
+                             (String.sub url 0 i ^ "://" ^ host))
+                 in
+                 let resolve_location current location =
+                   if
+                     contains_substring location "://"
+                   then location
+                   else if String.length location > 0 && location.[0] = '/'
+                   then origin_of current ^ location
+                   else
+                     let base =
+                       match String.rindex_opt current '/' with
+                       | Some i -> String.sub current 0 (i + 1)
+                       | None -> current ^ "/"
+                     in
+                     base ^ location
+                 in
+                 let rec follow hops req =
+                   match session.transport.stream req ~deadline_ms with
+                   | Error
+                       (Http_error
+                          {
+                            status = (307 | 308);
+                            headers = Some resp_headers;
+                            _;
+                          }) as result
+                     when hops < 10
+                          && not (request_has_private_body req.body) -> (
+                       match headers_get resp_headers "location" with
+                       | Some location when location <> "" ->
+                           let target =
+                             resolve_location req.url location
+                           in
+                           let headers =
+                             if origin_of target = origin_of req.url then
+                               req.headers
+                             else
+                               List.filter
+                                 (fun (name, _) ->
+                                   let lower =
+                                     String.lowercase_ascii name
+                                   in
+                                   lower <> "authorization"
+                                   && lower <> "cookie"
+                                   && lower <> "proxy-authorization"
+                                   && lower <> "www-authenticate")
+                                 req.headers
+                           in
+                           follow (hops + 1)
+                             { req with url = target; headers }
+                       | _ -> result)
+                   | result -> result
+                 in
+                 follow 0 req)
        with
        | Ok resp -> Ok resp
        | Error err -> Error (Transport err))
@@ -607,6 +838,180 @@ let models_list_models_raw client request_url extra_headers
       let header_etag = headers_get resp.headers "etag" in
       Ok (resp.body, header_etag)
 
+(* Bounded decode metadata (endpoint/models.rs): the error
+   carries only the serde category, line, column and body
+   length; body bytes never echo.  A small scanner locates
+   the first syntax fault / truncation point and the models
+   value span for the Data arm. *)
+let models_decode_error body =
+  let len = String.length body in
+  let line_col pos =
+    let line = ref 1 and col = ref 1 in
+    for i = 0 to min pos (len - 1) do
+      if body.[i] = '\n' then begin
+        incr line;
+        col := 1
+      end
+      else incr col
+    done;
+    if pos >= len then (!line, !col - 1) else (!line, !col - 1)
+  in
+  let render category pos =
+    let line, column = line_col pos in
+    Stream
+      (Printf.sprintf
+         "failed to decode models response: %s at line %d column %d (body: \
+          %d bytes)"
+         category line column len)
+  in
+  (* scan_value: Ok end-exclusive | Error (category, pos) *)
+  let rec skip_ws i =
+    if i < len && (body.[i] = ' ' || body.[i] = '\t' || body.[i] = '\n'
+                   || body.[i] = '\r')
+    then skip_ws (i + 1)
+    else i
+  in
+  let scan_string i =
+    let rec go j =
+      if j >= len then Error ("Eof", len)
+      else
+        match body.[j] with
+        | '"' -> Ok (j + 1)
+        | '\\' -> if j + 1 >= len then Error ("Eof", len) else go (j + 2)
+        | c when Char.code c < 0x20 -> Error ("Syntax", j)
+        | _ -> go (j + 1)
+    in
+    go (i + 1)
+  in
+  let rec scan_value i =
+    let i = skip_ws i in
+    if i >= len then Error ("Eof", len)
+    else
+      match body.[i] with
+      | '{' -> scan_object (i + 1)
+      | '[' -> scan_array (i + 1)
+      | '"' -> scan_string i
+      | 't' -> scan_literal i "true"
+      | 'f' -> scan_literal i "false"
+      | 'n' -> scan_literal i "null"
+      | '-' | '0' .. '9' -> scan_number i
+      | _ -> Error ("Syntax", i)
+  and scan_literal i literal =
+    let m = String.length literal in
+    if i + m > len then
+      if String.sub body i (len - i) = String.sub literal 0 (len - i) then
+        Error ("Eof", len)
+      else Error ("Syntax", i)
+    else if String.sub body i m = literal then Ok (i + m)
+    else Error ("Syntax", i)
+  and scan_number i =
+    let rec go j =
+      if j < len
+         && (let c = body.[j] in
+             (c >= '0' && c <= '9') || c = '.' || c = 'e' || c = 'E'
+             || c = '+' || c = '-')
+      then go (j + 1)
+      else j
+    in
+    Ok (go i)
+  and scan_array i =
+    let i = skip_ws i in
+    if i >= len then Error ("Eof", len)
+    else if body.[i] = ']' then Ok (i + 1)
+    else
+      let rec items j =
+        match scan_value j with
+        | Error _ as e -> e
+        | Ok next ->
+            let next = skip_ws next in
+            if next >= len then Error ("Eof", len)
+            else if body.[next] = ',' then items (next + 1)
+            else if body.[next] = ']' then Ok (next + 1)
+            else Error ("Syntax", next)
+      in
+      items i
+  and scan_object i =
+    let i = skip_ws i in
+    if i >= len then Error ("Eof", len)
+    else if body.[i] = '}' then Ok (i + 1)
+    else
+      let rec members j =
+        let j = skip_ws j in
+        if j >= len then Error ("Eof", len)
+        else if body.[j] <> '"' then Error ("Syntax", j)
+        else
+          match scan_string j with
+          | Error _ as e -> e
+          | Ok after_key ->
+              let colon = skip_ws after_key in
+              if colon >= len then Error ("Eof", len)
+              else if body.[colon] <> ':' then Error ("Syntax", colon)
+              else
+                match scan_value (colon + 1) with
+                | Error _ as e -> e
+                | Ok next ->
+                    let next = skip_ws next in
+                    if next >= len then Error ("Eof", len)
+                    else if body.[next] = ',' then members (next + 1)
+                    else if body.[next] = '}' then Ok (next + 1)
+                    else Error ("Syntax", next)
+      in
+      members i
+  in
+  match scan_value 0 with
+  | Error (category, pos) -> render category pos
+  | Ok end_pos -> (
+      let trailing = skip_ws end_pos in
+      if trailing < len then render "Syntax" trailing
+      else
+        match J.of_string body with
+        | Error _ -> render "Syntax" 0
+        | Ok json -> (
+            match json with
+            | J.Obj fields ->
+                let models_fields =
+                  List.filter (fun (k, _) -> k = "models") fields
+                in
+                (match models_fields with
+                | [ (_, J.Arr _) ] -> render "Data" len
+                | [ _ ] ->
+                    (* wrong-typed models: serde reports at the
+                       end of the value span *)
+                    let value_end =
+                      let rec find_key i =
+                        let i = skip_ws i in
+                        if i >= len || body.[i] <> '"' then len
+                        else
+                          match scan_string i with
+                          | Error _ -> len
+                          | Ok after_key ->
+                              let key =
+                                String.sub body (i + 1) (after_key - i - 2)
+                              in
+                              let colon = skip_ws after_key in
+                              if colon >= len || body.[colon] <> ':' then len
+                              else if key = "models" then
+                                match scan_value (colon + 1) with
+                                | Ok vend -> vend
+                                | Error _ -> len
+                              else
+                                match scan_value (colon + 1) with
+                                | Error _ -> len
+                                | Ok next ->
+                                    let next = skip_ws next in
+                                    if next < len && body.[next] = ',' then
+                                      find_key (next + 1)
+                                    else len
+                      in
+                      let first = skip_ws 0 in
+                      if first < len && body.[first] = '{' then
+                        find_key (first + 1)
+                      else len
+                    in
+                    render "Data" (value_end - 1)
+                | _ -> render "Data" len)
+            | _ -> render "Data" len))
+
 let models_list_models client request_url extra_headers
     response_body_limit_bytes =
   match
@@ -617,22 +1022,19 @@ let models_list_models client request_url extra_headers
   | Ok (body, header_etag) -> (
       match J.of_string body with
       | Ok json -> (
-          match J.get_list "models" json with
-          | Some models -> Ok (models, header_etag)
-          | None ->
-              Error
-                (Stream
-                   (Printf.sprintf
-                      "failed to decode models response: Data at line 1 \
-                       column %d (body: %d bytes)"
-                      (String.length body) (String.length body))))
-      | Error _ ->
-          Error
-            (Stream
-               (Printf.sprintf
-                  "failed to decode models response: Syntax at line 1 \
-                   column 1 (body: %d bytes)"
-                  (String.length body))))
+          match json with
+          | J.Obj fields
+            when List.length (List.filter (fun (k, _) -> k = "models") fields)
+                 = 1 -> (
+              match J.get_list "models" json with
+              | Some models
+                when List.for_all
+                       (function J.Obj _ -> true | _ -> false)
+                       models ->
+                  Ok (models, header_etag)
+              | _ -> Error (models_decode_error body))
+          | _ -> Error (models_decode_error body))
+      | Error _ -> Error (models_decode_error body))
 
 (* ---------- endpoint/usage.rs ---------- *)
 
@@ -917,6 +1319,92 @@ type tool_result_body = {
   tool_result_compact_bytes : int;
   nested_call_id_json : string option;
 }
+
+(* ToolResultBody::from_mcp_result (protocol
+   executed_tool_calls.rs): only plaintext text blocks and an
+   object structuredContent project; encrypted or non-text
+   blocks, an error result, or an over-budget body yield
+   None.  compact_bytes counts the body plus the nested
+   call-id JSON so both fit the wire budget or neither rides. *)
+let max_tool_result_bytes = 1024 * 1024
+
+let tool_result_body_of_mcp_result result =
+  let is_error =
+    match J.get "isError" result with Some (J.Bool true) -> true | _ -> false
+  in
+  match J.get_list "content" result with
+  | _ when is_error -> None
+  | None -> None
+  | Some blocks
+    when List.length blocks
+         > max_tool_result_bytes / String.length "{\"type\":\"text\",\"text\":\"\"}"
+    ->
+      None
+  | Some blocks -> (
+      let rec project acc = function
+        | [] -> Some (List.rev acc)
+        | block :: rest -> (
+            let encrypted =
+              match J.get "_meta" block with
+              | Some meta -> (
+                  match J.get "codex/encryptedContent" meta with
+                  | Some (J.Bool true) -> true
+                  | _ -> false)
+              | None -> false
+            in
+            match
+              (J.get_string "type" block, J.get_string "text" block)
+            with
+            | Some "text", Some text
+              when (not encrypted)
+                   && String.length text <= max_tool_result_bytes ->
+                project
+                  (J.obj
+                     [ ("type", J.str "text"); ("text", J.str text) ]
+                  :: acc)
+                  rest
+            | _ -> None)
+      in
+      match project [] blocks with
+      | None -> None
+      | Some content -> (
+          let structured = J.get "structuredContent" result in
+          let structured_ok =
+            match structured with
+            | None | Some J.Null -> true
+            | Some (J.Obj _) -> true
+            | Some _ -> false
+          in
+          if not structured_ok then None
+          else
+            let fields = [ ("content", J.arr content) ] in
+            let fields =
+              match structured with
+              | Some (J.Obj _ as value) ->
+                  fields @ [ ("structuredContent", value) ]
+              | _ -> fields
+            in
+            let json = J.to_string (J.obj fields) in
+            if String.length json > max_tool_result_bytes then None
+            else
+              Some
+                {
+                  tool_result_json = json;
+                  tool_result_compact_bytes = String.length json;
+                  nested_call_id_json = None;
+                }))
+
+let tool_result_body_with_nested_call_id body call_id =
+  let id_json = J.to_string (J.str call_id) in
+  {
+    body with
+    nested_call_id_json = Some id_json;
+    tool_result_compact_bytes =
+      String.length body.tool_result_json + String.length id_json;
+  }
+
+(* Debug is redacted upstream: the private body never prints. *)
+let tool_result_body_debug _body = "ToolResultBody([redacted])"
 
 (* Raw splice: locate each executed_tool_calls row in the encoded
    request and append ,"tool_result":... before its closing
@@ -1357,6 +1845,9 @@ let search_client_with_telemetry client request_telemetry =
 
 let search_endpoint = "alpha/search"
 
+(* SearchClient::search: the response is typed-decoded
+   (SearchResponse); a missing output or wrong-typed results
+   is a decode error, never a pass-through. *)
 let search_search client request extra_headers =
   match
     endpoint_session_execute client.search_session "POST" search_endpoint
@@ -1365,7 +1856,14 @@ let search_search client request extra_headers =
   | Error err -> Error err
   | Ok resp -> (
       match J.of_string resp.body with
-      | Ok json -> Ok json
+      | Ok json -> (
+          match AE.search_response_of_json json with
+          | Ok response -> Ok response
+          | Error field ->
+              Error
+                (Stream
+                   (Printf.sprintf
+                      "failed to decode search response: invalid %s" field)))
       | Error err ->
           Error
             (Stream (Printf.sprintf "failed to decode search response: %s" err)))
@@ -1386,6 +1884,8 @@ let memories_client_with_telemetry client request_telemetry =
 
 let memories_path = "memories/trace_summarize"
 
+(* MemoriesClient::summarize: SummarizeResponse typed decode;
+   one bad output item fails the whole response. *)
 let memories_summarize client body extra_headers =
   match
     endpoint_session_execute client.memories_session "POST" memories_path
@@ -1396,14 +1896,16 @@ let memories_summarize client body extra_headers =
       match J.of_string resp.body with
       | Error err -> Error (Stream err)
       | Ok json -> (
-          match J.get_list "output" json with
-          | Some output -> Ok output
-          | None ->
+          match AE.memory_summarize_response_of_json json with
+          | Ok output -> Ok output
+          | Error field ->
               Error
-                (Stream "missing field `output` at line 1 column 2")))
+                (Stream
+                   (Printf.sprintf "missing or invalid field `%s`" field))))
 
 let memories_summarize_input client input extra_headers =
-  memories_summarize client input extra_headers
+  memories_summarize client (AE.memory_summarize_input_to_json input)
+    extra_headers
 
 (* ---------- responses_websocket_probe.rs + probe_handshake ---------- *)
 
@@ -1452,6 +1954,24 @@ type responses_websocket_client = {
 
 let responses_websocket_client_new provider auth = { ws_provider = provider; ws_auth = auth }
 
+(* ResponsesWebsocketClient::connect header assembly: provider,
+   extra, then default headers merge, auth applies last; the
+   connection tracks the URL host only when authentication did
+   not pin an explicit Host header (uses_url_host). *)
+let responses_websocket_connect_headers client extra_headers default_headers =
+  let headers =
+    merge_request_headers client.ws_provider.R.headers extra_headers
+      default_headers
+  in
+  apply_auth_headers client.ws_auth headers
+
+let responses_websocket_uses_url_host client extra_headers default_headers =
+  match
+    responses_websocket_connect_headers client extra_headers default_headers
+  with
+  | Error err -> Error err
+  | Ok headers -> Ok (not (headers_contains headers "host"))
+
 let responses_path = "/responses"
 
 (* connect_websocket evidence: max-message-bytes, reasoning
@@ -1495,11 +2015,9 @@ let map_ws_error message status response_headers url =
 let probe_handshake client extra_headers default_headers
     ~immediate_close_timeout_ms =
   let ws_url = R.websocket_url_for_path client.ws_provider responses_path in
-  let headers =
-    merge_request_headers client.ws_provider.R.headers extra_headers
-      default_headers
-  in
-  match apply_auth_headers client.ws_auth headers with
+  match
+    responses_websocket_connect_headers client extra_headers default_headers
+  with
   | Error err ->
       Error
         (probe_error_before_upgrade

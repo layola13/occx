@@ -13937,8 +13937,8 @@ let () =
                  ( "{\"created\":1,\"data\":[{\"b64_json\":\"AA==\"}]}",
                    [ ("x-codex-imagegen-request-id", "img-1") ] )
                else if Filename.basename req.B29.url = "trace_summarize" then
-                 ("{\"output\":[{\"summary\":\"s\"}]}", [])
-               else ("{\"results\":[]}", [])
+                 ("{\"output\":[{\"trace_summary\":\"s\",\"memory_summary\":\"m\"}]}", [])
+               else ("{\"output\":\"search result\",\"results\":[]}", [])
              in
              Ok { B29.status = 200; headers; body });
          stream =
@@ -19243,6 +19243,22 @@ let () =
        (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
        (X.probes @ X.extra_probes);
      X.production_agrees () && X.registry_count = 36
+     && X.blocked_count = 0);
+
+  check "unit surface round twenty-five api client registry"
+    (let module X = P.Codex_provider_api_client_unit_surface in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 30
+     && X.blocked_count = 0);
+
+  check "unit surface round twenty-five api file upload registry"
+    (let module X = P.Codex_provider_api_file_upload_unit_surface in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 10
      && X.blocked_count = 0);
 
   if !failures > 0 then begin

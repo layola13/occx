@@ -375,8 +375,58 @@ let classify_transport_error msg =
   else if contains "request" then "request"
   else "other"
 
+(* RouteAwareRequestError::without_url: diagnostics keep the
+   failure shape but never the signed upload URL (SAS). *)
+let without_url ~upload_url source =
+  let replace_all haystack needle replacement =
+    if needle = "" then haystack
+    else
+      let n = String.length haystack and m = String.length needle in
+      let buf = Buffer.create n in
+      let rec go i =
+        if i + m <= n && String.sub haystack i m = needle then begin
+          Buffer.add_string buf replacement;
+          go (i + m)
+        end
+        else if i < n then begin
+          Buffer.add_char buf haystack.[i];
+          go (i + 1)
+        end
+      in
+      go 0;
+      Buffer.contents buf
+  in
+  let source = replace_all source upload_url "<redacted>" in
+  (* any remaining sig=... query value, whatever URL carried it *)
+  let rec strip_sig text =
+    let needle = "sig=" in
+    let n = String.length text and m = String.length needle in
+    let rec find i =
+      if i + m > n then None
+      else if String.sub text i m = needle then Some i
+      else find (i + 1)
+    in
+    match find 0 with
+    | None -> text
+    | Some i ->
+        let value_start = i + m in
+        let rec value_end j =
+          if j < n
+             && (let c = text.[j] in
+                 c <> '&' && c <> ' ' && c <> ')' && c <> '"' && c <> '\'')
+          then value_end (j + 1)
+          else j
+        in
+        let j = value_end value_start in
+        strip_sig
+          (String.sub text 0 value_start ^ "<redacted>"
+          ^ String.sub text j (n - j))
+  in
+  strip_sig source
+
 let upload_openai_file ~send ~auth_headers ~base_url ~file_name ~file_size_bytes
-    ~open_contents ~hosted_upload =
+    ~open_contents ~hosted_upload
+    ?(blob_timeout_seconds = float_of_int blob_upload_timeout_seconds) () =
   if file_size_bytes > upload_limit_bytes then
     Error
       (File_too_large
@@ -433,9 +483,7 @@ let upload_openai_file ~send ~auth_headers ~base_url ~file_name ~file_size_bytes
                   let pdf_c2pa = create_payload.create_pdf_c2pa_reservation in
                   let upload_host = upload_host_of_url upload_url in
                   let started = Unix.gettimeofday () in
-                  let deadline =
-                    started +. float_of_int blob_upload_timeout_seconds
-                  in
+                  let deadline = started +. blob_timeout_seconds in
                   let rec blob_attempt attempt =
                     let azure_client_request_id = uuid_v4 () in
                     let elapsed_ms () =
@@ -455,6 +503,20 @@ let upload_openai_file ~send ~auth_headers ~base_url ~file_name ~file_size_bytes
                       else
                         match open_contents () with
                         | Error msg -> Error (Read_contents msg)
+                        | Ok _contents
+                          when Unix.gettimeofday () >= deadline ->
+                            (* Reopening cannot extend the shared
+                               deadline: a stalled reopen times
+                               out before another PUT is sent. *)
+                            Error
+                              (Blob_upload_request
+                                 {
+                                   host = upload_host;
+                                   elapsed_ms = elapsed_ms ();
+                                   error_kind = "timeout";
+                                   azure_client_request_id;
+                                   source = "timeout";
+                                 })
                         | Ok contents -> (
                             let headers =
                               List.fold_left
@@ -487,9 +549,11 @@ let upload_openai_file ~send ~auth_headers ~base_url ~file_name ~file_size_bytes
                                      {
                                        host = upload_host;
                                        elapsed_ms = elapsed_ms ();
-                                       error_kind = classify_transport_error source;
+                                       error_kind =
+                                         classify_transport_error source;
                                        azure_client_request_id;
-                                       source;
+                                       source =
+                                         without_url ~upload_url source;
                                      })
                             | Ok resp -> Ok resp)
                     in

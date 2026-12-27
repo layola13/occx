@@ -2301,3 +2301,121 @@ Selftest: dune build -j 2 green; full provider selftest
 767 ok checks, all self-checks passed, including the new
 unit surface round twenty-four registry check; no previously
 passing check flipped.
+
+## Round twenty-five expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 1,040 -> 1,080 (+40 new
+cases pinned in codex_provider_api_client_unit_surface.ml,
+registry_count 30, and
+codex_provider_api_file_upload_unit_surface.ml, registry_count
+10, plus 6 extra permanent negative probes not counted in the
+registry). Remaining unregistered: 174, same exclusion classes
+as round twenty-four. No cross-track sums.
+
+Cluster: the codex-api client integration remainder
+(tests/clients.rs 14, tests/models_integration.rs 4,
+tests/sse_end_to_end.rs 4, endpoint/search.rs 3,
+endpoint/memories.rs 2, endpoint/usage_tests.rs 2,
+common_tests.rs 1, files.rs 6, files_retry_tests.rs 4).
+Lion four-class split: pure semantic 9 (search response
+defaults, memories path, usage decode pair, nested call-id
+wire budget, retry-delay header ladder, websocket host
+tracking, models decode metadata), mock IO 31 (capturing /
+scripted transports in the wiremock role driving the
+production endpoint-session clients and the file-upload send
+seam, scripted auth providers, fixture SSE bodies), blocked
+0, implementation detail 5 arms (header-wait deadline pinned
+at the transport deadline seam, zstd wire bytes pinned by
+content-encoding plus the shared prepared body instead of
+allocation identity, client-pool reuse pinned through one
+shared send seam, stream-closure reopen pinned through a
+body-error send failure, shared upload deadline pinned
+through the injected blob-timeout seam).
+
+True-difference roots found and fixed in production
+(fail-open first: private tool results across redirects,
+credential forwarding, SAS leakage, typed-decode bypass):
+
+- R92 private tool results could cross a redirect and
+  credentials forwarded with them: the stream transport had
+  no redirect policy, so a 307/308 surfaced for every body
+  and the canonical restart never reached the destination.
+  The session stream now follows 307/308 with a Location
+  (body preserved, at most ten hops, authorization / cookie /
+  proxy-authorization / www-authenticate stripped
+  cross-origin) and refuses to forward a private body, whose
+  redirect still surfaces so the caller restarts canonical;
+  a redirect without a Location surfaces unchanged (extra).
+- R93 zstd request compression was a label without wire
+  semantics: into_prepared stored the plain JSON and left
+  compression set, so retries re-sent uncompressed bytes
+  under a zstd claim. Prepare now compresses once, inserts
+  content-encoding zstd and the JSON content type when
+  absent, resets compression, and a preset content-encoding
+  or a raw body is a build error before anything is sent
+  (extra); prepare_body_for_send refuses private JSON.
+- R94 models decode errors echoed no bounded metadata: the
+  error was a fixed Syntax column 1 or a Data column at the
+  body end regardless of fault. A scanner now reports the
+  serde category (Data / Syntax / Eof), line, column and body
+  length only, duplicate models keys fail as Data, and body
+  bytes never echo (extra).
+- R95 search and memories responses bypassed typed decode:
+  search_search returned raw JSON (a missing output passed)
+  and memories_summarize returned raw output items (a bad
+  item passed). Both now decode through the strict
+  SearchResponse / SummarizeResponse shapes, and
+  summarize_input encodes the typed input (traces rename);
+  two older selftest fixtures that encoded the pass-through
+  were corrected to valid typed responses, assertions
+  unchanged (extras: missing output and a bad item fail).
+- R96 blob transport diagnostics carried the signed upload
+  URL: the raw send error was stored verbatim, SAS included.
+  The source now goes through without_url (the upload URL
+  and any sig= value are redacted), matching the status arm
+  which never carried the body.
+- R97 reopening could extend the shared upload deadline:
+  the deadline was checked only before open_contents, so a
+  stalled reopen still sent another PUT. The deadline is
+  rechecked after reopen and times out before sending; the
+  blob timeout is an injected seam defaulting to the
+  upstream 300s.
+- R98 websocket host tracking had no production entry:
+  connect header assembly (provider / extra / default merge,
+  auth last) and uses_url_host are now production behavior
+  wired through probe_handshake, so an explicit Host from
+  async auth is never mistaken for URL-host tracking.
+- R99 the sqrequest stream ignored the head deadline: a
+  slow response head waited unbounded. The default transport
+  now rides send_streaming_idle with the remaining deadline
+  as the idle budget and maps idle expiry to Timeout.
+- R100 ToolResultBody construction was caller-assembled:
+  compact_bytes could omit the nested call-id JSON, letting
+  the pair exceed the wire budget together. from_mcp_result
+  projection (text blocks only, encrypted / non-text / error
+  results rejected, 1MiB bound), set_nested_call_id with
+  compact accounting, and the redacted Debug shape are now
+  production behavior.
+
+Negative probes permanent in the same checks: partial
+authentication is never sent, terminal auth errors are never
+retried, private tool results never cross a redirect and
+authorization never reaches the destination, malformed usage
+never becomes uncapped spend, unusable guardian metadata
+never dispatches, auth failure before transport is not a
+models attempt, blob diagnostics never carry the SAS or the
+response body, non-transient upload statuses are never
+retried, and an oversized file is never sent (extra).
+Wiring: every probe drives production entries
+(responses_stream, responses_stream_request_with_observer,
+models_list_models, search_search, memories_summarize_input,
+decode_usage, with_tool_results, upload_openai_file,
+responses_websocket_uses_url_host), not local models.
+Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+769 ok checks, all self-checks passed, including the new
+unit surface round twenty-five registry checks; no
+previously passing check flipped (one round-fifteen storage
+probe flaked once under parallel-build load at baseline and
+passed on both subsequent runs).
