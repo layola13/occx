@@ -4097,3 +4097,104 @@ let bottom_pane_vim_wrap_registry_pin =
   && bottom_pane_vim_wrap_blocked_tests = 0
   && registered_total_after_bottom_pane_vim_wrap = 4_059
   && residual_after_bottom_pane_vim_wrap = 3_348
+(* ---- tui support round 5 line C (2026-12-27) ----
+   Chatwidget remainder: recording controls 13,
+   split-flap 11, reasoning status 9, plugin catalog 9,
+   status_and_layout tail 12, realtime settings 5,
+   session metrics 5, security setup 5, cloud skill 4,
+   misalignment 4, skills mentions 4, bedrock 3,
+   clipboard image job 1 = 85 gross, all net new
+   (checked by name against every census and this
+   registry; statusline F and widgets/markdown E
+   avoided), blocked 0.  Dual caliber, never mixed:
+   A+B semantic 62 (A 32 + B 30) versus D snapshot 23,
+   golden frozen.  Standalone from the round-4
+   integrated base 3,972: registered 4,057, residual
+   3,350 of 7,407; parallel round-5 lines must not sum
+   standalone figures.  Fail-open first: ambiguous
+   devices never persist, stale image completions
+   discarded, misalignment blocks all but voice stop,
+   invalid findings withdraw authorization.  New
+   production state codex_chatwidget_remainder_state.
+   Registered unwired gap: live chatwidget loop does
+   not yet delegate to the new state module.  ococ
+   overlap registered only. *)
+
+let chatwidget_remainder_clusters =
+  [ { upstream_file =
+        "src/chatwidget/realtime/recording_controls_tests.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "meter floor 512 full 8192; early redraw rearms" };
+    { upstream_file = "src/chatwidget/realtime_split_flap_tests.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "retained glyphs; replaced window starts fresh" };
+    { upstream_file = "src/chatwidget/tests/reasoning_status_tests.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "split bold waits; stale items never head" };
+    { upstream_file = "src/chatwidget/tests/plugin_catalog_tests.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "installed remote dedupe; not-installable disabled" };
+    { upstream_file = "src/chatwidget/tests/status_and_layout.rs (tail)";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "pet 9x5 wrap 69/80; stopped hook hides context" };
+    { upstream_file = "src/chatwidget/realtime_settings_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "settings never start audio; ambiguous no persist" };
+    { upstream_file =
+        "src/chatwidget/realtime/session_metrics_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "one failure; queued terminal precedes sleep" };
+    { upstream_file = "src/chatwidget/tests/security_setup_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "dismissal keyed by account across widgets" };
+    { upstream_file = "src/chatwidget/tests/cloud_skill_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "origin labels; embedded send blocked" };
+    { upstream_file =
+        "src/chatwidget/tests/misalignment_policy_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "blocks all but voice stop; invalid withdraws" };
+    { upstream_file = "src/chatwidget/skills.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "quotes inert; accessible enabled apps only" };
+    { upstream_file = "src/chatwidget/tests/bedrock_catalog_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "astra defaults; ultrafast tier toggle" };
+    { upstream_file = "src/chatwidget/clipboard_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit chatwidget remainder";
+      note = "stale completion discarded; timeout once" } ]
+
+let chatwidget_remainder_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_remainder_clusters
+
+let chatwidget_remainder_blocked_tests = 0
+
+let registered_total_after_chatwidget_remainder =
+  registered_total_after_support_round_four
+  + chatwidget_remainder_mapped_tests
+  - chatwidget_remainder_blocked_tests
+
+let residual_after_chatwidget_remainder =
+  upstream_denominator
+  - registered_total_after_chatwidget_remainder
+
+let chatwidget_remainder_registry_pin =
+  chatwidget_remainder_mapped_tests = 85
+  && List.length chatwidget_remainder_clusters = 13
+  && chatwidget_remainder_blocked_tests = 0
+  && registered_total_after_chatwidget_remainder = 4_057
+  && residual_after_chatwidget_remainder = 3_350

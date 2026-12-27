@@ -11998,3 +11998,58 @@ pushed.
 selftest 4708 checks ok (4619 baseline + 87 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir, isolated worktree).
+### Unit-test surface tui support round 5 line C chatwidget remainder (2026-12-27)
+
+Last unclaimed chatwidget segments after round 4:
+recording controls 13, split-flap 11, reasoning
+status 9, plugin catalog 9, status_and_layout tail
+(ambient pet 8, stopped hook 1, vt100 3) 12, realtime
+settings 5, session metrics 5, security setup 5,
+cloud skill 4, misalignment policy 4, skills mentions
+4, bedrock catalog 3, clipboard image job 1 = 85
+gross, all net new, checked by name against every
+prior census and the verdicts registry; statusline
+segments (F territory) and widgets/markdown (E)
+deliberately avoided. Lion four-way: A pure semantic
+32, B mock IO 30 (channel/event/metrics/title
+harness), D snapshot golden 23 (format frozen,
+state/wording pinned), C platform blocked 0. Dual
+caliber, never mixed: A+B = 62 versus D = 23.
+Standalone from the round-4 integrated base 3,972:
+registered 4,057, residual 3,350 of 7,407; parallel
+round-5 lines must not sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_chatwidget_remainder_checks over new
+production state codex_chatwidget_remainder_state.
+Fail-open first: ambiguous device names never persist
+a selection, stale image-paste completions are
+discarded and staged files deleted, misalignment
+blocks every op except voice stop and a late
+turn-started never clears it, present-but-invalid
+review findings withdraw authorization, inaccessible
+or disabled apps never resolve as mentions, quoted
+questions are inert, a dismissed security notice
+stays dismissed for the same account across widgets
+and usage-banner replacement, settings never start
+audio, a queued terminal outcome precedes system
+sleep. Upstream constants pinned 1:1: audio meter
+noise floor 512, full scale 8,192, 5 segments, 12
+frames, 100 ms sampling with 92 ms early-redraw
+re-arm; ambient pet 9x5, wrap reserve 11 (69/80).
+Registered unwired gap: live chatwidget loop does not
+yet delegate to the new state module. Journey
+criteria: empty/error states via empty channel
+confirmation, catalog-unavailable, timeout and
+no-image pins; overlay gate via beneath-modal picker,
+pet modal/HUD suppression and misalignment popup
+pins. ococ overlap registered only. Only
+occx/lib/tui/ changed; not pushed.
+selftest 4706 checks ok (4619 baseline + 85 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir, isolated worktree). Pin-freeze failures
+root-fixed in production, assertions not weakened:
+meter/flap drop off-by-one, flap retention in rendered
+glyphs not byte offsets, split bold opener waits,
+cloud alias trailing bracket dash, image insert point
+fixed at paste point.

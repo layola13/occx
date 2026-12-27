@@ -5621,4 +5621,12 @@ let () =
   check "unit test verdicts bottom pane vim wrap registry"
     Codex_unit_test_verdicts
     .bottom_pane_vim_wrap_registry_pin;
+  check "unit chatwidget remainder census registry"
+    Codex_unit_test_chatwidget_remainder_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget remainder " ^ name) ok)
+    Codex_unit_test_chatwidget_remainder_checks.all_pins;
+  check "unit test verdicts chatwidget remainder registry"
+    Codex_unit_test_verdicts.chatwidget_remainder_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

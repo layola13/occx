@@ -762,6 +762,9 @@
   codex_bottom_pane_vim_wrap_state
   codex_unit_test_bottom_pane_vim_wrap_census
   codex_unit_test_bottom_pane_vim_wrap_checks))
+  codex_chatwidget_remainder_state
+  codex_unit_test_chatwidget_remainder_census
+  codex_unit_test_chatwidget_remainder_checks))
 
 (executable
  (name codex_tui_selftest)
