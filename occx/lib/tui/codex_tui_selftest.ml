@@ -5955,4 +5955,10 @@ let () =
   check "support round ten integration registry"
     Codex_unit_test_verdicts
     .support_round_ten_integration_registry_pin;
+  check "unit app agents onboarding exhaustion census registry"
+    Codex_unit_test_app_agents_onboarding_exhaustion_census
+    .census_pin;
+  check "unit test verdicts support round eleven a registry"
+    Codex_unit_test_verdicts
+    .support_round_eleven_a_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

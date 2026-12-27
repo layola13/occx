@@ -849,6 +849,7 @@
   codex_app_remainder_state
   codex_unit_test_app_remainder_census
   codex_unit_test_app_remainder_checks
+  codex_unit_test_app_agents_onboarding_exhaustion_census
   codex_transcript_render_tree_streaming_state
   codex_unit_test_transcript_render_tree_streaming_census
   codex_unit_test_transcript_render_tree_streaming_checks

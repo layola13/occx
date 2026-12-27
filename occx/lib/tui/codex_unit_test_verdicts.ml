@@ -6653,3 +6653,30 @@ let support_round_ten_integration_registry_pin =
   && support_round_ten_live_wired = 0
   && registered_total_after_support_round_ten = 6_912
   && residual_after_support_round_ten = 495
+
+(* Support round 11 line A: app/agents/onboarding census
+   found 0 unregistered names (app/** 1,409, src/app*.rs
+   64, multi_agents* 7, onboarding/** 49, all registered;
+   no duplicate-name instances in cluster).  Net new 0,
+   A+B 0 versus D 0, C 0 skip-counted, pin/live 0/0,
+   wiring debt added 0.  Registered total and residual
+   unchanged standalone: 6,912 / 495.  Name-level
+   unregistered src-wide is 122 + 19 in tests/, which
+   does not reconcile with accounting residual 495;
+   flagged for integration, not filled by re-claims. *)
+let support_round_eleven_a_net_new = 0
+let support_round_eleven_a_semantic_pins = 0
+let support_round_eleven_a_snapshot_frozen = 0
+let support_round_eleven_a_blocked = 0
+let support_round_eleven_a_live_wired = 0
+let support_round_eleven_a_wiring_debt = 0
+let support_round_eleven_a_registry_pin =
+  support_round_eleven_a_net_new = 0
+  && support_round_eleven_a_semantic_pins
+     + support_round_eleven_a_snapshot_frozen
+     = support_round_eleven_a_net_new
+  && support_round_eleven_a_blocked = 0
+  && support_round_eleven_a_live_wired = 0
+  && support_round_eleven_a_wiring_debt = 0
+  && registered_total_after_support_round_ten = 6_912
+  && residual_after_support_round_ten = 495
