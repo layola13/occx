@@ -698,7 +698,10 @@
   codex_unit_test_chatwidget_goal_model_usage_checks
   codex_top_level_text_state
   codex_unit_test_top_level_text_census
-  codex_unit_test_top_level_text_checks))
+  codex_unit_test_top_level_text_checks
+  codex_history_transcript_aux_state
+  codex_unit_test_history_transcript_aux_census
+  codex_unit_test_history_transcript_aux_checks))
 
 (executable
  (name codex_tui_selftest)

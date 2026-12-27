@@ -2411,3 +2411,124 @@ let chatwidget_goal_model_usage_registry_pin =
      = 2_165
   && residual_after_chatwidget_goal_model_usage = 5_242
 
+(* ---- tui support round D: history/transcript aux
+   (cli line supporting tui, 2026-12-27) ----
+   History-cell auxiliary 69 + transcript-view
+   auxiliary 17 = 86 of 7,407, classified in
+   codex_unit_test_history_transcript_aux_census:
+   pure semantic 32, mock IO 19, snapshot golden 35,
+   platform blocked 0 (cfg windows/unix arms are data
+   branches, Linux arm runs).  Dual caliber: A+B
+   semantic pins 51 and D snapshot entries 35 reported
+   separately, never mixed; snapshot entries pinned on
+   state/wording only, golden format frozen.
+   Executable pins: 86 in
+   codex_unit_test_history_transcript_aux_checks,
+   fail-open first: hook context hidden on every
+   surface, foreign-machine images never linked, copy
+   feedback never claims host delivery when
+   unconfirmed, stale copy completions ignored,
+   Escape innermost-first.  Registered executable
+   2,078 -> 2,164 (mapped 86, blocked 0), residual
+   5,329 -> 5,243; no cross-track sums.  New
+   production state codex_history_transcript_aux_state.
+   No true difference found in reused production code
+   this round (no prior executable surface for these
+   decisions; assertions not weakened).  ococ overlap
+   registered only. *)
+
+let history_transcript_aux_clusters =
+  [ { upstream_file = "src/history_cell/base_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/computer_activity_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/dynamic_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/hook_cell.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/mcp_tests.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/messages_tests.rs";
+      upstream_tests = 15; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/patches_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/plans_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/request_user_input_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/search_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/separators_tests.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/session_transcript_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/history_cell/warnings_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/transcript_view/activity_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/transcript_view/bookmark_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/transcript_view/composer_gap_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/transcript_view/copy_on_select_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" };
+    { upstream_file = "src/transcript_view/diff_source_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit history transcript aux";
+      note = "context hidden; foreign image unlinked" } ]
+
+let history_transcript_aux_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    history_transcript_aux_clusters
+
+let history_transcript_aux_blocked_tests = 0
+
+let registered_total_after_history_transcript_aux =
+  registered_total_after_approval_elicitation_link
+  + history_transcript_aux_mapped_tests
+  - history_transcript_aux_blocked_tests
+
+let residual_after_history_transcript_aux =
+  upstream_denominator
+  - registered_total_after_history_transcript_aux
+
+let history_transcript_aux_registry_pin =
+  history_transcript_aux_mapped_tests = 86
+  && List.length history_transcript_aux_clusters = 18
+  && history_transcript_aux_blocked_tests = 0
+  && registered_total_after_history_transcript_aux = 2_164
+  && residual_after_history_transcript_aux = 5_243

@@ -5443,4 +5443,12 @@ let () =
     Codex_unit_test_top_level_text_checks.all_pins;
   check "unit test verdicts top level text registry"
     Codex_unit_test_verdicts.top_level_text_registry_pin;
+  check "unit history transcript aux census registry"
+    Codex_unit_test_history_transcript_aux_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit history transcript aux " ^ name) ok)
+    Codex_unit_test_history_transcript_aux_checks.all_pins;
+  check "unit test verdicts history transcript aux registry"
+    Codex_unit_test_verdicts.history_transcript_aux_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

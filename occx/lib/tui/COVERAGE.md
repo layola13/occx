@@ -10889,3 +10889,61 @@ initialisation (support round F, outside this
 cluster), so no full-selftest count is claimed
 here.
 
+### Unit-test surface tui support round D (cli line, 2026-12-27)
+
+History-cell auxiliary + transcript-view auxiliary
+cluster: history_cell base 2 + computer_activity 5 +
+dynamic 2 + hook_cell 7 + mcp 12 + messages 15 +
+patches 6 + plans 2 + request_user_input 1 + search
+4 + separators 9 + session_transcript 2 + warnings 2
+= 69, plus transcript_view activity 3 + bookmark 3 +
+composer_gap 4 + copy_on_select 4 + diff_source 3
+= 17; total 86 of 7,407, classified in
+codex_unit_test_history_transcript_aux_census: pure
+semantic 32, mock IO 19 (tempdir/mouse-key/clock
+harness), snapshot golden 35, platform blocked 0
+(cfg windows/unix arms in patches_tests are data
+branches; the Linux arm runs, nothing skip-counted,
+nothing fake-cleared).  Checked against every prior
+unit-test census: none of the 86 names was mapped
+before.  Dual caliber: A+B semantic pins 51 and D
+snapshot entries 35 reported separately, never
+mixed; snapshot entries pinned on state/wording
+only, golden format stays frozen, not fake-cleared.
+Census alone does not reduce the residual.
+Executable semantic pins this round: 86 in
+codex_unit_test_history_transcript_aux_checks,
+fail-open first: hook context entries hidden on
+display/transcript/raw, foreign-machine and UNC
+generated images never linked and never local,
+sanitizer strips CSI/OSC/C1 sequences, copy feedback
+never claims host delivery when unconfirmed, stale
+copy completions ignored and newer completions clear
+pending, selection cleared only after confirmed
+delivery, Escape closes selection then search then
+returns to latest, session header hidden until older
+pages complete, warning dedup merges MCP details.
+Registered executable 2,078 -> 2,164 (mapped 86,
+blocked 0), residual 5,329 -> 5,243; no cross-track
+sums.  New production state machine
+codex_history_transcript_aux_state.  No true
+difference found in reused production code this
+round (no prior executable surface for these
+decisions; assertions not weakened).  Journey
+criteria: empty/error states via empty diagnostics,
+missing web details, unavailable dynamic output and
+interrupted questions; overlay gate via Escape
+ordering, tip-target release and bookmark restore;
+PTY frame pins remain the first-expansion set, none
+re-counted.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+selftest 3034 checks ok (86 pins + census +
+verdicts registry; dune build -j 2, separate build
+dir, isolated worktree).  First pin runs froze 4
+failures in sequence (code-mode omission hint not
+truncated at narrow width, sanitizer bare ESC ate
+the next character, completion label wrap exceeded
+tiny widths, busy-feedback label pin), each
+root-fixed in production or pin construction, then
+green.
