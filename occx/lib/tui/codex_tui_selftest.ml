@@ -5661,6 +5661,15 @@ let () =
   check "unit test verdicts chatwidget tail adjacent registry"
     Codex_unit_test_verdicts
     .chatwidget_tail_adjacent_registry_pin;
+  check "unit streaming text adjacent census registry"
+    Codex_unit_test_streaming_text_adjacent_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit streaming text adjacent " ^ name) ok)
+    Codex_unit_test_streaming_text_adjacent_checks.all_pins;
+  check "unit test verdicts streaming text adjacent registry"
+    Codex_unit_test_verdicts
+    .streaming_text_adjacent_registry_pin;
   check "unit app session catalog census registry"
     Codex_unit_test_app_session_catalog_census.census_pin;
   List.iter

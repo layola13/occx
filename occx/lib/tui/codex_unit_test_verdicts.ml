@@ -4350,6 +4350,71 @@ let support_round_five_integration_registry_pin =
   && registered_total_after_support_round_five = 4_400
   && residual_after_support_round_five = 3_007
 
+(* ---- tui support round 6 line E: streaming text
+   adjacent (2026-12-27) ----
+   Controller 45 + render 17 + chunking 9 + controller
+   preview 16 = 87 gross, all net new against every
+   prior census and this registry on the round-5
+   integrated base (registered 4,400, residual 3,007),
+   blocked 0.  Dual caliber, never mixed: A+B semantic
+   78 (A 25 + B 53) versus D snapshot 9, golden frozen,
+   state/wording pinned, never auto-accepted.
+   Standalone: registered 4,487, residual 2,920 of
+   7,407; parallel round-6 lines must not sum
+   standalone figures.  Fail-open first: uncommitted
+   table cells and partial structures stay newline-
+   gated, unfinished followup prompts and link
+   destinations never expand the preview, pipe prose
+   without a delimiter is never held back, emitted
+   lines never re-queue on resize, zero batch drains
+   nothing, severe backlog bypasses re-entry hold.
+   New production state
+   codex_streaming_text_adjacent_state, reusing the
+   exact chunking policy and table holdback bodies.
+   Registered unwired gap: live stream controller does
+   not yet delegate to the new state module.  ococ
+   overlap registered only. *)
+
+let streaming_text_adjacent_clusters =
+  [ { upstream_file = "src/streaming/controller.rs";
+      upstream_tests = 45; verdict = Consistent;
+      occx_check = "unit streaming text adjacent";
+      note = "resize never requeues emitted; table tail gated; pipe prose released" };
+    { upstream_file = "src/streaming/render_tests.rs";
+      upstream_tests = 17; verdict = Consistent;
+      occx_check = "unit streaming text adjacent";
+      note = "final block mutable; directives force canonical render" };
+    { upstream_file = "src/streaming/chunking.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit streaming text adjacent";
+      note = "hysteresis holds; severe bypasses reentry hold" };
+    { upstream_file = "src/streaming/controller_preview_tests.rs";
+      upstream_tests = 16; verdict = Consistent;
+      occx_check = "unit streaming text adjacent";
+      note = "prompts/destinations hidden until complete; partial gated" } ]
+
+let streaming_text_adjacent_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    streaming_text_adjacent_clusters
+
+let streaming_text_adjacent_blocked_tests = 0
+
+let registered_total_after_streaming_text_adjacent =
+  registered_total_after_support_round_five
+  + streaming_text_adjacent_mapped_tests
+  - streaming_text_adjacent_blocked_tests
+
+let residual_after_streaming_text_adjacent =
+  upstream_denominator
+  - registered_total_after_streaming_text_adjacent
+
+let streaming_text_adjacent_registry_pin =
+  streaming_text_adjacent_mapped_tests = 87
+  && List.length streaming_text_adjacent_clusters = 4
+  && streaming_text_adjacent_blocked_tests = 0
+  && registered_total_after_streaming_text_adjacent = 4_487
+  && residual_after_streaming_text_adjacent = 2_920
+
 (* ---- tui support round 6 line A (2026-12-27):
    App session/catalog cluster on the round-5 integrated
    base (registered 4,400, residual 3,007 of 7,407):
@@ -4494,7 +4559,6 @@ let chatwidget_tail_adjacent_registry_pin =
   && chatwidget_tail_adjacent_live_wired = 0
   && registered_total_after_chatwidget_tail_adjacent = 4_485
   && residual_after_chatwidget_tail_adjacent = 2_922
-
 
 (* ---- tui support round 6 line F terminal/event/frame
    (2026-12-27): 87 gross, all net new on the round-5

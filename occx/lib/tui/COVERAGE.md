@@ -12320,3 +12320,52 @@ replacement. Only occx/lib/tui/ files changed; not
 pushed.
 selftest 5325 checks ok on A+C+F head (dune build -j 2,
 isolated tui tree; F pins 87 + census + registry).
+### Unit-test surface tui support round 6 line E (2026-12-27)
+
+Streaming text adjacent cluster on the round-5
+integrated base (registered 4,400, residual 3,007 of
+7,407): streaming/controller 45 + render_tests 17 +
+chunking 9 + controller_preview_tests 16 = 87 gross,
+all net new (checked by name against every prior
+census and the verdicts registry; round-3/5 E
+widgets/markdown/text-render clusters avoided),
+blocked 0. Lion four-way: A pure semantic 25, B mock
+IO 53 (controller/render/preview harness), D snapshot
+golden 9 (format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0. Dual caliber,
+never mixed: A+B = 78 versus D = 9. Registered
+4,400 -> 4,487, residual 3,007 -> 2,920 of 7,407
+standalone; parallel round-6 lines must not sum
+standalone figures.
+
+Executable pins: 87 in
+codex_unit_test_streaming_text_adjacent_checks over
+new production state
+codex_streaming_text_adjacent_state, reusing the
+exact chunking policy and table holdback bodies.
+Fail-open first: uncommitted table cells and partial
+markdown structures stay newline-gated, unfinished
+followup prompts and link destinations never expand
+the preview, pipe prose without a delimiter is never
+held back, already-emitted lines never re-queue on
+resize, zero batch drains nothing, severe backlog
+bypasses re-entry hold, directives/reference
+definitions force canonical full render. Assertions
+not weakened. Registered unwired gap: live stream
+controller does not yet delegate to the new state
+module; pins cover decision surfaces, not PTY frames.
+Journey criteria: empty/error states via zero batch,
+empty queue, unfinished link/followup and partial
+structure pins; overlay gate via preview holdback
+versus resumed prose pins. ococ overlap registered
+only; no replacement. Only occx/lib/tui/ files
+changed; not pushed.
+selftest 5414 checks ok live in shared tree
+(5058 round-5 baseline + 87 pins + census + verdicts
+registry standalone = 5147; live count includes
+parallel round-6 A/C/F lines; pin/live dual count,
+dune build -j 2, separate build dir; first pin runs
+froze failures in table-tail gating, pipe-prose
+release, wrapped remainder, stable prefix, followup
+quote boundaries and link destination balance,
+root-fixed in production, assertions not weakened).
