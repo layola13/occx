@@ -11251,3 +11251,41 @@ glyph narrower than its cell, pending row dropped at
 chunk boundaries, cursor style lost across CR
 overwrites), each root-fixed in production, then
 green.
+
+### Unit-test surface tui support round 2 E top-level misc (2026-12-27)
+
+Top-level files only (no app/ overlap; top_level_text,
+analytics_sidebar_dots, onboarding_config avoided):
+clipboard_copy 18 + clipboard_html 5 + clipboard_paste
+11 + clipboard_paste_tests 2 + config_update 5 +
+cwd_prompt 11 + dynamic_tools_response 2 +
+dynamic_tools 15 + experimental_features 2 +
+daemon_recovery 1 + daemon_startup 8 + device_login 6
++ backend_banners 2 = 88 gross, 0 already mapped by
+name against all prior censuses/verdicts, net new 88.
+Lion four-way: A pure semantic 35, B mock IO 39,
+D snapshot golden 12 (format frozen, state/wording
+pinned), C platform blocked 2 (cfg(windows) WSL image
+helper, cfg(windows) unprotected socket; skip-counted,
+never fake-cleared).  Dual caliber never mixed:
+A+B semantic pins 74 versus D snapshot 12; executable
+pins 86 (blocked arms have no pin).  Registered
+executable 2,605 -> 2,691 (net 86 after blocked 2),
+residual 4,802 -> 4,716; no cross-track sums.  New
+production state machine codex_top_level_misc_state.
+No true difference found in reused production code
+this round (no prior executable surface for these
+decisions; assertions not weakened).  Fail-open pins:
+empty copy touches no backend, terminal-only copy
+unconfirmed, unsafe destinations/images inert,
+untrusted repository not overridden by subdirectory,
+self/duplicate wait and self-archive rejected, daemon
+fallback implicit-only, restart defaults to cancel,
+banner bounds enforced.  Unwired gap registered: new
+state decisions not yet wired into live clipboard/
+daemon/dynamic-tool execution paths.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
+selftest 3305 checks ok (3217 baseline + 86 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir).

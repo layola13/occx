@@ -3019,3 +3019,116 @@ let diff_exec_render_registry_pin =
   && diff_exec_render_blocked_tests = 0
   && registered_total_after_diff_exec_render = 2_685
   && residual_after_diff_exec_render = 4_722
+(* ---- tui support round 2 E: top-level misc
+   (sandbox line supporting tui, 2026-12-27) ----
+   Census chunk = clipboard_copy 18 + clipboard_html
+   5 + clipboard_paste 11 + clipboard_paste_tests 2
+   + config_update 5 + cwd_prompt 11 +
+   dynamic_tools_response 2 + dynamic_tools 15 +
+   experimental_features 2 + daemon_recovery 1 +
+   daemon_startup 8 + device_login 6 +
+   backend_banners 2 = 88 gross, 0 already mapped
+   (checked by name against all prior censuses and
+   verdicts), classified in
+   codex_unit_test_top_level_misc_census: pure
+   semantic 35, mock IO 39, snapshot golden 12,
+   platform blocked 2 (cfg(windows) WSL image helper
+   and unprotected-socket arm, skip-counted, never
+   fake-cleared).  Dual caliber: A+B semantic pins 74
+   and D snapshot entries 12 reported separately,
+   never mixed; snapshot golden format stays frozen.
+   Census alone does not reduce the residual.
+   Executable pins: 86 in
+   codex_unit_test_top_level_misc_checks, fail-open
+   first: empty copy touches no backend, terminal-only
+   copy unconfirmed, unsafe destinations/images inert,
+   untrusted repository not overridden by subdir,
+   self/duplicate wait and self-archive rejected,
+   daemon fallback implicit-only, restart defaults to
+   cancel, banner bounds enforced.  Registered
+   executable 2,605 -> 2,691 (gross 88, blocked 2,
+   net 86), residual 4,802 -> 4,716; no cross-track
+   sums.  New production state machine
+   codex_top_level_misc_state.  No true difference
+   found in reused production code this round (no
+   prior executable surface for these decisions;
+   assertions not weakened).  Unwired gap registered:
+   the new state decisions are not yet wired into the
+   live clipboard/daemon/dynamic-tool execution paths,
+   which keep their existing surfaces.  ococ overlap
+   registered only. *)
+
+let top_level_misc_clusters =
+  [ { upstream_file = "src/clipboard_copy.rs";
+      upstream_tests = 18; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "routing; terminal-only unconfirmed" };
+    { upstream_file = "src/clipboard_html_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "images inert; unsafe dest visible" };
+    { upstream_file = "src/clipboard_paste.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "single path only; mount-gated WSL" };
+    { upstream_file = "src/clipboard_paste_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "files in order; 1 windows blocked" };
+    { upstream_file = "src/config_update_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "trust preserved; canonical wins" };
+    { upstream_file = "src/cwd_prompt.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "session default; esc session" };
+    { upstream_file = "src/dynamic_tools_response_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "targets preserved; text shortened" };
+    { upstream_file = "src/dynamic_tools_tests.rs";
+      upstream_tests = 15; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "self/duplicate rejected; selectors stripped" };
+    { upstream_file = "src/experimental_features_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "pagination bounded; defaults write null" };
+    { upstream_file = "src/daemon_recovery_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "explicit restart; default cancel" };
+    { upstream_file = "src/daemon_startup_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "implicit fallback only; 1 windows blocked" };
+    { upstream_file = "src/device_login_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "success not lost; legacy skips" };
+    { upstream_file = "src/backend_banners_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit top level misc";
+      note = "bounded banner content rejected" } ]
+
+let top_level_misc_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    top_level_misc_clusters
+
+let top_level_misc_blocked_tests = 2
+
+let registered_total_after_top_level_misc =
+  registered_total_after_support_integration
+  + top_level_misc_mapped_tests
+  - top_level_misc_blocked_tests
+
+let residual_after_top_level_misc =
+  upstream_denominator - registered_total_after_top_level_misc
+
+let top_level_misc_registry_pin =
+  top_level_misc_mapped_tests = 88
+  && List.length top_level_misc_clusters = 13
+  && top_level_misc_blocked_tests = 2
+  && registered_total_after_top_level_misc = 2_691
+  && residual_after_top_level_misc = 4_716

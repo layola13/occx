@@ -5495,4 +5495,11 @@ let () =
     Codex_unit_test_diff_exec_render_checks.all_pins;
   check "unit test verdicts diff exec render registry"
     Codex_unit_test_verdicts.diff_exec_render_registry_pin;
+  check "unit top level misc census registry"
+    Codex_unit_test_top_level_misc_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit top level misc " ^ name) ok)
+    Codex_unit_test_top_level_misc_checks.all_pins;
+  check "unit test verdicts top level misc registry"
+    Codex_unit_test_verdicts.top_level_misc_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

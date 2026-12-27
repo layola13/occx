@@ -718,6 +718,9 @@
   codex_diff_exec_render_state
   codex_unit_test_diff_exec_render_census
   codex_unit_test_diff_exec_render_checks
+  codex_top_level_misc_state
+  codex_unit_test_top_level_misc_census
+  codex_unit_test_top_level_misc_checks
 
 (executable
  (name codex_tui_selftest)
