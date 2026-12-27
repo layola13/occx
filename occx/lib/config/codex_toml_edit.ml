@@ -1573,10 +1573,38 @@ let remove_table_unstyled text path =
     go path p
   in
   let targets = List.filter (fun s -> s.path <> [] && is_prefix s.path) secs in
-  match targets with
-  | [] -> (text, false)
+  (* A table can also be spelled as dotted assignments under an
+     ancestor section (multi_agent_v2.enabled = ... under
+     [features]) or as an inline-table assignment; toml_edit
+     removal drops those entries too, so clearing a structured
+     feature actually clears it. *)
+  let arr = Array.of_list lines in
+  let dotted_drop = ref [] in
+  List.iter
+    (fun sec ->
+      for i = sec.start_idx to sec.end_idx - 1 do
+        match split_assignment arr.(i) with
+        | Some (kp, _, _) ->
+            let full = sec.path @ kp in
+            if
+              is_prefix full
+              && (full <> path
+                 ||
+                 match assignment_value lines i with
+                 | Some (T.Table _) -> true
+                 | _ -> false)
+            then
+              for j = i to assignment_end_line lines i do
+                dotted_drop := j :: !dotted_drop
+              done
+        | None -> ()
+      done)
+    secs;
+  match (targets, !dotted_drop) with
+  | [], [] -> (text, false)
   | _ ->
       let drop = Array.make (List.length lines) false in
+      List.iter (fun i -> drop.(i) <- true) !dotted_drop;
       List.iter
         (fun s ->
           List.iter
@@ -3244,6 +3272,14 @@ let builder_new ~codex_home =
 let builder_for_config_path config_path =
   { builder_config_path = config_path; builder_edits = [] }
 
+(* ConfigEditsBuilder::for_config: the layer stack's selected user
+   config file wins; without one, edits land in
+   codex_home/config.toml. *)
+let builder_for_config ~codex_home ~user_config_file =
+  match user_config_file with
+  | Some path -> builder_for_config_path path
+  | None -> builder_new ~codex_home
+
 let builder_push builder edit =
   { builder with builder_edits = builder.builder_edits @ [ edit ] }
 
@@ -3429,6 +3465,63 @@ let set_project_trust_level_text = set_project_trust_level_inner_text
 let set_project_trust_level ~codex_home ~project_path ~trust_level =
   apply_blocking ~codex_home
     [ Set_project_trust_level_edit { path = project_path; level = trust_level } ]
+
+(* validate_oss_provider (config/src/config_toml.rs) +
+   set_default_oss_provider (core/src/config/mod.rs): only the two
+   bundled OSS provider ids persist; the legacy ollama-chat id is
+   rejected with the removal wording, anything else with the
+   invalid-provider wording, both io InvalidInput and neither
+   touching config.toml. *)
+type oss_provider_error = {
+  oss_error_kind : string;
+  oss_error_message : string;
+}
+
+let ollama_chat_provider_removed_error =
+  "`ollama-chat` is no longer supported.\n\
+   How to fix: replace `ollama-chat` with `ollama` in `model_provider`, \
+   `oss_provider`, or `--local-provider`.\n\
+   More info: https://github.com/openai/codex/discussions/7782"
+
+let validate_oss_provider provider =
+  match provider with
+  | "lmstudio" | "ollama" -> Ok ()
+  | "ollama-chat" ->
+      Error
+        {
+          oss_error_kind = "InvalidInput";
+          oss_error_message = ollama_chat_provider_removed_error;
+        }
+  | _ ->
+      Error
+        {
+          oss_error_kind = "InvalidInput";
+          oss_error_message =
+            Printf.sprintf
+              "Invalid OSS provider '%s'. Must be one of: lmstudio, ollama"
+              provider;
+        }
+
+let set_default_oss_provider ~codex_home provider =
+  match validate_oss_provider provider with
+  | Error _ as e -> e
+  | Ok () -> (
+      match
+        builder_apply_blocking
+          (builder_with_edits (builder_new ~codex_home)
+             [
+               Set_path
+                 { segments = [ "oss_provider" ]; value = T.String provider };
+             ])
+      with
+      | Ok () -> Ok ()
+      | Error e ->
+          Error
+            {
+              oss_error_kind = "Other";
+              oss_error_message =
+                Printf.sprintf "failed to persist config.toml: %s" e;
+            })
 
 (* ---------- CLI write-back entry points (features / mcp) ----------
 

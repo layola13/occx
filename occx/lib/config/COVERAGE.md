@@ -12893,3 +12893,75 @@ honestly: clap parsing, HeaderMap construction, the Windows
 path convention and the live upgrade stay with their owning
 tracks; root consumers do not yet call the policy bodies from
 this line.
+
+## Unit-test transcription round 21: config edit persistence slice (2026-12-27)
+
+Scope note: prior series stay as their own calibers.  This
+round opens the config write-back persistence surface whose
+bodies live in this partition (codex_toml_edit): core
+config/edit_tests.rs (46 fns incl. test_case arms: model /
+service-tier / custom-path persistence, structured feature
+toggles, tui keymap/session-picker/nux edits, skill config,
+legacy-profile isolation, symlink chain/cycle, batch comment
+preservation, notice edits, clear-path noop, subagent limit,
+notification toggle, builder round trips, realtime audio/voice,
+selected user config file, project trust, oss provider) plus
+code-derived arms for the untested bodies in the same slice,
+transcribed in
+codex_config_edit_persistence_unit_surface_test.ml: 55/55
+registered, 55 checks executed, 0 failures.  Lion four-class:
+pure semantic (edit -> persisted document, exact bytes where
+upstream asserts exact bytes, parsed equality where upstream
+parses); mock IO (real temp codex homes, real symlink
+chain/cycle, selected config file); blocked sub-arms only
+(tokio spawn_blocking apply wrapper -- the blocking verdict it
+delegates to is pinned; core ConfigBuilder
+effective_agent_max_threads -- CLI-over-user precedence pinned
+at the merge layer here, the builder body stays with its
+owning track; Windows project-trust key spelling -- POSIX arm
+pinned); implementation detail (atomic-write temp naming,
+nux count ordering).  Negative probes resident, fail-open
+first: a symlink cycle never writes through the cycle,
+clearing a missing path and empty edits never create
+config.toml, custom notification filters reject a boolean
+toggle leaving the file byte-identical, an invalid or legacy
+oss provider never persists, legacy profile contents are
+never rewritten by root model edits, a structured feature
+toggle never drops nested settings (credential broker
+included), an invalid existing document is never overwritten.
+
+Failure cluster frozen before fixing: 54/55 on first run --
+multi_agent_v2_nested_edit_preserves_legacy_boolean_toggle.
+Root cause in production, not the assertion: after the nested
+edit spelled the structured table as dotted assignments
+(multi_agent_v2.enabled = ... under [features]), ClearPath
+was a noop -- remove_key found no exact assignment and
+remove_table found no section, so clearing the feature left
+it live (fail-open).  remove_table now also drops dotted
+assignments under an ancestor section whose full key path is
+under the removed table, and an inline-table assignment at
+the table path itself, matching toml_edit removal.  No
+assertion was weakened.  Two bodies had no production entry
+point in this partition and were written to the upstream
+bodies: builder_for_config (selected user config file wins,
+codex_home/config.toml fallback) and validate_oss_provider /
+set_default_oss_provider (lmstudio/ollama only, legacy
+ollama-chat removal wording, InvalidInput, rejection never
+touches config.toml, persist failure wrapped as upstream).
+
+ococ overlap registration (registration only, no linking):
+ococ has no codex config write-back surface (its config
+update writes opencode JSON).  Nothing verified to reuse.
+No reuse was available.
+
+Build + tests green (TMPDIR in workspace, dune runtest
+-j 2, separate build dir _build-ut21-config): config line
+full runtest rc0, edit-persistence 55/55, config_test 382,
+upstream 147 (146 consistent / 1 drift), loader 92/92,
+requirements 160/160, misc 135/135.  Remaining in this
+series: 0 unregistered; blocked sub-arms above.  Long tail,
+honestly: mcp_edit_tests and the rest of core/src/config
+test files (permission profile, runtime settings, network
+config) stay unopened as series; root consumers do not yet
+call builder_for_config / set_default_oss_provider from this
+line.
