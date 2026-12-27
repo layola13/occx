@@ -3701,3 +3701,44 @@ let chatwidget_turn_session_registry_pin =
   && chatwidget_turn_session_blocked_tests = 0
   && registered_total_after_chatwidget_turn_session = 3_204
   && residual_after_chatwidget_turn_session = 4_203
+
+(* ---- tui support round 4 line A (2026-12-27):
+   app/tests.rs thread/event/lifecycle segment
+   (lines 291-8306) = 85 gross, 0 blocked, net new 85.
+   Dual caliber: A+B semantic 71 (A 40 + B 31) versus
+   D snapshot 14, never mixed; C 0.  Standalone figure
+   from the round-3 integrated base 3,631: registered
+   3,716, residual 3,691; parallel round-4 lines must
+   not sum standalone figures. *)
+
+let support_round_three_integrated_registered = 3_631
+
+let app_thread_event_lifecycle_clusters =
+  [ { upstream_file =
+        "src/app/tests.rs (thread/event/lifecycle segment)";
+      upstream_tests = 85; verdict = Consistent;
+      occx_check = "unit app thread event lifecycle";
+      note =
+        "resolved/foreign approvals never actionable;          invalid elicitation declined; replay never          submits before catch-up; side guardrails" } ]
+
+let app_thread_event_lifecycle_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_thread_event_lifecycle_clusters
+
+let app_thread_event_lifecycle_blocked_tests = 0
+
+let registered_total_after_app_thread_event_lifecycle =
+  support_round_three_integrated_registered
+  + app_thread_event_lifecycle_mapped_tests
+  - app_thread_event_lifecycle_blocked_tests
+
+let residual_after_app_thread_event_lifecycle =
+  upstream_denominator
+  - registered_total_after_app_thread_event_lifecycle
+
+let app_thread_event_lifecycle_registry_pin =
+  app_thread_event_lifecycle_mapped_tests = 85
+  && app_thread_event_lifecycle_blocked_tests = 0
+  && registered_total_after_app_thread_event_lifecycle
+     = 3_716
+  && residual_after_app_thread_event_lifecycle = 3_691

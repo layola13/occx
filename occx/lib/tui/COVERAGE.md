@@ -11695,3 +11695,27 @@ Central verification: dune build -j 2 of
 occx/bin/main.exe plus tui/provider/appserver
 selftests; counts in the integration commit message.
 Not pushed.
+
+### Unit-test surface tui support round 4 line A (2026-12-27)
+
+App thread/event/lifecycle cluster: first 85 tests of
+src/app/tests.rs (lines 291-8306), contiguous, checked by
+name against every codex_unit_test_*census*.ml and the
+verdicts registry with zero prior census claims, so gross
+= net new 85.  Lion four-way: A pure semantic 40, B mock
+IO 31, D snapshot-golden 14 (format frozen, state/wording
+pinned), C platform-blocked 0 (windows-sandbox-host fields
+are data branches simulated on Linux).  Dual caliber,
+never mixed: A+B semantic 71 versus D 14.  Standalone
+from the round-3 integrated base 3,631/7,407 (residual
+3,776): registered 3,716, residual 3,691; parallel
+round-4 lines must not sum standalone figures.
+Fail-open pins: resolved/foreign-thread approvals never
+become actionable, invalid URL elicitation is declined,
+duplicate named resume keeps the live session, replay
+never submits queued input before catch-up, side fork
+guardrails forbid mutation and escalation.  Registered
+unwired gap: the live app loop does not yet call
+codex_app_thread_event_lifecycle_state end to end; pins
+cover decision surfaces, not PTY frames.  ococ overlap
+registered only.

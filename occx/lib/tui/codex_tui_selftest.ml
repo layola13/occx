@@ -5568,4 +5568,13 @@ let () =
   check "unit test verdicts chatwidget turn session registry"
     Codex_unit_test_verdicts
     .chatwidget_turn_session_registry_pin;
+  check "unit app thread event lifecycle census registry"
+    Codex_unit_test_app_thread_event_lifecycle_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app thread event lifecycle " ^ name) ok)
+    Codex_unit_test_app_thread_event_lifecycle_checks.all_pins;
+  check "unit test verdicts app thread event lifecycle registry"
+    Codex_unit_test_verdicts
+    .app_thread_event_lifecycle_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
