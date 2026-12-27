@@ -293,7 +293,8 @@ let spiffe_api_create ~endpoint ~audience ~spiffe_id =
     in
     let socket_path = U.percent_decode raw_path in
     if
-      socket_path = "" || Filename.is_relative socket_path
+      String.contains raw_path '?' || String.contains raw_path '#'
+      || socket_path = "" || Filename.is_relative socket_path
       || String.contains socket_path '\x00'
     then Error Invalid_spiffe_endpoint
     else if unicode_trim audience = "" || String.contains audience '\x00' then

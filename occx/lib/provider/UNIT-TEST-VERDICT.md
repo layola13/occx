@@ -2030,3 +2030,83 @@ Selftest: dune build -j 2 green; full provider selftest
 764 ok checks, all self-checks passed, including the new
 unit surface round twenty-one registry check; no previously
 passing check flipped.
+
+## Round twenty-two expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 948 -> 964 (+16 new
+cases pinned in codex_provider_workload_login_unit_surface.ml,
+registry_count 16, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 290, same
+exclusion classes as round twenty-one. No cross-track sums.
+
+Cluster: the login workload-identity surface
+(login/src/auth/workload_identity_tests.rs, all 16 cases: API
+platform assertion rotation through unauthorized recovery,
+runtime-family requirement with re-exchange, marker selection
+and partial-configuration fail-closed, ambient SPIFFE endpoint
+neutrality, explicit complete SPIFFE configuration, active
+SPIFFE session conflicts, app-environment enforcement, context
+redaction, compatible-adapter exchange sharing, incompatible
+process-session rejection, refresh identity/product preservation
+with re-exchange, resolved-product login/workspace restrictions,
+concurrent-refresh exchange sharing, exchange-error retry
+classification). Lion four-class split: pure semantic 6
+(markers, ambient endpoint, SPIFFE configuration, app
+environment, context redaction, error classification), mock IO
+9 (capturing send seam in the wiremock role, temp homes,
+injected env, fresh session registries; the concurrent refresh
+runs in sequential form over the shared exchange cache),
+blocked 1 (the cfg(not(unix)) SPIFFE unsupported-platform arm
+cannot run on Linux; registered blocked, not fake-green),
+implementation detail 0.
+
+True-difference roots found and fixed in production
+(fail-open first: credential-source selection, retry
+classification, identity-change eviction):
+
+- R80 there was no workload-identity session registry and
+  error classification guessed from message text: a second,
+  different process configuration silently coexisted with the
+  active one, compatible adapters never shared an exchange,
+  and classify_error treated every non-policy error as
+  transient (a 400 exchange rejection and even foreign errors
+  retried instead of failing permanently; any message
+  containing the policy substring classified as policy).
+  Sessions now live in a weak-entry registry keyed by the
+  upstream fingerprint (assertion source, environment, trimmed
+  federation rule, token URL, context; route excluded so a
+  route change reuses the session), shared_from_auth_config
+  installs through the process registry, and typed workload
+  errors ride the io_error stage/reason fields so classification
+  is policy first, then transient workload errors, else
+  permanent. The session-config Debug shape redacts the
+  workload context value.
+- R81 an identity- or product-changing refresh token was not
+  evicted: subject/account mismatch returned an error without
+  invalidating the cached exchange, so the next resolve served
+  the same rejected token instead of re-exchanging. Any
+  validation failure now invalidates the current token version,
+  matching build_validated_auth upstream.
+- R82 environment classification rejected a trailing slash on
+  the ChatGPT base URL (upstream trims trailing slashes), and a
+  SPIFFE endpoint carrying a query string was accepted as a
+  socket path. Both now match upstream.
+
+Negative probes permanent in the same checks: a foreign error
+whose message mentions policy and unavailability still
+classifies permanent (extra), a typed policy denial classifies
+policy with its message preserved (extra), partial workload
+configuration never falls back, a missing or blank runtime
+family never installs and is re-exchanged, identity/product
+changes on refresh are permanent, and a rejected product never
+installs credentials. Wiring: every probe drives production
+entries (workload_resolve_session_config,
+workload_adapter_from_registry, manager set_external_auth and
+unauthorized recovery, shared_from_auth_config restrictions,
+ext_resolve/ext_refresh/ext_classify), not local models.
+Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+765 ok checks, all self-checks passed, including the new
+unit surface round twenty-two registry check; no previously
+passing check flipped.

@@ -1011,7 +1011,13 @@ let workload_optional_unicode getenv name =
           (Printf.sprintf "workload identity variable %s is invalid" name)
 
 let workload_classify_environment chatgpt_base_url =
-  match M.unicode_trim chatgpt_base_url with
+  let trimmed = M.unicode_trim chatgpt_base_url in
+  let rec strip_slashes value =
+    let n = String.length value in
+    if n > 0 && value.[n - 1] = '/' then strip_slashes (String.sub value 0 (n - 1))
+    else value
+  in
+  match strip_slashes trimmed with
   | "https://chatgpt.com" | "https://chatgpt.com/backend-api"
   | "https://chatgpt.com/codex" | "https://chatgpt.com/backend-api/codex"
   | "https://chat.openai.com" | "https://chat.openai.com/backend-api"
@@ -1097,20 +1103,244 @@ let workload_resolve_config ~getenv ~chatgpt_base_url =
     | Ok config -> Ok (Some (config, environment))
     | Error e -> workload_invalid (W.workload_error_to_string e)
 
-let workload_external_auth ~send ~config ~environment =
-  let token_url = M.workload_token_url environment in
-  let state = W.cache_create () in
-  let subject = ref None in
+(* WorkloadIdentitySessionConfig / fingerprint / session registry
+   (login/src/auth/workload_identity.rs): one process session per
+   fingerprint; the route (proxy policy) is not part of the
+   fingerprint, so a route change reuses the active session while
+   any source/environment/rule/token-url/context change conflicts.
+   The registry holds the session weakly, as upstream. *)
+type workload_session_config = {
+  ws_config : W.config;
+  ws_environment : M.workload_identity_environment;
+  ws_token_url : string;
+  ws_route : string;
+}
+
+let workload_session_config_create ~config ~environment ~token_url
+    ?(route = "reqwest_default") () =
+  { ws_config = config; ws_environment = environment; ws_token_url = token_url;
+    ws_route = route }
+
+let workload_resolve_session_config ~getenv ~chatgpt_base_url =
+  match workload_resolve_config ~getenv ~chatgpt_base_url with
+  | Ok None -> Ok None
+  | Ok (Some (config, environment)) ->
+      Ok
+        (Some
+           (workload_session_config_create ~config ~environment
+              ~token_url:(M.workload_token_url environment) ()))
+  | Error e -> Error e
+
+(* Debug shape: the workload identity context value is redacted. *)
+let workload_session_config_debug session_config =
+  let source =
+    match session_config.ws_config.W.assertion_source with
+    | W.File path -> Printf.sprintf "File(%S)" path
+    | W.Spiffe api ->
+        Printf.sprintf "Spiffe(socket_path: %S, audience: %S)" api.W.socket_path
+          api.W.audience
+  in
+  let environment =
+    match session_config.ws_environment with
+    | M.Production -> "Production"
+    | M.Staging -> "Staging"
+  in
+  let context =
+    match session_config.ws_config.W.workload_identity_context with
+    | Some _ -> "Some(\"[redacted]\")"
+    | None -> "None"
+  in
+  Printf.sprintf
+    "WorkloadIdentitySessionConfig { assertion_source: %s, environment: %s, \
+     federation_rule_id: %S, token_url: %S, workload_identity_context: %s }"
+    source environment
+    session_config.ws_config.W.federation_rule_id
+    session_config.ws_token_url context
+
+type workload_fingerprint = {
+  wf_assertion_source : W.assertion_source;
+  wf_environment : M.workload_identity_environment;
+  wf_federation_rule_id : string;
+  wf_token_url : string;
+  wf_context : string option;
+}
+
+let workload_fingerprint session_config =
+  {
+    wf_assertion_source = session_config.ws_config.W.assertion_source;
+    wf_environment = session_config.ws_environment;
+    wf_federation_rule_id =
+      M.unicode_trim session_config.ws_config.W.federation_rule_id;
+    wf_token_url = session_config.ws_token_url;
+    wf_context = session_config.ws_config.W.workload_identity_context;
+  }
+
+type workload_session = {
+  wsession_config : workload_session_config;
+  wsession_send : send_fn;
+  wsession_state : W.cache_state;
+  wsession_subject : string option ref;
+}
+
+type workload_session_registry = {
+  mutable wregistry_entry :
+    (workload_fingerprint * workload_session Weak.t) option;
+  wregistry_mutex : Mutex.t;
+}
+
+let workload_session_registry_create () =
+  { wregistry_entry = None; wregistry_mutex = Mutex.create () }
+
+let workload_process_registry = workload_session_registry_create ()
+
+let workload_conflicting_error =
+  {
+    (other_error
+       "a different workload identity configuration is already active in \
+        this process")
+    with
+    ST.stage = Some "workload_identity";
+    ST.reason = Some "conflicting_configuration";
+  }
+
+let workload_registry_session ~send ~registry session_config =
+  let fingerprint = workload_fingerprint session_config in
+  Mutex.lock registry.wregistry_mutex;
+  let active =
+    match registry.wregistry_entry with
+    | Some (active_fingerprint, weak) -> (
+        match Weak.get weak 0 with
+        | Some session -> Some (active_fingerprint, session)
+        | None -> None)
+    | None -> None
+  in
+  let result =
+    match active with
+    | Some (active_fingerprint, session) ->
+        if active_fingerprint = fingerprint then Ok session
+        else Error workload_conflicting_error
+    | None ->
+        let session =
+          {
+            wsession_config = session_config;
+            wsession_send = send;
+            wsession_state = W.cache_create ();
+            wsession_subject = ref None;
+          }
+        in
+        let weak = Weak.create 1 in
+        Weak.set weak 0 (Some session);
+        registry.wregistry_entry <- Some (fingerprint, weak);
+        Ok session
+  in
+  Mutex.unlock registry.wregistry_mutex;
+  result
+
+(* Typed workload errors ride the io_error stage/reason fields so
+   classify_error can downcast exactly as upstream instead of
+   guessing from the message text. *)
+let workload_error_tag = function
+  | W.Invalid_federation_rule_id -> "invalid_federation_rule_id"
+  | W.Assertion_file_must_be_absolute -> "assertion_file_must_be_absolute"
+  | W.Invalid_assertion -> "invalid_assertion"
+  | W.Assertion_too_large -> "assertion_too_large"
+  | W.Invalid_spiffe_endpoint -> "invalid_spiffe_endpoint"
+  | W.Invalid_spiffe_audience -> "invalid_spiffe_audience"
+  | W.Invalid_spiffe_id -> "invalid_spiffe_id"
+  | W.Unsupported_spiffe_platform -> "unsupported_spiffe_platform"
+  | W.Spiffe_unavailable -> "spiffe_unavailable"
+  | W.Spiffe_rejected code -> "spiffe_rejected:" ^ code
+  | W.Ambiguous_spiffe_identity -> "ambiguous_spiffe_identity"
+  | W.Assertion_file { kind; _ } -> "assertion_file:" ^ kind
+  | W.Http_client_configuration -> "http_client_configuration"
+  | W.Invalid_token_url -> "invalid_token_url"
+  | W.Exchange_unavailable -> "exchange_unavailable"
+  | W.Exchange_tls_failure -> "exchange_tls_failure"
+  | W.Exchange_rejected status -> Printf.sprintf "exchange_rejected:%d" status
+  | W.Invalid_exchange_response -> "invalid_exchange_response"
+  | W.Policy_denied _ -> "policy_denied"
+
+let workload_io_error error =
+  {
+    (other_error (W.workload_error_to_string error)) with
+    ST.stage = Some "workload_identity";
+    ST.reason = Some (workload_error_tag error);
+  }
+
+let workload_error_of_tag tag =
+  let prefix name =
+    let n = String.length name in
+    if String.length tag > n && String.sub tag 0 n = name then
+      Some (String.sub tag n (String.length tag - n))
+    else None
+  in
+  match tag with
+  | "invalid_federation_rule_id" -> Some W.Invalid_federation_rule_id
+  | "assertion_file_must_be_absolute" ->
+      Some W.Assertion_file_must_be_absolute
+  | "invalid_assertion" -> Some W.Invalid_assertion
+  | "assertion_too_large" -> Some W.Assertion_too_large
+  | "invalid_spiffe_endpoint" -> Some W.Invalid_spiffe_endpoint
+  | "invalid_spiffe_audience" -> Some W.Invalid_spiffe_audience
+  | "invalid_spiffe_id" -> Some W.Invalid_spiffe_id
+  | "unsupported_spiffe_platform" -> Some W.Unsupported_spiffe_platform
+  | "spiffe_unavailable" -> Some W.Spiffe_unavailable
+  | "ambiguous_spiffe_identity" -> Some W.Ambiguous_spiffe_identity
+  | "http_client_configuration" -> Some W.Http_client_configuration
+  | "invalid_token_url" -> Some W.Invalid_token_url
+  | "exchange_unavailable" -> Some W.Exchange_unavailable
+  | "exchange_tls_failure" -> Some W.Exchange_tls_failure
+  | "invalid_exchange_response" -> Some W.Invalid_exchange_response
+  | "policy_denied" -> Some (W.Policy_denied "")
+  | _ -> (
+      match prefix "spiffe_rejected:" with
+      | Some code -> Some (W.Spiffe_rejected code)
+      | None -> (
+          match prefix "assertion_file:" with
+          | Some kind -> Some (W.Assertion_file { path = ""; kind })
+          | None -> (
+              match prefix "exchange_rejected:" with
+              | Some status ->
+                  Option.map
+                    (fun status -> W.Exchange_rejected status)
+                    (int_of_string_opt status)
+              | None -> None)))
+
+(* classify_error: policy denial first, then transient workload
+   errors, everything else (including foreign errors) permanent. *)
+let workload_classify_error (error : io_error) =
+  let typed =
+    if error.ST.stage = Some "workload_identity" then
+      Option.bind error.ST.reason workload_error_of_tag
+    else None
+  in
+  match typed with
+  | Some (W.Policy_denied _) -> Refresh_policy error.ST.message
+  | Some workload_error when W.workload_error_is_transient workload_error ->
+      Refresh_transient error
+  | _ -> permanent_external_auth_error error.ST.message
+
+type workload_adapter = {
+  wif_external_auth : external_auth;
+  wif_session : workload_session;
+}
+
+let workload_adapter_of_session session =
+  let config = session.wsession_config.ws_config in
+  let token_url = session.wsession_config.ws_token_url in
+  let send = session.wsession_send in
+  let state = session.wsession_state in
+  let subject = session.wsession_subject in
   let observed_version = ref 0 in
+  let invalid () = Error (workload_io_error W.Invalid_exchange_response) in
   let validate (token : W.workload_token) previous_account_id =
     let account_id =
       match token.metadata with
       | W.Chatgpt_meta meta -> Some meta.chatgpt_account_id
       | W.Api_meta _ -> None
     in
-    if
-      previous_account_id <> None && previous_account_id <> account_id
-    then Error (other_error (W.workload_error_to_string W.Invalid_exchange_response))
+    if previous_account_id <> None && previous_account_id <> account_id then
+      invalid ()
     else
       let subject_key =
         match token.metadata with
@@ -1122,19 +1352,12 @@ let workload_external_auth ~send ~config ~environment =
               meta.api_project_id meta.api_user_id
       in
       match !subject with
-      | Some current when current <> subject_key ->
-          Error
-            (other_error
-               (W.workload_error_to_string W.Invalid_exchange_response))
+      | Some current when current <> subject_key -> invalid ()
       | _ -> (
           let auth =
             match token.metadata with
             | W.Api_meta meta ->
-                if not (has_session_claim token.access_token) then
-                  Error
-                    (other_error
-                       (W.workload_error_to_string
-                          W.Invalid_exchange_response))
+                if not (has_session_claim token.access_token) then invalid ()
                 else
                   Ok
                     (Auth_api_key
@@ -1154,14 +1377,9 @@ let workload_external_auth ~send ~config ~environment =
                     ~chatgpt_account_id:meta.chatgpt_account_id
                     ~chatgpt_plan_type:meta.chatgpt_plan_type
                 with
-                | Ok auth
-                  when get_chatgpt_user_id auth = Some meta.user_id ->
+                | Ok auth when get_chatgpt_user_id auth = Some meta.user_id ->
                     Ok auth
-                | _ ->
-                    Error
-                      (other_error
-                         (W.workload_error_to_string
-                            W.Invalid_exchange_response)))
+                | _ -> invalid ())
           in
           match auth with
           | Ok auth ->
@@ -1174,35 +1392,57 @@ let workload_external_auth ~send ~config ~environment =
               Error e)
   in
   {
-    ext_resolve =
-      (fun () ->
-        match W.resolve ~send ~config ~token_url state with
-        | Ok token -> validate token None
-        | Error e -> Error (other_error (W.workload_error_to_string e)));
-    ext_refresh =
-      (fun ~previous_account_id ->
-        match
-          W.refresh ~send ~config ~token_url state
-            ~observed_token_version:!observed_version
-        with
-        | Ok token -> validate token previous_account_id
-        | Error e -> Error (other_error (W.workload_error_to_string e)));
-    ext_classify =
-      (fun e ->
-        (* Policy/transient classification rides the message
-           surface at this seam. *)
-        if
-          let needle = "policy" in
-          let n = String.length e.message and m = String.length needle in
-          let rec go i =
-            i + m <= n
-            && (String.lowercase_ascii (String.sub e.message i m) = needle
-               || go (i + 1))
-          in
-          go 0
-        then Refresh_policy e.message
-        else Refresh_transient e);
+    wif_session = session;
+    wif_external_auth =
+      {
+        ext_resolve =
+          (fun () ->
+            match W.resolve ~send ~config ~token_url state with
+            | Ok token -> (
+                match validate token None with
+                | Ok auth -> Ok auth
+                | Error e ->
+                    W.invalidate_if_current state
+                      ~observed_token_version:token.version;
+                    Error e)
+            | Error e -> Error (workload_io_error e));
+        ext_refresh =
+          (fun ~previous_account_id ->
+            match
+              W.refresh ~send ~config ~token_url state
+                ~observed_token_version:!observed_version
+            with
+            | Ok token -> (
+                match validate token previous_account_id with
+                | Ok auth -> Ok auth
+                | Error e ->
+                    W.invalidate_if_current state
+                      ~observed_token_version:token.version;
+                    Error e)
+            | Error e -> Error (workload_io_error e));
+        ext_classify = workload_classify_error;
+      };
   }
+
+let workload_adapter_from_registry ~send ~registry session_config =
+  match workload_registry_session ~send ~registry session_config with
+  | Ok session -> Ok (workload_adapter_of_session session)
+  | Error e -> Error e
+
+let workload_external_auth ~send ~config ~environment =
+  let session_config =
+    workload_session_config_create ~config ~environment
+      ~token_url:(M.workload_token_url environment) ()
+  in
+  let session =
+    {
+      wsession_config = session_config;
+      wsession_send = send;
+      wsession_state = W.cache_create ();
+      wsession_subject = ref None;
+    }
+  in
+  (workload_adapter_of_session session).wif_external_auth
 
 (* shared_from_auth_config: workload identity, when selected,
    is resolved before any explicit or stored credential and a
@@ -1213,23 +1453,29 @@ let shared_from_auth_config ~hydration ~send ?(getenv = Sys.getenv_opt) config
     Option.value config.cfg_chatgpt_base_url
       ~default:"https://chatgpt.com/backend-api"
   in
-  match workload_resolve_config ~getenv ~chatgpt_base_url with
+  match workload_resolve_session_config ~getenv ~chatgpt_base_url with
   | Error e -> Error e
   | Ok None ->
       Ok (manager_new ~hydration ~send ~getenv config ~enable_codex_api_key_env)
-  | Ok (Some (workload_config, environment)) ->
-      let manager =
-        manager_new ~hydration ~send ~getenv config ~enable_codex_api_key_env
-      in
-      let provider =
-        workload_external_auth ~send ~config:workload_config ~environment
-      in
-      let manager =
-        { manager with mgr_workload_identity_selected = true }
-      in
-      (match with_initial_external_auth manager provider with
-      | Ok () -> Ok manager
-      | Error e -> Error (other_error (refresh_error_to_string e)))
+  | Ok (Some session_config) -> (
+      match
+        workload_adapter_from_registry ~send
+          ~registry:workload_process_registry session_config
+      with
+      | Error e -> Error e
+      | Ok adapter ->
+          let manager =
+            manager_new ~hydration ~send ~getenv config
+              ~enable_codex_api_key_env
+          in
+          let manager =
+            { manager with mgr_workload_identity_selected = true }
+          in
+          (match
+             with_initial_external_auth manager adapter.wif_external_auth
+           with
+          | Ok () -> Ok manager
+          | Error e -> Error (other_error (refresh_error_to_string e))))
 
 let shared_from_config ~hydration ~send ?(getenv = Sys.getenv_opt) source
     ~enable_codex_api_key_env =
