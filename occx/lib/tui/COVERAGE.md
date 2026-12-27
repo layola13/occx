@@ -12429,3 +12429,51 @@ census + verdicts registry; dune build -j 2, separate
 build dir, isolated worktree; first pin run froze one
 failure, decimal scroll float drift, root-fixed with
 milli-row accumulation, assertion not weakened).
+
+### Unit-test surface tui support round 6 line D (2026-12-27)
+
+App/history owned-transcript cluster on the round-5
+integrated base (registered 4,400, residual 3,007 of
+7,407; worktree fast-forwarded to bfd7481a before
+starting): owned_transcript 37 + owned_transcript_input
+15 + owned_transcript_browsing 8 + history_pagination 8
++ history_completion 3 + native_history 3 + history_ui
+4 + history_hydration 4 + owned_transcript_follow 1 +
+transcript_selection 2 = 85 gross, all net new, checked
+by name against every prior census and the verdicts
+registry; blocked 0. Lion four-way: A pure semantic 5,
+B mock IO 48 (embedded app-server/clipboard/fs/terminal
+harness), D snapshot golden 32 (format frozen,
+state/wording pinned, never auto-accepted), C platform
+blocked 0 (remote/SSH locality simulated as data branch
+on Linux). Dual caliber, never mixed: A+B = 53 versus
+D = 32. Pin/live double count: 85 executable pins,
+live-wired 0. Registered 4,485, residual 2,922
+standalone; parallel round-6 lines must not sum
+standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_app_history_owned_checks over new
+production state codex_app_history_owned_state.
+Fail-open first: terminal/viewed-image links never
+resolve for foreign, remote, SSH or metadata-less
+threads, paged yank copies only for the focused thread,
+copy never escapes popup bounds or copy-on-select=Never
+for automatic copies, incomplete history blocks
+copy/save/export replacement with the upstream wording
+and leaves any previous export untouched, stale
+hydration completions never clobber the newer request,
+escape is consumed by search/selection/find/details/
+browsing before backtrack or quit, fresh-press-only
+empty-enter/escape navigation, and no transcript
+interaction edits the composer draft. Registered
+unwired gap: live app loop does not yet delegate to the
+new state module (live-wired 0); pins cover decision
+surfaces, not PTY frames. Journey criteria: empty/error
+states via empty draft, incomplete-history export,
+provider-error and desktop-open-error pins; overlay
+gate via plan-menu/slash-picker bounds and
+escape-priority pins. ococ overlap registered only; no
+replacement. Only occx/lib/tui/ files changed; not
+pushed.
+selftest 5145 checks ok (5058 baseline + 85 pins + census + verdicts registry; dune build -j 2, separate build dir removed after run, isolated worktree).

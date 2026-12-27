@@ -785,7 +785,10 @@
   codex_unit_test_streaming_text_adjacent_checks
   codex_transcript_input_selection_copy_state
   codex_unit_test_transcript_input_selection_copy_census
-  codex_unit_test_transcript_input_selection_copy_checks))
+  codex_unit_test_transcript_input_selection_copy_checks
+  codex_app_history_owned_state
+  codex_unit_test_app_history_owned_census
+  codex_unit_test_app_history_owned_checks))
 
 (executable
  (name codex_tui_selftest)

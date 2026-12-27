@@ -4659,3 +4659,76 @@ let transcript_input_selection_copy_registry_pin =
   && registered_total_after_transcript_input_selection_copy
      = 4_489
   && residual_after_transcript_input_selection_copy = 2_918
+(* ---- tui support round 6 line D (2026-12-27):
+   app/history owned-transcript cluster on the round-5
+   integrated base (registered 4,400, residual 3,007 of
+   7,407): owned_transcript 37 + owned_input 15 +
+   owned_browsing 8 + history_pagination 8 +
+   history_completion 3 + native_history 3 +
+   history_ui 4 + history_hydration 4 + follow 1 +
+   transcript_selection 2 = 85 gross, all net new,
+   blocked 0.  Lion four-way: A pure semantic 5, B mock
+   IO 48, D snapshot golden 32, C platform blocked 0.
+   Dual caliber, never mixed: A+B semantic 53 versus D
+   snapshot frozen 32.  Pin/live double count: 85
+   executable pins, live-wired 0 (registered unwired
+   gap: live app loop does not yet delegate to
+   codex_app_history_owned_state).  Standalone
+   registered 4,485, residual 2,922; parallel round-6
+   lines must not sum standalone figures.
+   ococ overlap registered only. *)
+
+let app_history_owned_clusters =
+  [ { upstream_file = "src/app/owned_transcript_tests.rs";
+      upstream_tests = 37; verdict = Consistent;
+      occx_check = "unit app history owned";
+      note = "links gated; escape innermost; draft preserved" };
+    { upstream_file =
+        "src/app/owned_transcript_input_tests.rs + browsing";
+      upstream_tests = 23; verdict = Consistent;
+      occx_check = "unit app history owned";
+      note = "submit chord wins; paste defers; fresh esc only" };
+    { upstream_file =
+        "src/app/history_pagination + completion tests";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit app history owned";
+      note = "overlap keeps live; split completes on last page" };
+    { upstream_file = "src/app/native_history + history_ui";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit app history owned";
+      note = "quota once; settled before queued; locality links" };
+    { upstream_file =
+        "src/app/tests/history_hydration + follow + selection";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit app history owned";
+      note = "stale hydration ignored; incomplete blocks export" } ]
+
+let app_history_owned_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_history_owned_clusters
+
+let app_history_owned_blocked_tests = 0
+let app_history_owned_semantic_pins = 5 + 48
+let app_history_owned_snapshot_frozen = 32
+let app_history_owned_live_wired = 0
+
+let registered_total_after_app_history_owned =
+  registered_total_after_support_round_five
+  + app_history_owned_mapped_tests
+  - app_history_owned_blocked_tests
+
+let residual_after_app_history_owned =
+  upstream_denominator - registered_total_after_app_history_owned
+
+let app_history_owned_registry_pin =
+  app_history_owned_mapped_tests = 85
+  && List.length app_history_owned_clusters = 5
+  && app_history_owned_blocked_tests = 0
+  && app_history_owned_semantic_pins = 53
+  && app_history_owned_snapshot_frozen = 32
+  && app_history_owned_semantic_pins
+     + app_history_owned_snapshot_frozen
+     = app_history_owned_mapped_tests
+  && app_history_owned_live_wired = 0
+  && registered_total_after_app_history_owned = 4_485
+  && residual_after_app_history_owned = 2_922

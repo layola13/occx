@@ -5696,4 +5696,12 @@ let () =
   check "unit test verdicts transcript input selection copy registry"
     Codex_unit_test_verdicts
     .transcript_input_selection_copy_registry_pin;
+  check "unit app history owned census registry"
+    Codex_unit_test_app_history_owned_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app history owned " ^ name) ok)
+    Codex_unit_test_app_history_owned_checks.all_pins;
+  check "unit test verdicts app history owned registry"
+    Codex_unit_test_verdicts.app_history_owned_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
