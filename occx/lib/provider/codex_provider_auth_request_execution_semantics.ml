@@ -476,7 +476,7 @@ type resolved_provider_auth = {
   auth : auth_provider;
   agent_identity_telemetry : agent_identity_telemetry option;
   runtime : runtime_selection option;
-  oauth_bindings : (unit -> bool) list;
+  oauth_bindings : string list;
 }
 
 let resolved_new auth =
@@ -515,11 +515,7 @@ let resolved_auth_owner resolved primary =
   match owner with
   | None -> None
   | Some owner ->
-      Some
-        (auth_owner_with_oauth owner
-           (List.mapi
-              (fun i _ -> Printf.sprintf "oauth-binding-%d" i)
-              resolved.oauth_bindings))
+      Some (auth_owner_with_oauth owner resolved.oauth_bindings)
 
 let resolved_bind_http_client_factory resolved factory =
   match resolved.runtime with
@@ -548,9 +544,20 @@ let resolved_validate_headers resolved hdrs =
         | _ -> Ok ()
       in
       let ( >>= ) = Result.bind in
-      check H.chatgpt_account_id_header >>= fun () ->
-      check H.openai_organization_header >>= fun () ->
-      check H.openai_project_header
+      (* validate_runtime_selectors: a ChatGPT actor pins account
+         and forbids organization/project selectors; a platform
+         actor pins organization and forbids the account
+         selector, while project access is authorized by the
+         backend per request and is not pinned here. *)
+      if headers_get selected.runtime_actor_headers
+           H.chatgpt_account_id_header <> None
+      then
+        check H.chatgpt_account_id_header >>= fun () ->
+        check H.openai_organization_header >>= fun () ->
+        check H.openai_project_header
+      else
+        check H.chatgpt_account_id_header >>= fun () ->
+        check H.openai_organization_header
 
 (* ---------- scope / fallback / telemetry observation ---------- *)
 
@@ -787,6 +794,10 @@ type gateway_session = {
   session_resolve_bound :
     bool -> (string * (unit -> bool), string) result;
   session_id : string;
+  (* session.binding(): generation-scoped identity; logout or
+     revocation changes it, so queued work keyed on the owner is
+     invalidated. *)
+  session_binding : unit -> string;
 }
 
 type gateway_sign_in = {
@@ -806,6 +817,7 @@ type gateway_auth_manager = {
 type gateway_headers = {
   gateway_header_list : headers;
   gateway_bindings : (unit -> bool) list;
+  gateway_binding_ids : string list;
 }
 
 let gateway_headers_check_sessions resolved =
@@ -833,10 +845,18 @@ let gateway_without_interactive_login manager =
 
 (* gateway_auth_error classification. *)
 let gateway_auth_error message =
+  let starts prefix =
+    String.length message >= String.length prefix
+    && String.sub message 0 (String.length prefix) = prefix
+  in
   if
     message = "login required" || message = "device login required"
+    || starts "Gateway sign-in required"
   then "GatewayLoginRequired: " ^ message
-  else if message = "login in progress" then message
+  else if
+    message = "login in progress"
+    || starts "Another sign-in for this credential is in progress"
+  then message
   else
     "Gateway OAuth authentication failed; check the gateway configuration \
      and credential store."
@@ -857,11 +877,17 @@ let gateway_resolve_headers manager =
         | Error e -> Error e
         | Ok token -> (
             match push_delivery (Ok []) token delivery with
-            | Ok hdrs -> Ok { gateway_header_list = hdrs; gateway_bindings = [] }
+            | Ok hdrs -> Ok { gateway_header_list = hdrs; gateway_bindings = []; gateway_binding_ids = [] }
             | Error e -> Error e))
     | Gateway_oauth_source sign_ins ->
-        let rec go hdrs bindings = function
-          | [] -> Ok { gateway_header_list = hdrs; gateway_bindings = bindings }
+        let rec go hdrs bindings ids = function
+          | [] ->
+              Ok
+                {
+                  gateway_header_list = hdrs;
+                  gateway_bindings = bindings;
+                  gateway_binding_ids = ids;
+                }
           | sign_in :: rest -> (
               match
                 sign_in.sign_in_session.session_resolve_bound
@@ -875,9 +901,13 @@ let gateway_resolve_headers manager =
                       (Ok hdrs) sign_in.sign_in_deliveries
                   with
                   | Error e -> Error e
-                  | Ok hdrs -> go hdrs (bindings @ [ binding ]) rest))
+                  | Ok hdrs ->
+                      go hdrs (bindings @ [ binding ])
+                        (ids
+                        @ [ sign_in.sign_in_session.session_binding () ])
+                        rest))
         in
-        go [] [] sign_ins
+        go [] [] [] sign_ins
   in
   match result with
   | Error e -> Error e
@@ -988,7 +1018,7 @@ let compose_auth (info : Info.t) manager resolved =
                   Ok
                     {
                       resolved with
-                      oauth_bindings = gateway.gateway_bindings;
+                      oauth_bindings = gateway.gateway_binding_ids;
                       auth =
                         combined_auth_provider resolved.auth openai_header
                           gateway;

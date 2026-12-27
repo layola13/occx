@@ -492,8 +492,30 @@ let aws_credential_export_new ?run ?(now = Unix.gettimeofday) config =
       | Some run -> run
       | None ->
           fun config ->
+            (* Preserve the runner io kind: validation is
+               InvalidInput, a missing command NotFound, timeout
+               TimedOut, oversized output InvalidData; only a
+               nonzero exit is Other.  Messages never quote the
+               exported secret. *)
             Result.map_error
-              (fun message -> io_error "Other" message)
+              (fun message ->
+                let contains needle =
+                  let n = String.length message and m = String.length needle in
+                  let rec go i =
+                    i + m <= n && (String.sub message i m = needle || go (i + 1))
+                  in
+                  m = 0 || go 0
+                in
+                let kind =
+                  if contains "must be an absolute path" || contains "must not be empty"
+                  then "InvalidInput"
+                  else if contains "timed out" then "TimedOut"
+                  else if contains "exceeds 64 KiB" then "InvalidData"
+                  else if contains "failed to run" && contains "No such file"
+                  then "NotFound"
+                  else "Other"
+                in
+                io_error kind message)
               (M.run_credential_export ~provider:"AWS" config));
     export_now = now }
 

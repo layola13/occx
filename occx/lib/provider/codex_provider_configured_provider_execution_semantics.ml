@@ -405,20 +405,27 @@ let configured_account_state (info : Info.t) manager =
         | None -> Error Missing_chatgpt_account_details)
 
 let is_runtime_auth_denial status body auth_error_code =
-  (* protocol is_runtime_auth_denial shape: 401/403 with a
-     runtime-auth denial code/body marker. *)
+  (* protocol is_runtime_auth_denial: 401/403 with a terminal
+     runtime-auth denial code, from the identity error code or
+     the structured /error/code body field only; a substring
+     elsewhere in the body is not terminal. *)
   (status = 401 || status = 403)
   &&
-  (match auth_error_code with
-  | Some code ->
-      String.length code >= 12 && String.sub code 0 12 = "runtime_auth"
-  | None ->
-      let needle = "runtime_auth" in
-      let n = String.length body and m = String.length needle in
-      let rec go i =
-        i + m <= n && (String.sub body i m = needle || go (i + 1))
-      in
-      go 0)
+  let is_terminal = function
+    | Some
+        ( "runtime_assertion_invalid" | "runtime_instance_paused"
+        | "runtime_instance_revoked" | "invalid_agent_instance_assertion" ) ->
+        true
+    | _ -> false
+  in
+  is_terminal auth_error_code
+  ||
+  match Codex_json.of_string body with
+  | Ok json -> (
+      match Codex_json.get "error" json with
+      | Some error -> is_terminal (Codex_json.get_string "code" error)
+      | None -> false)
+  | Error _ -> false
 
 let create_configured_provider (info : Info.t) manager runtime
     ~gateway_session_for ~workspace_routing ~select_runtime =
@@ -482,8 +489,21 @@ let create_configured_provider (info : Info.t) manager runtime
   in
   let manager =
     E.auth_manager_for_provider manager info ~shared:E.process_shared_state
-      ~create_command:(fun _info _owner ->
-               E.make_auth_manager ~has_external_auth:true ())
+      ~create_command:(fun info _owner ->
+               (* Command auth resolves through the bearer refresher
+                  (cached per refresh interval), so the selected
+                  credential is the command output, never ambient. *)
+               match info.auth with
+               | None -> E.make_auth_manager ~has_external_auth:true ()
+               | Some config ->
+                   let refresher = M.bearer_refresher_create config in
+                   let resolve () =
+                     match M.bearer_refresher_resolve_auth refresher with
+                     | Ok auth -> Some auth
+                     | Error _ -> None
+                   in
+                   E.make_auth_manager ~auth_cached:resolve ~auth:resolve
+                     ~has_external_auth:true ())
       ~create_gcp:(fun _info -> E.make_auth_manager ())
   in
   let rec provider =
@@ -682,7 +702,7 @@ let request_auth_owner provider =
       | Ok (Some gateway) ->
           let bindings =
             List.map
-              (fun session -> session.E.session_id)
+              (fun session -> session.E.session_binding ())
               (E.gateway_oauth_sessions gateway)
           in
           Some (E.auth_owner_with_oauth owner bindings)

@@ -493,7 +493,74 @@ let models_identity (info : Info.t) auth =
         ~api_headers:api_provider.headers
         ~gateway_oauth_json:
           (Option.map
-             (fun _ -> "gateway-oauth-config")
+             (fun config ->
+               (* serde_json::to_vec(gateway_oauth): the whole
+                  config keys the cache, so a catalog fetched
+                  under one gateway resource is never reused for
+                  another. *)
+               let delivery_json = function
+                 | Info.Header { name; scheme } ->
+                     J.obj
+                       [
+                         ("type", J.str "header");
+                         ("name", J.str name);
+                         ("scheme", J.str scheme);
+                       ]
+                 | Info.Cookie { name } ->
+                     J.obj [ ("type", J.str "cookie"); ("name", J.str name) ]
+               in
+               let openai_delivery_json = function
+                 | None -> J.Null
+                 | Some (Info.Openai_header { name }) ->
+                     J.obj [ ("name", J.str name) ]
+               in
+               let opt_str = function
+                 | None -> J.Null
+                 | Some value -> J.str value
+               in
+               J.to_string
+                 (match config with
+                  | Info.Gateway_oauth settings ->
+                      J.obj
+                        [
+                          ("authorization_url", J.str settings.gw_authorization_url);
+                          ( "device_authorization_url",
+                            opt_str settings.gw_device_authorization_url );
+                          ("token_url", J.str settings.gw_token_url);
+                          ("client_id", J.str settings.gw_client_id);
+                          ("resource", opt_str settings.gw_resource);
+                          ( "scopes",
+                            J.arr (List.map J.str settings.gw_scopes) );
+                          ( "redirect_port",
+                            match settings.gw_redirect_port with
+                            | None -> J.Null
+                            | Some port -> J.int port );
+                          ( "credentials_store",
+                            J.str
+                              (match settings.gw_credentials_store with
+                               | Info.File -> "file"
+                               | Info.Keyring -> "keyring") );
+                          ("delivery", delivery_json settings.gw_delivery);
+                          ( "openai_delivery",
+                            openai_delivery_json settings.gw_openai_delivery );
+                        ]
+                  | Info.Gateway_export { credential_export; delivery; openai_delivery } ->
+                      J.obj
+                        [
+                          ( "credential_export",
+                            J.obj
+                              [
+                                ("command", J.str credential_export.command);
+                                ( "args",
+                                  J.arr
+                                    (List.map J.str credential_export.args) );
+                                ( "timeout_ms",
+                                  J.int64 credential_export.timeout_ms );
+                              ] );
+                          ("delivery", delivery_json delivery);
+                          ( "openai_delivery",
+                            openai_delivery_json openai_delivery );
+                        ]))
              info.gateway_oauth)
 
 (* resolve_request_auth (request_setup.rs) scoped arm used by

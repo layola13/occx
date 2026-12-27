@@ -305,7 +305,9 @@
   codex_provider_login_misc_unit_surface
   codex_provider_login_refresh_workspace_unit_surface
   codex_provider_api_client_unit_surface
-  codex_provider_api_file_upload_unit_surface))
+  codex_provider_api_file_upload_unit_surface
+  codex_provider_model_provider_runtime_unit_surface
+  codex_provider_model_provider_shared_unit_surface))
 
 (executable
  (name codex_provider_selftest)

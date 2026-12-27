@@ -2419,3 +2419,108 @@ unit surface round twenty-five registry checks; no
 previously passing check flipped (one round-fifteen storage
 probe flaked once under parallel-build load at baseline and
 passed on both subsequent runs).
+
+## Round twenty-six expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 1,080 -> 1,116 (+36 new
+cases pinned in
+codex_provider_model_provider_runtime_unit_surface.ml,
+registry_count 18, and
+codex_provider_model_provider_shared_unit_surface.ml,
+registry_count 18, plus 3 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 138, same
+exclusion classes as round twenty-five. No cross-track sums.
+
+Cluster: the model-provider runtime/gateway remainder
+(auth_refresh_tests.rs 3, gateway_runtime_tests.rs 6,
+models_endpoint_refresh_tests.rs 3,
+models_endpoint_runtime_auth_tests.rs 6, runtime_auth_tests.rs
+5, shared_state_tests.rs 9,
+amazon_bedrock/credential_export_tests.rs 3,
+tests/runtime_catalog.rs 1).
+Lion four-class split: pure semantic 7 (destination
+eligibility, selector validation, denial classification,
+credential-output decoding, setup errors), mock IO 29
+(scripted token/registration/catalog transports in the
+wiremock role driving the production auth manager, configured
+provider, models endpoint/manager, gateway OAuth session and
+credential exporter; real threads for concurrent refresh,
+catalog timeout and logout races; temp homes and a real
+export command), blocked 0, implementation detail 5 arms
+(runtime registration itself is the runtime-agent-instance
+host seam, scripted here with credential/project keying and
+per-apply assertion minting; the catalog deadline is shortened
+through the production timeout parameter; the
+production-catalog TLS/proxy child process is pinned at the
+endpoint transport seam with originator and provider
+isolation; login-in-progress is pinned through a held
+browser-login attempt; the stream retry after logout is
+pinned by re-applying auth on the retry arm).
+
+True-difference roots found and fixed in production
+(fail-open first: cross-gateway catalog reuse, logout not
+invalidating queued work, login-required losing its typed
+class, denial substring classification):
+
+- R101 models cache identity ignored the gateway OAuth
+  configuration: a constant placeholder was fielded, so a
+  catalog fetched under one gateway resource could be reused
+  for another. The whole gateway config (oauth settings or
+  credential-export arm, delivery and openai delivery) is now
+  serialized into the identity.
+- R102 request auth owner carried the static gateway session
+  id, so logout/revocation never changed the owner and queued
+  work keyed on it stayed valid. Gateway sessions now expose
+  a generation-scoped binding identity; request_auth_owner and
+  the resolved request owner both carry the current binding,
+  so logout invalidates queued work without touching the
+  primary account.
+- R103 gateway login-required lost its typed class: the
+  classifier only recognized sentinel strings, so the real
+  full sign-in-required messages collapsed to a generic
+  gateway failure and catalog invalidation / retry stop never
+  fired. Full login-required and login-in-progress messages
+  are now classified, issuer errors still collapse to the
+  generic safe message (extra: login-required never reaches
+  the catalog as a generic failure).
+- R104 runtime denial classification was substring/prefix
+  based: it missed invalid_agent_instance_assertion and could
+  false-positive on a message substring. It now matches the
+  exact terminal code set from the identity error code or the
+  structured /error/code body field only, gated on 401/403
+  (extra: a denial code inside a message is not terminal).
+- R105 selector validation pinned the project for platform
+  actors: a configured openai-project differing from the
+  registered actor was rejected, although upstream authorizes
+  project access per request. ChatGPT actors still pin
+  account and forbid organization/project; platform actors
+  pin organization and forbid the account selector only.
+- R106 command auth resolved through an empty manager: the
+  configured provider hardcoded a no-auth manager for command
+  credentials, losing the command output as the selected
+  credential. It now resolves through the bearer refresher
+  with its refresh-interval cache.
+- R107 credential-export process errors collapsed every io
+  kind to Other. Validation is InvalidInput, a missing
+  command NotFound, timeout TimedOut, oversized output
+  InvalidData, nonzero exit Other; messages never quote the
+  exported secret and the cache stays empty after failure.
+
+Negative probes permanent in the same checks: a late
+rejection never re-refreshes, credentials never follow a
+redirect or an unsupported destination, a revoked login never
+reaches usage, logout blocks handshake and retry, gateway
+issuer errors never echo secrets, a catalog never survives a
+login-required invalidation, and a denial substring is never
+terminal (extra).
+Wiring: every probe drives production entries (auth manager
+refresh/reload/external auth, configured provider
+resolve_request/provider_api_auth/read_provider_usage, models
+endpoint list_models and manager raw_model_catalog, gateway
+OAuth session resolve/refresh/logout, credential exporter and
+bedrock recovery), not local models. Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+771 ok checks, all self-checks passed, including the new
+unit surface round twenty-six registry checks; no
+previously passing check flipped.

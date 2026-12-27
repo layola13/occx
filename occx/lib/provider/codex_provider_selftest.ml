@@ -14547,6 +14547,7 @@ let () =
        {
          E.gateway_header_list = [ ("x-gateway", "g") ];
          gateway_bindings = [ (fun () -> true) ];
+         gateway_binding_ids = [ "binding" ];
        }
      in
      let combined =
@@ -19259,6 +19260,26 @@ let () =
        (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
        (X.probes @ X.extra_probes);
      X.production_agrees () && X.registry_count = 10
+     && X.blocked_count = 0);
+
+  check "unit surface round twenty-six model provider runtime registry"
+    (let module X =
+       P.Codex_provider_model_provider_runtime_unit_surface
+     in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 18
+     && X.blocked_count = 0);
+
+  check "unit surface round twenty-six model provider shared registry"
+    (let module X =
+       P.Codex_provider_model_provider_shared_unit_surface
+     in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 18
      && X.blocked_count = 0);
 
   if !failures > 0 then begin
