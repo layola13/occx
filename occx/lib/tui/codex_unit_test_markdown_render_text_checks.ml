@@ -362,7 +362,7 @@ let all_pins =
     (* D snapshot: state pinned, golden frozen *)
     ( "web link labels have a visible underline snapshot",
       List.for_all
-        (fun (text, style) ->
+        (fun (_text, style) ->
           style = "" || style = "accent underlined"
           || style = "code")
         (span_texts

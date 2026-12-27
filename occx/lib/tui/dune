@@ -821,7 +821,7 @@
   codex_unit_test_terminal_theme_statusline_remainder_checks
   codex_app_startup_frame_transcript_state
   codex_unit_test_app_startup_frame_transcript_census
-  codex_unit_test_app_startup_frame_transcript_checks))
+  codex_unit_test_app_startup_frame_transcript_checks
   codex_top_startup_session_misc_state
   codex_unit_test_top_startup_session_misc_census
   codex_unit_test_top_startup_session_misc_checks))

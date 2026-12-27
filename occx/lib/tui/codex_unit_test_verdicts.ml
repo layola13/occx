@@ -5656,3 +5656,23 @@ let top_startup_session_misc_registry_pin =
   && top_startup_session_misc_live_wired = 0
   && registered_total_after_top_startup_session_misc = 5_521
   && residual_after_top_startup_session_misc = 1_886
+
+let support_round_eight_net_new = 86 + 89 + 76 + 86 + 87 + 82
+let support_round_eight_semantic_pins = 67 + 65 + 64 + 74 + 73 + 69
+let support_round_eight_snapshot_frozen = 19 + 24 + 12 + 12 + 14 + 13
+let support_round_eight_live_wired = 0
+let registered_total_after_support_round_eight =
+  registered_total_after_support_round_seven
+  + support_round_eight_net_new
+let residual_after_support_round_eight =
+  upstream_denominator - registered_total_after_support_round_eight
+let support_round_eight_integration_registry_pin =
+  support_round_eight_net_new = 506
+  && support_round_eight_semantic_pins = 412
+  && support_round_eight_snapshot_frozen = 94
+  && support_round_eight_semantic_pins
+     + support_round_eight_snapshot_frozen
+     = support_round_eight_net_new
+  && support_round_eight_live_wired = 0
+  && registered_total_after_support_round_eight = 5_945
+  && residual_after_support_round_eight = 1_462
