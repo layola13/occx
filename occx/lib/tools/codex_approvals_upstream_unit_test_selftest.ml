@@ -99,7 +99,7 @@ let () =
       check
         ("network hook cwd " ^ environment_id ^ " "
         ^ Option.value uri ~default:"none")
-        (payload.Approvals.tool_name = "bash"
+        (payload.Approvals.tool_name = Registry.hook_tool_name_bash
         && payload.Approvals.tool_input
            = Json.Object
                [

@@ -55,6 +55,7 @@
   codex_tree_sitter_lr
   codex_approval_policy_objects
   codex_patch_safety_permissions
+  codex_apply_patch_runtime
   codex_mcp_server_process
   codex_agent_control_session
   codex_code_mode_host_process
@@ -667,4 +668,9 @@
 (test
  (name codex_patch_safety_upstream_unit_test_selftest)
  (modules codex_patch_safety_upstream_unit_test_selftest)
+ (libraries codex_tools unix))
+
+(test
+ (name codex_apply_patch_runtime_upstream_unit_test_selftest)
+ (modules codex_apply_patch_runtime_upstream_unit_test_selftest)
  (libraries codex_tools unix))

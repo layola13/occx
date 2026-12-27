@@ -28,6 +28,7 @@
 
 module Json = Codex_json
 module Perms = Codex_request_permissions
+module Registry = Codex_registry
 
 type review_decision = Perms.review_decision
 
@@ -246,6 +247,9 @@ type approval_action =
       cwd : string;
       files : string list;
       patch : string;
+      (* protocol FileChange map (serde-skipped upstream, but
+         part of action equality); keys sorted for determinism *)
+      changes : (string * Json.t) list;
       permissions_preapproved : bool;
     }
   | Mcp_tool_call of {
@@ -304,10 +308,14 @@ let action_environment_id = function
 let local_environment_id = "local"
 
 (* PermissionRequestPayload (sandboxing.rs) as built by
-   ApprovalAction::permission_request_payload. Non-local
-   exec/write-stdin/network actions drop tool_cwd. *)
+   ApprovalAction::permission_request_payload. tool_name is the
+   structured HookToolName (hook_names.rs): canonical name
+   serialized into hook stdin plus internal matcher aliases
+   (apply_patch carries Write/Edit; bash is HookToolName::bash,
+   canonical "Bash"). Non-local exec/write-stdin/network
+   actions drop tool_cwd. *)
 type permission_request_payload = {
-  tool_name : string;
+  tool_name : Registry.hook_tool_name;
   tool_input : Json.t;
   tool_cwd : string option;
 }
@@ -319,7 +327,7 @@ let bash_payload ~command ~description ~cwd =
       | Some d -> [ ("description", Json.String d) ]
       | None -> [])
   in
-  { tool_name = "bash"; tool_input = Json.Object fields; tool_cwd = Some cwd }
+  { tool_name = Registry.hook_tool_name_bash; tool_input = Json.Object fields; tool_cwd = Some cwd }
 
 let permission_request_payload action =
   let payload =
@@ -355,7 +363,7 @@ let permission_request_payload action =
           _;
         } ->
         {
-          tool_name = "write_stdin";
+          tool_name = Registry.hook_tool_name_new "write_stdin";
           tool_cwd = Some cwd;
           tool_input =
             Json.Object
@@ -381,13 +389,13 @@ let permission_request_payload action =
         }
     | Apply_patch { patch; _ } ->
         {
-          tool_name = "apply_patch";
+          tool_name = Registry.hook_tool_name_apply_patch;
           tool_cwd = None;
           tool_input = Json.Object [ ("command", Json.String patch) ];
         }
     | Mcp_tool_call { hook_tool_name; arguments; _ } ->
         {
-          tool_name = hook_tool_name;
+          tool_name = Registry.hook_tool_name_new hook_tool_name;
           tool_cwd = None;
           tool_input =
             (match arguments with Some v -> v | None -> Json.Object []);
@@ -398,7 +406,7 @@ let permission_request_payload action =
           ~cwd:(Option.value trigger_cwd ~default:cwd)
     | Request_permissions { reason; permissions_json; _ } ->
         {
-          tool_name = "request_permissions";
+          tool_name = Registry.hook_tool_name_new "request_permissions";
           tool_cwd = None;
           tool_input =
             Json.Object

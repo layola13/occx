@@ -15,6 +15,7 @@ module Exec = Codex_tools.Codex_exec
 module Shell_effect = Codex_tools.Codex_shell_snapshot_effect
 module Spawn_env = Codex_tools.Codex_shell_spawn_environment
 module Approval = Codex_tools.Codex_approval_policy_objects
+module Registry = Codex_tools.Codex_registry
 module Perms = Codex_tools.Codex_request_permissions
 module Sandbox_rt =
   Codex_tools.Codex_core_tools_sandbox_runtime_semantics
@@ -118,7 +119,7 @@ let () =
   check "upstream bash_permission_request_payload_omits_missing_description"
     (Approval.bash_payload ~command:"echo hi" ~description:None
        ~cwd:"file:///repo-B"
-     = { Approval.tool_name = "bash";
+     = { Approval.tool_name = Registry.hook_tool_name_bash;
          tool_cwd = Some "file:///repo-B";
          tool_input =
            Json.Object [ ("command", Json.String "echo hi") ] });
@@ -127,7 +128,7 @@ let () =
     (Approval.bash_payload ~command:"echo hi"
        ~description:(Some "network-access example.com")
        ~cwd:"file:///repo-B"
-     = { Approval.tool_name = "bash";
+     = { Approval.tool_name = Registry.hook_tool_name_bash;
          tool_cwd = Some "file:///repo-B";
          tool_input =
            Json.Object
@@ -374,7 +375,7 @@ let () =
                trigger_cwd = uri }
          in
          Approval.permission_request_payload action
-         = { Approval.tool_name = "bash";
+         = { Approval.tool_name = Registry.hook_tool_name_bash;
              tool_input =
                Json.Object
                  [ ("command", Json.String "curl https://example.com");

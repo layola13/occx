@@ -4116,3 +4116,99 @@ all dune -j 2 (own build dir _build-ut21-tools, TMPDIR
 lib/permission.ml is the opencode approval interaction,
 not codex filesystem-policy matching; registered only, no
 replacement.
+
+## Unit-test surface twenty-second round (tools, 2026-12-27)
+
+Denominator expands into the apply-patch runtime tests:
+core/src/tools/runtimes/apply_patch_tests.rs (all 7 named
+cases) truly run in the new
+codex_apply_patch_runtime_upstream_unit_test_selftest
+(43/43: upstream assertions verbatim plus resident
+probes).  The tools unit-test registry rises 814 -> 821
+named cases, pinned 821/821 in this denominator.  Still
+unregistered: spec_plan (84), multi_agents handler files,
+codex-mcp remainder and other crates.  Occurrence caliber
+unchanged (frozen, equivalent-deduction residual about
+14,714; long tail registered, not cleared per family;
+assert sample-audit scope stays 26/26, not extrapolated).
+
+| cluster | newly pinned | lion class | verdict |
+| --- | ---: | --- | --- |
+| wants_no_sandbox_approval granular sandbox flag (OnRequest true, granular false/true) | 1 | pure semantic, fail-open priority (approval narrowing) | 一致 after fixes |
+| approval_action preserves foreign windows PathUris, cwd, patch, changes | 1 | pure semantic | 一致 after fixes |
+| permission-request payload apply_patch name + Write/Edit matcher aliases + command input | 1 | pure semantic, fail-open priority (hook selection) | 一致 after fixes |
+| approval cache keys include environment_id (remote) | 1 | pure semantic, fail-open priority (session approval scope) | 一致 after fixes |
+| sandbox_cwd uses environment cwd | 1 | pure semantic | 一致 after fixes |
+| sandbox context preserves executor workspace permissions + additional merge, legacy landlock | 1 | pure semantic, fail-open priority (sandbox widening) | 一致 after fixes |
+| sandbox context respects sandbox request (none when unrequested; windows cwd/home, RestrictedToken) | 1 | pure semantic, fail-open priority | 一致 after fixes |
+
+Blocked this round: 0 named.  The cfg(windows) arm of
+file_system_sandbox_context_preserves_executor_workspace_
+permissions expects RestrictedToken because the temp-dir
+cwd is windows-convention on a Windows host; on this Linux
+host the upstream else-branch (posix cwd, Disabled) is
+pinned, and the windows-cwd selection is pinned by
+file_system_sandbox_context_respects_sandbox_request and
+resident probes (Mxc, Elevated, foreign-convention).  No
+case is fake-pinned.
+
+Fixes (tools partition only), root clusters:
+1. FAIL-OPEN (hook selection): PermissionRequestPayload
+   tool_name was a flattened string in
+   codex_approval_policy_objects.ml, so apply_patch lost
+   its Write/Edit matcher aliases -- a permission-request
+   hook configured with a Write/Edit matcher would never
+   be selected -- and bash carried "bash" instead of the
+   canonical HookToolName::bash() name "Bash".  tool_name
+   is now the structured Registry.hook_tool_name
+   (apply_patch with aliases, Bash, write_stdin /
+   request_permissions / MCP names alias-free); the
+   approvals and exec-sandbox suites that had pinned the
+   flattened "bash" transcription were corrected to the
+   upstream HookToolName::bash() value (assertion
+   strengthened, not weakened).
+2. The apply-patch runtime derivation had no production
+   body: no request approval_action, wants_no_sandbox_
+   approval, sandbox_cwd, file_system_sandbox_context_
+   for_attempt, executor windows selection, or
+   policy_transforms effective-permission merging.
+   New codex_apply_patch_runtime.ml transcribes them:
+   context is None when no sandbox is requested (additional
+   write permissions never conjure one), the executor
+   (exec-server) profile is the merge base (the locally
+   materialized profile never leaks in), only Restricted
+   policies absorb additional entries (deduped, glob-depth
+   merged; Unrestricted/External unchanged), network merge
+   is enable-only, and enforcement is preserved (Disabled
+   stays Disabled, External stays External).  ApprovalAction
+   ApplyPatch gained the changes map, part of upstream
+   action equality.  Wiring gap registered, not
+   fake-connected: the assembly apply_patch handler still
+   uses its own patch_sandbox_violation check plus the
+   approve_patch host callback; this runtime derivation
+   (and round 21 assess/write-permissions) is not yet
+   threaded into the orchestrator/prepare path
+   (fail-closed meanwhile).
+
+Resident negative probes added: Never/UnlessTrusted
+wants_no_sandbox arms; request-owned exec approval
+requirement (Forbidden preserved); executor-managed only
+for remote; permissions_preapproved preserved; no context
+without sandbox request despite additional write+network;
+unrestricted not narrowed by additional deny glob;
+external not widened (network enable only); disabled
+stays disabled; network merge absent/false/enabled-base
+arms; merge dedup; glob-depth max/unbounded/non-deny
+arms; windows selection posix/Mxc/Elevated/foreign arms;
+cache keys per-file order and empty files; remote
+apply_patch payload has no tool_cwd; new_add_for_test
+patch text and root-path rejection.  Prior probes
+unchanged.
+
+Selftest: codex_apply_patch_runtime_upstream_unit_test_
+selftest 43/43 plus the full tools selftest set, all
+dune -j 2 (own build dir _build-ut22-tools, TMPDIR
+~/workspace/.tmp-cache/ut22-tools); per-suite counts in
+the round report.  ococ overlap: ococ has no codex
+apply_patch runtime, approval cache keys or filesystem
+sandbox contexts; registered only, no replacement.

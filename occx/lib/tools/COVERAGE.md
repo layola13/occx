@@ -21,6 +21,45 @@ inner occurrences inside bodied verbatim spans
 uncertainty).  Future tools rounds report both
 calibers; no cross-track sums.
 
+Unit-test surface round 22 (2026-12-27, tools line):
+core/src/tools/runtimes/apply_patch_tests.rs all 7 named
+cases truly run in
+codex_apply_patch_runtime_upstream_unit_test_selftest 43/43
+(upstream assertions + resident probes); tools unit-test
+registry 814 -> 821 named, pinned 821/821 in this
+denominator.  Blocked 0 named (the cfg(windows) arm of the
+executor-workspace case is a host-conditional expectation:
+the posix-cwd Disabled branch is pinned here and the
+windows-cwd RestrictedToken selection by the sibling case
+and probes).  New production module
+codex_apply_patch_runtime.ml: runtimes/apply_patch.rs
+(request approval_action preserving foreign PathUris,
+wants_no_sandbox_approval granular flag, request-owned
+exec_approval_requirement, sandbox_cwd, executor-managed
+remote check, file_system_sandbox_context_for_attempt),
+sandboxing.rs executor/configured windows selection, and
+policy_transforms effective file-system/network/permission
+profile merging (restricted-only entry merge with dedup and
+glob-depth merge, network enable-only merge, enforcement
+preserved so Disabled/External never resurrect/widen).
+Fail-open fixes: PermissionRequestPayload tool_name was a
+flattened string -- apply_patch lost its Write/Edit matcher
+aliases (hook configs matching Write/Edit never selected
+the permission-request hook) and bash carried the wrong
+canonical name ("bash" instead of HookToolName::bash()
+"Bash"); tool_name is now the structured HookToolName, and
+the two older suites that pinned "bash" were corrected to
+the upstream HookToolName::bash() value.  ApprovalAction
+ApplyPatch now carries the changes map (part of upstream
+action equality).  Wiring gap registered: the assembly
+apply_patch handler still runs its own sandbox-violation
+check and approve_patch host callback; this runtime's
+approval/sandbox-context derivation is not yet threaded
+into the orchestrator path there (fail-closed meanwhile).
+Occurrence long tail frozen (equivalent-deduction
+residual about 14,714).  Detail in
+DIFFERENTIAL_SCAN_VERDICTS.md round 22.
+
 Unit-test surface round 21 (2026-12-27, tools line):
 core/src/safety_tests.rs 10 of 11 named cases plus
 core/src/tools/handlers/apply_patch_tests.rs all 11 named
