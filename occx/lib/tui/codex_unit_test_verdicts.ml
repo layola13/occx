@@ -4732,3 +4732,34 @@ let app_history_owned_registry_pin =
   && app_history_owned_live_wired = 0
   && registered_total_after_app_history_owned = 4_485
   && residual_after_app_history_owned = 2_922
+
+(* ---- tui support round 6 integration (2026-12-27):
+   A 89 + B 89 + C 85 net (86 gross, 1 blocked) + D 85
+   + E 87 + F 87 = 522 net new.  Dual caliber, never
+   mixed: A+B semantic pins 420 (71+61+74+53+78+83)
+   versus D snapshot frozen 102 (18+28+11+32+9+4);
+   420 + 102 = 522.  Pin/live dual count: executable
+   pins 522, live-loop delegation 0 (registered unwired
+   gap: live loops do not yet delegate to the new state
+   modules; pins cover decision surfaces, not PTY
+   frames).  Registered 4,400 -> 4,922, residual
+   3,007 -> 2,485 of 7,407. *)
+let support_round_six_net_mapped = 89 + 89 + 85 + 85 + 87 + 87
+let support_round_six_semantic_pins = 71 + 61 + 74 + 53 + 78 + 83
+let support_round_six_snapshot_frozen = 18 + 28 + 11 + 32 + 9 + 4
+let support_round_six_live_wired = 0
+let registered_total_after_support_round_six =
+  registered_total_after_support_round_five
+  + support_round_six_net_mapped
+let residual_after_support_round_six =
+  upstream_denominator - registered_total_after_support_round_six
+let support_round_six_integration_registry_pin =
+  support_round_six_net_mapped = 522
+  && support_round_six_semantic_pins = 420
+  && support_round_six_snapshot_frozen = 102
+  && support_round_six_semantic_pins
+     + support_round_six_snapshot_frozen
+     = support_round_six_net_mapped
+  && support_round_six_live_wired = 0
+  && registered_total_after_support_round_six = 4_922
+  && residual_after_support_round_six = 2_485

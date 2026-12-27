@@ -12477,3 +12477,27 @@ escape-priority pins. ococ overlap registered only; no
 replacement. Only occx/lib/tui/ files changed; not
 pushed.
 selftest 5145 checks ok (5058 baseline + 85 pins + census + verdicts registry; dune build -j 2, separate build dir removed after run, isolated worktree).
+
+### Unit-test surface tui support round 6 integration (2026-12-27)
+
+All six round-6 lines integrated on the round-5 base
+(registered 4,400, residual 3,007 of 7,407): A 89 +
+B 89 + C 85 net (86 gross, 1 blocked) + D 85 + E 87 +
+F 87 = 522 net new. Dual caliber, never mixed: A+B
+semantic pins 420 (71+61+74+53+78+83) versus D
+snapshot frozen 102 (18+28+11+32+9+4); 420 + 102 =
+522. Pin/live dual count: executable pins 522,
+live-loop delegation 0 (registered unwired gap: live
+loops do not yet delegate to the new state modules;
+pins cover decision surfaces, not PTY frames).
+Registered 4,400 -> 4,922, residual 3,007 -> 2,485.
+Provider round twenty-seven login/local (37 mapped,
+residual 138 -> 101) and appserver round28 integrated
+alongside, separate calibers, never summed with tui.
+Central dune build -j 2 bin/main.exe ok; tui selftest
+5593 checks ok (5058 baseline + 522 pins + 6 census +
+6 verdicts registries + integration pin); provider
+selftest all self-checks passed; appserver selftest
+1878 checks 0 failures on rerun (first run one timing
+flake in attachment/list, not weakened, not hidden).
+Not pushed.
