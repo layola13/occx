@@ -854,6 +854,7 @@
   codex_transcript_render_tree_streaming_state
   codex_unit_test_transcript_render_tree_streaming_census
   codex_unit_test_transcript_render_tree_streaming_checks
+  codex_history_transcript_live_wiring_checks
   codex_widgets_analytics_ui_tree_misc_state
   codex_unit_test_widgets_analytics_ui_tree_misc_census
   codex_unit_test_widgets_analytics_ui_tree_misc_checks

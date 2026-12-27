@@ -1020,12 +1020,24 @@ let commit_notice session text =
 
 (* oracle separator: "  Worked for <1s \xe2\x80\xa2 7:03 PM" *)
 let worked_line elapsed =
+  (* Live wiring (close round C): the worked-for separator
+     delegates to the pinned history/transcript aux state's
+     completion_label (duration_label + same-day stamp);
+     elapsed rounds as before (%.0f) before delegating. *)
   let tm = Unix.localtime (Unix.gettimeofday ()) in
-  let hour12 = let h = tm.Unix.tm_hour mod 12 in if h = 0 then 12 else h in
-  Printf.sprintf "  Worked for %s \xe2\x80\xa2 %d:%02d %s"
-    (if elapsed < 1.0 then "<1s" else Printf.sprintf "%.0fs" elapsed)
-    hour12 tm.Unix.tm_min
-    (if tm.Unix.tm_hour < 12 then "AM" else "PM")
+  let stamp =
+    ( tm.Unix.tm_year + 1900,
+      tm.Unix.tm_mon + 1,
+      tm.Unix.tm_mday,
+      tm.Unix.tm_hour,
+      tm.Unix.tm_min )
+  in
+  "  "
+  ^ Codex_history_transcript_aux_state.completion_label
+      ~elapsed:(Some (int_of_float (elapsed +. 0.5)))
+      ~completed:stamp ~viewed:stamp
+      ~format:Codex_history_transcript_aux_state.Twelve_hour
+      ~metrics:None
 let commit_worked session elapsed =
   commit_cell session
     (Codex_history_cell.Session_info { text = worked_line elapsed })

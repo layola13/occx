@@ -20,9 +20,19 @@ type t = {
   should_quit : bool;
   terminal_width : int;
   terminal_height : int;
+  transcript_reflow :
+    Codex_transcript_select_reflow_state.reflow;
+    (* live wiring (close round C): resize reflow
+       scheduling state, see handle_resize *)
 }
 
 let create ~width ~height =
+  let transcript_reflow =
+    Codex_transcript_select_reflow_state.make_reflow ()
+  in
+  ignore
+    (Codex_transcript_select_reflow_state.note_width
+       transcript_reflow width);
   {
     chat = Codex_chatwidget.create ();
     overlay = No_overlay;
@@ -30,6 +40,7 @@ let create ~width ~height =
     should_quit = false;
     terminal_width = width;
     terminal_height = height;
+    transcript_reflow;
   }
 
 type effect =
@@ -85,5 +96,20 @@ let handle_key t ev =
 let handle_resize t ~width ~height =
   if width = t.terminal_width && height = t.terminal_height then (t, [])
   else
+    (* Live wiring (close round C): width changes go
+       through the pinned transcript select/reflow state's
+       scheduling (note_width / reflow_needed_for_width /
+       mark_reflowed_width) so a width already reflowed to
+       does not schedule a second reflow; a height-only
+       change still repaints via Reflow. *)
+    let module R = Codex_transcript_select_reflow_state in
+    let _changed, _first = R.note_width t.transcript_reflow width in
+    let needed =
+      width <> t.terminal_width
+      && R.reflow_needed_for_width t.transcript_reflow width
+    in
+    if needed then
+      ignore (R.mark_reflowed_width t.transcript_reflow width);
     ( { t with terminal_width = width; terminal_height = height },
-      [ Reflow width ] )
+      if needed || height <> t.terminal_height then [ Reflow width ]
+      else [] )

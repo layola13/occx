@@ -1549,12 +1549,52 @@ let transcript_styled_lines_with_spans ~width ~version
   in
   let cell_lines cell =
     if raw_mode then
-      Codex_history_render.render_plain ~width cell
-      |> List.map (fun line ->
-             let line =
-               match cell with
-               | Codex_history_cell.User _
-               | Codex_history_cell.Agent_message _ ->
+      (* Live wiring (close round C): /raw presentation
+         delegates to the pinned history-cell main render
+         state's cell_lines_for_mode + raw_lines_from_source
+         (source verbatim, no prefix or style) and the
+         adjacent state's user_raw_lines (controls stripped);
+         cells without a source form keep the stripped
+         plain rendering. *)
+      let module Main = Codex_history_cell_main_render_state in
+      let source_lines =
+        match cell with
+        | Codex_history_cell.User { message; _ } ->
+            Some
+              (Codex_history_transcript_adjacent_state
+               .user_raw_lines message)
+        | Codex_history_cell.Agent_message { text }
+        | Codex_history_cell.Agent_streaming_tail { text }
+        | Codex_history_cell.Proposed_plan { text }
+        | Codex_history_cell.Plan_update { text }
+        | Codex_history_cell.Notice { text }
+        | Codex_history_cell.Warning { text }
+        | Codex_history_cell.Session_info { text } ->
+            Some (Main.raw_lines_from_source text)
+        | Codex_history_cell.Reasoning { summary } ->
+            Some (Main.raw_lines_from_source summary)
+        | Codex_history_cell.Patch { summary } ->
+            Some (Main.raw_lines_from_source summary)
+        | Codex_history_cell.Patch_failure { message } ->
+            Some (Main.raw_lines_from_source message)
+        | Codex_history_cell.Web_search { query } ->
+            Some (Main.raw_lines_from_source query)
+        | Codex_history_cell.Approval_decision { label } ->
+            Some (Main.raw_lines_from_source label)
+        | Codex_history_cell.Exec _
+        | Codex_history_cell.User_shell _ ->
+            Some
+              (Codex_style.lines_text
+                 (Codex_history_render.render_cell_detailed
+                    ~width cell))
+        | _ -> None
+      in
+      let raw =
+        match source_lines with
+        | Some lines -> lines
+        | None ->
+            Codex_history_render.render_plain ~width cell
+            |> List.map (fun line ->
                    let rec strip i =
                      if i < String.length line && line.[i] = ' '
                      then strip (i + 1)
@@ -1572,10 +1612,12 @@ let transcript_styled_lines_with_spans ~width ~version
                      && rest.[3] = ' '
                    then
                      String.sub rest 4 (String.length rest - 4)
-                   else line
-               | _ -> line
-             in
-             pair_of_plain line)
+                   else line)
+      in
+      Main.cell_lines_for_mode ~mode:Main.Raw
+        ~rich:(Codex_history_render.render_plain ~width cell)
+        ~raw
+      |> List.map pair_of_plain
     else if app.overlay = Codex_app.Transcript then
       (* ctrl-t detailed presentation: exec cells expand
          to $ cmd / full output / result line *)

@@ -5912,6 +5912,19 @@ let () =
     "unit test verdicts transcript render tree streaming registry"
     Codex_unit_test_verdicts
     .transcript_render_tree_streaming_registry_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("history transcript live wiring " ^ name) ok)
+    Codex_history_transcript_live_wiring_checks.checks;
+  check "history transcript live wiring counts"
+    (Codex_history_transcript_live_wiring_checks.all_pins
+     && Codex_history_transcript_live_wiring_checks.pin_count = 504
+     && Codex_history_transcript_live_wiring_checks
+        .live_transition_count
+        = 6
+     && Codex_history_transcript_live_wiring_checks
+        .wiring_debt_remaining
+        = 498);
   check "unit keymap terminal startup remainder census registry"
     Codex_unit_test_keymap_terminal_startup_remainder_census
     .census_pin;

@@ -193,8 +193,19 @@ let render_span_ansi s =
   in
   match s.link with
   | None -> body
-  | Some url ->
-      "\x1b]8;;" ^ url ^ "\x1b\\" ^ body ^ "\x1b]8;;\x1b\\"
+  | Some url -> (
+      (* Live wiring (close round C): the pinned
+         history/transcript render state owns the OSC 8
+         destination policy — a destination carrying
+         controls or whitespace is dropped to plain text,
+         never emitted to the terminal. *)
+      match
+        Codex_history_markdown_transcript_render_state
+        .safe_destination url
+      with
+      | None -> body
+      | Some url ->
+          "\x1b]8;;" ^ url ^ "\x1b\\" ^ body ^ "\x1b]8;;\x1b\\")
 
 let render_line_ansi l = String.concat "" (List.map render_span_ansi l)
 let render_lines_ansi ls = List.map render_line_ansi ls

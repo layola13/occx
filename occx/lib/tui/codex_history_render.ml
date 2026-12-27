@@ -23,6 +23,70 @@ let continuation = "  "
 let user_prefix_style = dim (bold default_style)
 let agent_prefix_style = dim default_style
 
+(* Live wiring (close round C): every history-cell text
+   field passes the pinned history/transcript render
+   state's sanitize_history_text before painting, line by
+   line so hard newlines survive while ESC/BEL/C1/CR
+   controls from untrusted cell text never reach the
+   terminal (fail-closed; printable payload kept). *)
+let sanitize_cell_text text =
+  String.split_on_char '\n' text
+  |> List.map
+       Codex_history_markdown_transcript_render_state
+       .sanitize_history_text
+  |> String.concat "\n"
+
+let sanitize_cell = function
+  | User { message; image_count } ->
+      User { message = sanitize_cell_text message; image_count }
+  | Agent_message { text } ->
+      Agent_message { text = sanitize_cell_text text }
+  | Agent_streaming_tail { text } ->
+      Agent_streaming_tail { text = sanitize_cell_text text }
+  | Reasoning { summary } ->
+      Reasoning { summary = sanitize_cell_text summary }
+  | Exec ({ command; output; _ } as e) ->
+      Exec
+        { e with
+          command = sanitize_cell_text command;
+          output = sanitize_cell_text output }
+  | User_shell ({ command; output; _ } as e) ->
+      User_shell
+        { e with
+          command = sanitize_cell_text command;
+          output = sanitize_cell_text output }
+  | Exec_group { calls } ->
+      Exec_group
+        { calls =
+            List.map
+              (fun (label, value, status) ->
+                ( sanitize_cell_text label,
+                  sanitize_cell_text value,
+                  status ))
+              calls }
+  | Patch { summary } -> Patch { summary = sanitize_cell_text summary }
+  | Patch_failure { message } ->
+      Patch_failure { message = sanitize_cell_text message }
+  | Proposed_plan { text } ->
+      Proposed_plan { text = sanitize_cell_text text }
+  | Plan_update { text } ->
+      Plan_update { text = sanitize_cell_text text }
+  | Mcp_tool_call { server; tool; output } ->
+      Mcp_tool_call
+        { server = sanitize_cell_text server;
+          tool = sanitize_cell_text tool;
+          output = sanitize_cell_text output }
+  | Web_search { query } ->
+      Web_search { query = sanitize_cell_text query }
+  | Approval_decision { label } ->
+      Approval_decision { label = sanitize_cell_text label }
+  | Interruption_notice _ as cell -> cell
+  | Notice { text } -> Notice { text = sanitize_cell_text text }
+  | Warning { text } -> Warning { text = sanitize_cell_text text }
+  | Session_info { text } ->
+      Session_info { text = sanitize_cell_text text }
+  | Final_message_separator -> Final_message_separator
+
 let with_prefix ?(prefix_style = default_style) prefix lines =
   match lines with
   | [] -> [ [ span ~style:prefix_style prefix ] ]
@@ -31,10 +95,13 @@ let with_prefix ?(prefix_style = default_style) prefix lines =
       :: List.map (fun l -> span continuation :: l) rest
 
 let wrap_plain ?(prefix_style = default_style) ~width prefix text =
-  Codex_text.wrap_text
-    { (Codex_text.wrap_options width) with
-      initial_indent = prefix; subsequent_indent = continuation }
-    text
+  (* Live wiring (close round C): plain history cells wrap
+     through the pinned transcript render-tree state's
+     wrap_text (word wrap, indents, hard break of overlong
+     tokens), not the generic text wrapper. *)
+  Codex_transcript_render_tree_streaming_state.wrap_text ~width
+    ~initial_indent:prefix ~subsequent_indent:continuation
+    ~break_words:true ~hyphen_split:false text
   |> List.mapi (fun i l ->
          if i = 0 && String.length l >= String.length prefix
             && String.sub l 0 (String.length prefix) = prefix
@@ -228,6 +295,7 @@ let session_info_line l =
     | _ -> [ dim_span l ]
 
 let render_cell ?(width = 80) cell =
+  let cell = sanitize_cell cell in
   let inner = max 10 (width - live_prefix_cols) in
   match cell with
   | User { message; image_count } ->
@@ -413,12 +481,23 @@ let detailed_exec_lines ~command ~output ~status
   header :: output_lines @ result
 
 let render_cell_detailed ?(width = 80) cell =
-  match cell with
+  match sanitize_cell cell with
   | Exec { command; output; status; duration_ms }
   | User_shell { command; output; status; duration_ms } ->
       detailed_exec_lines ~command ~output ~status
         ~duration_ms
-  | _ -> render_cell ~width cell
+  | Reasoning { summary } ->
+      (* Live wiring (close round C): the ctrl-t transcript
+         presentation of a reasoning cell delegates to the
+         pinned history/transcript adjacent state's
+         reasoning_transcript_lines (bold header part
+         resolved, empty-comment parts dropped); the main
+         display arm above is unchanged. *)
+      Codex_history_transcript_adjacent_state
+      .reasoning_transcript_lines [ summary ]
+      |> List.map (fun l ->
+             [ span ~style:(dim (italic default_style)) l ])
+  | cell -> render_cell ~width cell
 
 let render_transcript ?width (tr : transcript) =
   List.concat_map (render_cell ?width) tr.committed
