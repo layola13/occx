@@ -5511,4 +5511,7 @@ let () =
   check "unit test verdicts terminal theme statusline registry"
     Codex_unit_test_verdicts
     .terminal_theme_statusline_registry_pin;
+  check "unit test verdicts support round two integration registry"
+    Codex_unit_test_verdicts
+    .support_round_two_integration_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

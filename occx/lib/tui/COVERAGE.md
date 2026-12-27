@@ -11342,3 +11342,33 @@ occx/lib/tui/ files changed; not pushed.
 selftest 3315 checks ok (3217 baseline + 96 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir, isolated worktree).
+
+### Unit-test surface tui support round 2 integration summary (2026-12-27)
+
+Six parallel support lines integrated on the round-1
+base (registered 2,605, residual 4,802, denominator
+7,407): A app recap/title/tips 81, B composer
+edit/completion 87 gross (86 net, 1 windows blocked),
+C chatwidget activity/rendering aux 84, D diff/exec
+render 80, E top-level misc 88 gross (86 net,
+2 windows blocked), F terminal/theme/statusline 96
+gross (95 net, 1 macOS blocked).  Gross mapped 516;
+net new registered 512 after the 4 platform-blocked
+arms (skip-counted, not fake-cleared).  Registered
+total 3,117, residual 4,290.  Each line standalone
+registered-after figure is computed from the shared
+2,605 base and must not be summed; the integrated
+total is pinned by
+support_round_two_integration_registry_pin.
+
+Dual caliber, never mixed: A+B semantic pins 390
+(A 62, B 69, C 47, D 60, E 74, F 78) versus D
+snapshot-golden entries 122, frozen format with
+state/wording pinned; blocked 4.  390 + 122 + 4 = 516
+gross.  Provider (round 24, +36, remaining 214) and
+appserver (round 24, thread/list filter fail-closed,
+blocked 14 unchanged) integrated in the same stack.
+Central verification: dune build -j 2 (separate build
+dir, TMPDIR in workspace) of occx/bin/main.exe plus
+tui/provider/appserver selftests; counts in the
+integration commit message.  Not pushed.
