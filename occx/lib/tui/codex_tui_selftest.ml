@@ -5900,4 +5900,15 @@ let () =
     Codex_unit_test_app_remainder_checks.all_pins;
   check "unit test verdicts app remainder registry"
     Codex_unit_test_verdicts.app_remainder_registry_pin;
+  check "unit keymap terminal startup remainder census registry"
+    Codex_unit_test_keymap_terminal_startup_remainder_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit keymap terminal startup remainder " ^ name) ok)
+    Codex_unit_test_keymap_terminal_startup_remainder_checks
+    .all_pins;
+  check "unit test verdicts keymap terminal startup remainder registry"
+    Codex_unit_test_verdicts
+    .keymap_terminal_startup_remainder_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

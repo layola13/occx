@@ -843,6 +843,9 @@
   codex_history_markdown_transcript_render_state
   codex_unit_test_history_markdown_transcript_render_census
   codex_unit_test_history_markdown_transcript_render_checks
+  codex_keymap_terminal_startup_remainder_state
+  codex_unit_test_keymap_terminal_startup_remainder_census
+  codex_unit_test_keymap_terminal_startup_remainder_checks
   codex_app_remainder_state
   codex_unit_test_app_remainder_census
   codex_unit_test_app_remainder_checks))

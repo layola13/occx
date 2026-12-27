@@ -6232,3 +6232,101 @@ let app_remainder_registry_pin =
   && app_remainder_wiring_debt = 76
   && registered_total_after_app_remainder = 6_530
   && residual_after_app_remainder = 877
+
+(* ---- tui support round 10 line F (2026-12-28):
+   keymap/terminal/theme/statusline/resume/startup
+   remainder cluster on the round-9 integrated base
+   (registered 6,454, residual 953 of 7,407):
+   windows_input_session 12 + focus_palette 12 +
+   live_palette 11 + terminal_probe windows 9 +
+   windows_key_sequence 9 + tui.rs 6 +
+   inline_image_history 5 + owned_screen 5 +
+   windows_console 4 + resize_reflow 4 + tui_panic 2 +
+   live/startup idle-escape 4 + activation guard 1 +
+   updates cache 1 + image cells 1 + notification
+   preview 1 + oss startup 1 = 88 gross, all net new,
+   checked name by name against COVERAGE.md,
+   DIFFERENTIAL_SCAN_VERDICTS.md, every prior census,
+   checks module and this registry; blocked 3 PTY-child
+   arms skip-counted.  Lion four-way: A pure semantic
+   16, B mock IO 60, D snapshot golden 9 (format
+   frozen, state/wording pinned, never auto-accepted),
+   C platform blocked 3.  Dual caliber, never mixed:
+   A+B = 76 versus D = 9.  Pin/live double count: 85
+   executable pins, live-wired 0, wiring debt 85
+   (live loops do not yet delegate to
+   codex_keymap_terminal_startup_remainder_state).
+   Standalone registered 6,539, residual 868; parallel
+   round-10 lines must not sum standalone figures.
+   Fail-open first: unprobed reporting never changed,
+   stale palette markers never close newer queries,
+   interleaved handoff Enter never submits, ctrl-c at
+   trust writes no config, oversized image cells never
+   allocate.  Registered deviation: the pre-existing
+   activation guard surface in codex_app_info_backend_cli
+   models only a 1000ms block window without the
+   repeat/release/legacy-bound distinctions pinned
+   here; not edited (another line's file), wiring debt
+   registered.  Assertions not weakened.  ococ overlap
+   registered only; no replacement.  Only occx/lib/tui/
+   files changed; not pushed. *)
+let keymap_terminal_startup_remainder_clusters =
+  [ { upstream_file =
+        "src/tui windows input session/console/key sequence";
+      upstream_tests = 25; verdict = Consistent;
+      occx_check = "unit keymap terminal startup remainder";
+      note = "first settings held; rollback retried" };
+    { upstream_file =
+        "tests/suite focus/live palette + idle escape";
+      upstream_tests = 27; verdict = Consistent;
+      occx_check = "unit keymap terminal startup remainder";
+      note = "stale markers rejected; draft preserved" };
+    { upstream_file =
+        "src/terminal_capabilities probe windows + tui.rs";
+      upstream_tests = 15; verdict = Consistent;
+      occx_check = "unit keymap terminal startup remainder";
+      note = "records preserved; color decode exact" };
+    { upstream_file =
+        "src/tui inline image/owned screen + resize reflow";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit keymap terminal startup remainder";
+      note = "erase before history; composer anchored" };
+    { upstream_file =
+        "src panic/activation/updates/image/notification/oss";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit keymap terminal startup remainder";
+      note = "cursor order; guard bounds; cells bounded" } ]
+
+let keymap_terminal_startup_remainder_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    keymap_terminal_startup_remainder_clusters
+
+let keymap_terminal_startup_remainder_blocked_tests = 3
+let keymap_terminal_startup_remainder_semantic_pins = 16 + 60
+let keymap_terminal_startup_remainder_snapshot_frozen = 9
+let keymap_terminal_startup_remainder_live_wired = 0
+let keymap_terminal_startup_remainder_wiring_debt = 85
+
+let registered_total_after_keymap_terminal_startup_remainder =
+  registered_total_after_support_round_nine
+  + keymap_terminal_startup_remainder_mapped_tests
+
+let residual_after_keymap_terminal_startup_remainder =
+  upstream_denominator
+  - registered_total_after_keymap_terminal_startup_remainder
+
+let keymap_terminal_startup_remainder_registry_pin =
+  keymap_terminal_startup_remainder_mapped_tests = 85
+  && List.length keymap_terminal_startup_remainder_clusters
+     = 5
+  && keymap_terminal_startup_remainder_blocked_tests = 3
+  && keymap_terminal_startup_remainder_semantic_pins = 76
+  && keymap_terminal_startup_remainder_snapshot_frozen = 9
+  && keymap_terminal_startup_remainder_semantic_pins
+     + keymap_terminal_startup_remainder_snapshot_frozen
+     = keymap_terminal_startup_remainder_mapped_tests
+  && keymap_terminal_startup_remainder_live_wired = 0
+  && keymap_terminal_startup_remainder_wiring_debt = 85
+  && registered_total_after_keymap_terminal_startup_remainder
+     = 6_539
+  && residual_after_keymap_terminal_startup_remainder = 868

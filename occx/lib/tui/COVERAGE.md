@@ -13532,3 +13532,51 @@ revoke off-page replies, closed reply origins consume
 without falling through.  Assertions not weakened.
 ococ overlap registered only; no replacement.  Only
 occx/lib/tui/ files changed; not pushed.
+
+### Unit-test surface tui support round 10 line F (2026-12-28)
+
+Keymap/terminal/theme/statusline/resume/startup
+remainder cluster on the round-9 integrated base
+(registered 6,454, residual 953 of 7,407):
+windows_input_session 12 + focus_palette 12 +
+live_palette 11 + terminal_probe windows 9 +
+windows_key_sequence 9 + tui.rs 6 + inline_image_history
+5 + owned_screen 5 + windows_console 4 + resize_reflow 4
++ tui_panic 2 + live/startup idle-escape 4 + activation
+guard 1 + updates cache 1 + image cells 1 + notification
+preview 1 + oss startup 1 = 88 gross, all net new,
+checked name by name against this file,
+DIFFERENTIAL_SCAN_VERDICTS.md, every prior census,
+checks module and the verdicts registry (neighbouring
+status_line_setup/title_setup/startup_submission/
+mcp_startup clusters already claimed, not re-claimed);
+blocked 3 PTY-child arms skip-counted, not fake-cleared.
+Lion four-way: A pure semantic 16, B mock IO 60, D
+snapshot golden 9 (format frozen, state/wording pinned,
+never auto-accepted), C platform blocked 3.  Dual
+caliber, never mixed: A+B semantic pins 76 versus D
+snapshot entries 9; 76 + 9 = 85 net.  Pin/live dual
+count: 85 executable pins, live-wired 0, wiring debt 85
+(live loops do not yet delegate to
+codex_keymap_terminal_startup_remainder_state).
+Standalone registered 6,539, residual 868; parallel
+round-10 lines must not sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_keymap_terminal_startup_remainder_checks
+over new production state
+codex_keymap_terminal_startup_remainder_state.
+Fail-open first: unprobed reporting never changed,
+failed enable rollback retried without selecting framed
+input, stale palette markers never close newer queries,
+interleaved handoff Enter never submits the draft,
+ctrl-c at directory trust writes no config, oversized
+image cells never allocate, activation guard bounds
+legacy presses.  Registered deviation: the pre-existing
+activation guard surface in codex_app_info_backend_cli
+models only a 1000ms block window without the
+repeat/release/legacy-bound distinctions pinned here;
+not edited (another line's file), wiring debt
+registered.  Assertions not weakened.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
