@@ -5470,4 +5470,13 @@ let () =
     Codex_unit_test_app_recap_title_tips_checks.all_pins;
   check "unit test verdicts app recap title tips registry"
     Codex_unit_test_verdicts.app_recap_title_tips_registry_pin;
+  check "unit composer edit completion census registry"
+    Codex_unit_test_composer_edit_completion_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit composer edit completion " ^ name) ok)
+    Codex_unit_test_composer_edit_completion_checks.all_pins;
+  check "unit test verdicts composer edit completion registry"
+    Codex_unit_test_verdicts
+    .composer_edit_completion_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

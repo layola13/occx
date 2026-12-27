@@ -11091,3 +11091,40 @@ replacement. Only occx/lib/tui/ files changed; not pushed.
 selftest 3300 checks ok (81 pins + census + verdicts
 registry; dune build -j 2, separate build dir,
 TMPDIR=~/workspace/.tmp-cache/s2-a).
+### Unit-test surface tui support round two B: composer edit completion (2026-12-27)
+
+Bottom-pane composer cluster, cli line supporting
+tui: chat_composer/completion_target_tests 13 +
+edit_history_tests 45 + paste_tests 12 +
+slash_argument_tests 17 = 87 gross. The four files
+were classified in the bottom_pane census (720) but
+left unpinned, carry no earlier verdict cluster, and
+none of the 87 names appears in any other census;
+list_picker_selection files are disjoint, so prior
+registered = 0. One cfg(windows) AltGr delete-word
+arm is platform-blocked (C = 1), skip-counted, never
+fake-cleared; net new registered 86. Registered
+2,605 -> 2,691, residual 4,802 -> 4,716 of 7,407.
+Dual caliber, never mixed: A+B semantic pins 69
+(A 56 + B 13) versus D snapshot entries 17 (golden
+format frozen, state/wording pinned); 69 + 17 + 1
+blocked = 87 gross.
+
+Executable pins in
+codex_unit_test_composer_edit_completion_checks over
+new production surfaces
+codex_composer_edit_completion_state and
+codex_composer_vim_key_state, reusing prefixed-token
+arbitration, named/MCP target walks, paste-burst
+timing and the 1 GiB image cap. Fail-open first:
+bound mentions and shell parameters never complete,
+invalid/oversized image paths copy nothing and stay
+exact text, stale MCP results never reopen a
+dismissed picker, argument acceptance revalidates
+the draft, parent-owned/restricted modes never
+accept by accident, exposed bang/slash stays
+literal, history preview never leaks into the stored
+draft. Registered wiring gap: Codex_composer does
+not yet delegate its Vim edit-history transactions,
+slash argument popup or paste-burst tab handling to
+the new state modules.

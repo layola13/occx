@@ -707,7 +707,11 @@
   codex_unit_test_analytics_sidebar_dots_checks
   codex_app_recap_title_tips_state
   codex_unit_test_app_recap_title_tips_census
-  codex_unit_test_app_recap_title_tips_checks))
+  codex_unit_test_app_recap_title_tips_checks
+  codex_composer_edit_completion_state
+  codex_composer_vim_key_state
+  codex_unit_test_composer_edit_completion_census
+  codex_unit_test_composer_edit_completion_checks))
 
 (executable
  (name codex_tui_selftest)

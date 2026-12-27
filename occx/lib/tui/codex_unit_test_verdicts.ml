@@ -2722,3 +2722,93 @@ let app_recap_title_tips_registry_pin =
   && app_recap_title_tips_blocked_tests = 0
   && registered_total_after_app_recap_title_tips = 2_686
   && residual_after_app_recap_title_tips = 4_721
+(* ---- tui support round two B: composer edit
+   completion (cli line supporting tui, 2026-12-27) ----
+   Bottom-pane composer cluster: completion_target
+   13 + edit_history 45 + paste 12 + slash_argument
+   17 = 87 gross.  The four files were classified in
+   the bottom_pane census (720) but left unpinned and
+   carry no earlier verdict cluster; none of the 87
+   names appears in any other census and the
+   list_picker_selection files are disjoint, so prior
+   registered = 0.  One cfg(windows) AltGr
+   delete-word arm is platform-blocked, skip-counted,
+   never fake-cleared; net new registered 86.
+   Registered 2,605 -> 2,691, residual 4,802 ->
+   4,716 of 7,407; no cross-track sums.  Dual
+   caliber, never mixed: A+B semantic pins 69
+   (A 56 + B 13) reported separately from D snapshot
+   entries 17 (golden format frozen, state/wording
+   pinned); C blocked 1.  69 + 17 + 1 = 87 gross.
+   Executable pins in
+   codex_unit_test_composer_edit_completion_checks
+   over the new production surfaces
+   codex_composer_edit_completion_state and
+   codex_composer_vim_key_state, reusing
+   completion-target arbitration, named/MCP target
+   walks, paste-burst timing and the image size cap.
+   True differences fixed (assertions not weakened):
+   the composer had no executable transaction layer
+   for grouped typing/backspace undo, complete Vim
+   edit grouping with repeat/search/replace recovery,
+   history-search preview isolation, recovered-draft
+   append, paste-burst tab/enter capture, image-path
+   paste classification with shell unquoting, or the
+   slash argument popup with async MCP names,
+   revalidating acceptance and restricted/parent
+   policy; bound mentions, shell parameters, invalid
+   or oversized image paths, stale MCP results and
+   exposed bang/slash prefixes are fail-closed.
+   Registered wiring gap: Codex_composer does not yet
+   delegate its Vim edit-history transactions, slash
+   argument popup or paste-burst tab handling to the
+   new state modules.  ococ overlap registered only;
+   no replacement. *)
+
+let composer_edit_completion_clusters =
+  [ { upstream_file =
+        "src/bottom_pane/chat_composer/completion_target_tests.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit composer edit completion";
+      note = "bound mention arbitration; shell params never complete" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/edit_history_tests.rs";
+      upstream_tests = 45; verdict = True_diff_fixed;
+      occx_check = "unit composer edit completion";
+      note = "vim transactions/repeat/search/recovery; 1 windows blocked" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/paste_tests.rs";
+      upstream_tests = 12; verdict = True_diff_fixed;
+      occx_check = "unit composer edit completion";
+      note = "burst tab/enter; image path shell unquoting fail-closed" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/slash_argument_tests.rs";
+      upstream_tests = 17; verdict = True_diff_fixed;
+      occx_check = "unit composer edit completion";
+      note = "argument popup revalidates; stale MCP never reopens" } ]
+
+let composer_edit_completion_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    composer_edit_completion_clusters
+
+let composer_edit_completion_prior_tests = 0
+
+let composer_edit_completion_blocked_tests = 1
+
+let registered_total_after_composer_edit_completion =
+  registered_total_after_support_integration
+  + composer_edit_completion_mapped_tests
+  - composer_edit_completion_prior_tests
+  - composer_edit_completion_blocked_tests
+
+let residual_after_composer_edit_completion =
+  upstream_denominator
+  - registered_total_after_composer_edit_completion
+
+let composer_edit_completion_registry_pin =
+  composer_edit_completion_mapped_tests = 87
+  && List.length composer_edit_completion_clusters = 4
+  && composer_edit_completion_prior_tests = 0
+  && composer_edit_completion_blocked_tests = 1
+  && registered_total_after_composer_edit_completion = 2_691
+  && residual_after_composer_edit_completion = 4_716

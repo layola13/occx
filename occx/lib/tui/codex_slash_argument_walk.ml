@@ -409,7 +409,7 @@ let mcp_server_target ~text ~start ~cursor ~pending_pastes ~atomic_ranges =
             let rec go i =
               if i < 0 then None
               else if name.[i] <> '-' then go (i - 1)
-              else if i > 0 && not (is_ws name.[i - 1]) then None
+              else if i > 0 && not (is_ws name.[i - 1]) then go (i - 1)
               else
                 let at = left + i in
                 let end_ = if cursor > at then cursor else !right in

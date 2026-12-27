@@ -27,11 +27,9 @@ let is_ws c = c = ' ' || c = '\t' || c = '\n' || c = '\r' || c = '\x0b' || c = '
    split: whitespace separates; '...' literal (no
    escapes inside); "..." allows backslash escapes;
    backslash outside quotes escapes the next char;
-   '#' starts a comment only at a word boundary
-   (shlex crate: comment chars are not enabled by
-   default in split -- actually shlex::split treats
-   '#' as ordinary; the named-target probe relies on
-   split failing inside quotes). Unterminated quote
+   '#' at a word boundary starts a comment to the
+   end of the line (the named-target probe relies on
+   this to reject comment context). Unterminated quote
    or trailing backslash -> None. Adjacent quoted and
    unquoted fragments join into one word; an empty
    quoted string is a real empty word. *)
@@ -54,6 +52,11 @@ let shlex_split input =
     if is_ws c then begin
       flush ();
       incr i
+    end
+    else if c = '#' && not !has_word then begin
+      while !i < n && input.[!i] <> '\n' do
+        incr i
+      done
     end
     else if c = '\'' then begin
       has_word := true;
