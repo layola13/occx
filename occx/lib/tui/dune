@@ -680,7 +680,10 @@
   codex_unit_test_keymap_setup_chords_checks
   codex_onboarding_trust_config_state
   codex_unit_test_onboarding_config_census
-  codex_unit_test_onboarding_config_checks))
+  codex_unit_test_onboarding_config_checks
+  codex_app_server_session_launch_state
+  codex_unit_test_app_server_session_launch_census
+  codex_unit_test_app_server_session_launch_checks))
 
 (executable
  (name codex_tui_selftest)

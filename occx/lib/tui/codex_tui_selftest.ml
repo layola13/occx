@@ -5390,4 +5390,13 @@ let () =
     Codex_unit_test_onboarding_config_checks.all_pins;
   check "unit test verdicts onboarding config registry"
     Codex_unit_test_verdicts.onboarding_config_registry_pin;
+  check "unit app server session launch census registry"
+    Codex_unit_test_app_server_session_launch_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app server session launch " ^ name) ok)
+    Codex_unit_test_app_server_session_launch_checks.all_pins;
+  check "unit test verdicts app server session launch registry"
+    Codex_unit_test_verdicts
+    .app_server_session_launch_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

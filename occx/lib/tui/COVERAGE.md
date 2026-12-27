@@ -10535,3 +10535,58 @@ occx/lib/tui/ files changed; not pushed.
 selftest 2486 checks ok (2390 baseline + 94 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir).
+
+### Unit-test surface twenty-first expansion (tui line, 2026-12-27)
+
+App-server session + launch cluster after onboarding
+trust/config: app_server_session 47 + lib_tests 42
+= 89 of 7,407, classified in
+codex_unit_test_app_server_session_launch_census:
+pure semantic 30, mock IO 52 (app-server/cloud
+channel, tempdir, socket, rollout harness),
+snapshot golden 6, platform blocked 1 (windows
+elevated-listener daemon probe arm, frozen and
+skip-counted).  Dual caliber: A+B semantic pins 82
+and D snapshot entries 6 reported separately, never
+mixed; snapshot entries pinned on state/wording
+only, golden format stays frozen, not fake-cleared.
+Census alone does not reduce the residual.
+Executable semantic pins this round: 88 + 1 visible
+skip pin in
+codex_unit_test_app_server_session_launch_checks,
+fail-open first: legacy permission projection
+rejects non-cwd write roots and any read/deny/glob
+restriction it would discard, sandbox mode downgrades
+non-cwd write to read-only and .git metadata write
+is unsafe, remote/cloud thread params never carry
+local paths or local settings, cloud turns leave
+approval/permissions/model server-owned, workload
+identity requires an embedded app server, Guardian
+resume is rejected with the parent resume command,
+remote current-cwd resume requires an explicit
+override, session cwd without metadata is rejected,
+and provider setup wizards never show for
+custom-provider, forced-ChatGPT, authenticated,
+remote or cloud setups (local daemon: bedrock only).
+Registered executable 1,907 -> 1,995 (mapped 89
+incl. 1 blocked frozen), residual 5,500 -> 5,412;
+no cross-track sums.  New production state machine
+codex_app_server_session_launch_state.  No true
+difference found in reused production code this
+round (no prior executable surface for these
+decisions; assertions not weakened).  First builds
+froze 4 compile errors in the new state machine
+(record field-name inference, or-pattern binding,
+canonicalize option shape), each root-fixed in
+production, then green.  Journey criteria:
+empty/error states via empty-catalog, account-error,
+guardian, cwd and embedded-start failure pins;
+overlay/isolation gate via picker-view namespace
+and shutdown pins; history paging past hidden pages
+at the 100-item limit, PTY frame pins remain the
+first-expansion set, none re-counted.  ococ overlap
+registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+selftest 2577 checks ok (2486 baseline + 89 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir).

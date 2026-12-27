@@ -1830,3 +1830,67 @@ let onboarding_config_registry_pin =
   && onboarding_config_blocked_tests = 0
   && registered_total_after_onboarding_config = 1_907
   && residual_after_onboarding_config = 5_500
+
+(* ---- twenty-first expansion: app-server session +
+   launch (tui line, 2026-12-27) ----
+   Census chunk = app_server_session 47 + lib_tests
+   42 = 89, classified in
+   codex_unit_test_app_server_session_launch_census:
+   pure semantic 30, mock IO 52 (app-server/cloud
+   channel, tempdir, socket, rollout harness),
+   snapshot golden 6, platform blocked 1 (windows
+   elevated-listener daemon probe arm, frozen and
+   skip-counted).  Dual caliber: A+B semantic pins
+   82 and D snapshot entries 6 reported separately,
+   never mixed; snapshot golden format stays frozen.
+   Census alone does not reduce the residual.
+   Executable pins: 88 + 1 visible skip in
+   codex_unit_test_app_server_session_launch_checks,
+   fail-open first: legacy projection rejects
+   non-cwd write roots and discarded restrictions,
+   remote/cloud params carry no local paths or
+   settings, cloud turns leave approval/permissions/
+   model server-owned, workload identity requires
+   embedded, Guardian resume rejected, remote
+   current-cwd requires explicit override, provider
+   wizards gated by target/provider/forced login.
+   Registered executable 1,907 -> 1,995 (mapped 89,
+   blocked 1), residual 5,500 -> 5,412; no
+   cross-track sums.  New production state machine
+   codex_app_server_session_launch_state.  No true
+   difference found in reused production code this
+   round (no prior executable surface for these
+   decisions; assertions not weakened).  ococ
+   overlap registered only. *)
+
+let app_server_session_launch_clusters =
+  [ { upstream_file = "src/app_server_session.rs";
+      upstream_tests = 47; verdict = Consistent;
+      occx_check = "unit app server session launch";
+      note = "legacy projection rejects widening; cloud server-owned" };
+    { upstream_file = "src/lib_tests.rs";
+      upstream_tests = 42; verdict = Consistent;
+      occx_check = "unit app server session launch";
+      note = "launch target, cwd and wizard gates" } ]
+
+let app_server_session_launch_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_server_session_launch_clusters
+
+let app_server_session_launch_blocked_tests = 1
+
+let registered_total_after_app_server_session_launch =
+  registered_total_after_onboarding_config
+  + app_server_session_launch_mapped_tests
+  - app_server_session_launch_blocked_tests
+
+let residual_after_app_server_session_launch =
+  upstream_denominator
+  - registered_total_after_app_server_session_launch
+
+let app_server_session_launch_registry_pin =
+  app_server_session_launch_mapped_tests = 89
+  && List.length app_server_session_launch_clusters = 2
+  && app_server_session_launch_blocked_tests = 1
+  && registered_total_after_app_server_session_launch = 1_995
+  && residual_after_app_server_session_launch = 5_412
