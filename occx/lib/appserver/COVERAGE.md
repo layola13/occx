@@ -10390,3 +10390,54 @@ one unrelated sigterm check flaked once and passed on rerun);
   reruns hit the known update-loop sigterm and
   attachment/list flakes and a shared-tree disk-quota
   episode before the green run with TMPDIR in /tmp).
+
+## Unit-test round 30 (tui-support eighth round): command/exec guard order + codes
+
+- Transcribed command_exec_processor.rs
+  exec_one_off_command_inner guard order (empty command
+  -32600, sandboxPolicy+permissionProfile -32600,
+  size-without-tty -32602, cap combination -32602,
+  timeout combination -32602, negative timeoutMs
+  -32602, zero size dims -32602 via
+  terminal_size_from_protocol only after policy
+  admission) plus write presence/base64 and resize
+  size guards before session lookup into
+  `codex_appserver_unit_command_exec_guard_value_semantics.ml`,
+  wired fail-closed in the command/process production
+  wiring (exec validate, exec size, write presence,
+  resize size) and the exec dispatch codes.  Lion
+  four-class: pure semantic = guard order + per-arm
+  codes/wording; mock IO = in-process dispatch probes
+  (rejections execute no marker command, register no
+  session, zero dims only after policy admission);
+  blocked = the 14 native census arms, plus
+  registered-not-faked require_local_environment (no
+  production state surface) and managed-requirements /
+  network-proxy / build-exec-request arms;
+  implementation detail = none beyond pinned wording.
+  ococ overlap: none, registered.
+- Frozen first: 12 new checks, 5 passed pre-fix
+  (blocked registry, pure decisions, empty command,
+  policy combination, write/resize pre-lookup), 7
+  production failures clustered fail-open/wrong-code:
+  size-requires-tty, both combination arms and
+  negative timeoutMs carried -32600 instead of -32602,
+  and a tty exec with zero rows or cols executed the
+  marker command where upstream rejects -32602 before
+  start (the policy-order probe initially used an
+  unknown policy variant, which strict decode rejects
+  earlier with the serde wording; corrected to a
+  relative writable root so the admission arm itself
+  is pinned).  Fixed: shared exec guard with per-arm
+  codes in upstream order, zero dims rejected after
+  policy admission with nothing executed or
+  registered.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1901 checks, 0 failures (dune -j 2,
+  build-dir under ~/workspace/.tmp-cache/s8-appserver;
+  frozen run 1901 checks with the 7 production
+  failures; fixed reruns hit the known update-loop
+  sigterm and attachment/list id-order flakes before
+  the green run with TMPDIR in /tmp).

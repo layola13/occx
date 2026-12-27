@@ -186,6 +186,7 @@
   codex_appserver_unit_name_trim_value_semantics
   codex_appserver_unit_cloud_login_gate_value_semantics
   codex_appserver_unit_process_spawn_guard_value_semantics
+  codex_appserver_unit_command_exec_guard_value_semantics
   codex_appserver_census_verdict_registry)
  (libraries unix))
 

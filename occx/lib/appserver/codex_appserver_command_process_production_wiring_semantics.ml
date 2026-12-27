@@ -321,31 +321,34 @@ let command_exec_of_params params =
   | _, _, _, _, _, _, _, _, _, _, _, _, _, Error message ->
       Error message
 
-(* command_exec_processor.rs validation order: empty
-   command, sandbox/permission combination, size-requires-
-   tty, cap combination, timeout combination, then the
-   timeout sign (after env merge upstream; the sign check
-   itself is order-visible only against spawn). *)
+(* command_exec_processor.rs validation order (unit
+   round 30): empty command and sandbox/permission
+   combination invalid_request, size-requires-tty, cap
+   combination, timeout combination and the timeout
+   sign invalid_params, in that order.  The zero size
+   dims conversion runs later, after policy admission. *)
 let validate_command_exec (input : command_exec) =
-  if input.command = [] then Error "command must not be empty"
-  else if input.has_sandbox_policy && input.permission_profile <> None
-  then
-    Error "`permissionProfile` cannot be combined with `sandboxPolicy`"
-  else if input.size <> None && not input.tty then
-    Error "command/exec size requires tty: true"
-  else if input.disable_output_cap && input.output_bytes_cap <> None
-  then
-    Error "command/exec cannot set both outputBytesCap and disableOutputCap"
-  else if input.disable_timeout && input.timeout_ms <> None then
-    Error "command/exec cannot set both timeoutMs and disableTimeout"
-  else
-    match input.timeout_ms with
-    | Some timeout when timeout < 0 ->
-        Error
-          (Printf.sprintf
-             "command/exec timeoutMs must be non-negative, got %d"
-             timeout)
-    | _ -> Ok ()
+  Codex_appserver_unit_command_exec_guard_value_semantics.exec_guard
+    ~command:input.command
+    ~has_sandbox_policy:input.has_sandbox_policy
+    ~permission_profile:input.permission_profile ~tty:input.tty
+    ~size:input.size ~disable_output_cap:input.disable_output_cap
+    ~output_bytes_cap:input.output_bytes_cap
+    ~disable_timeout:input.disable_timeout
+    ~timeout_ms:input.timeout_ms
+
+(* terminal_size_from_protocol, after policy admission
+   upstream and before the manager start arms. *)
+let validate_command_exec_size (input : command_exec) =
+  match input.size with
+  | None -> Ok ()
+  | Some (rows, cols) -> (
+      match
+        Codex_appserver_unit_command_exec_guard_value_semantics
+        .terminal_size ~rows ~cols
+      with
+      | Ok _ -> Ok ()
+      | Error _ as error -> error)
 
 (* cwd resolves against the server cwd upstream
    (config.cwd.join(cwd)); an absolute cwd stands alone. *)
@@ -371,9 +374,13 @@ let command_write_of_params params =
       defaulted_bool params "closeStdin" )
   with
   | Ok write_process_id, Ok delta_base64, Ok close_stdin -> (
-      if delta_base64 = None && not close_stdin then
-        Error "command/exec/write requires deltaBase64 or closeStdin"
-      else
+      (* unit round 30: presence guard before decode/lookup *)
+      match
+        Codex_appserver_unit_command_exec_guard_value_semantics
+        .write_guard ~has_delta:(delta_base64 <> None) ~close_stdin
+      with
+      | Error (_, message) -> Error message
+      | Ok () ->
         match delta_base64 with
         | None -> Ok { write_process_id; delta = None; close_stdin }
         | Some encoded -> (
@@ -394,10 +401,14 @@ let command_resize_of_params params =
   match
     (required_string params "processId", required_size_of_params params)
   with
-  | Ok process_id, Ok (rows, cols) ->
-      if rows = 0 || cols = 0 then
-        Error "command/exec size rows and cols must be greater than 0"
-      else Ok (process_id, (rows, cols))
+  | Ok process_id, Ok (rows, cols) -> (
+      (* unit round 30: terminal_size_from_protocol *)
+      match
+        Codex_appserver_unit_command_exec_guard_value_semantics
+        .terminal_size ~rows ~cols
+      with
+      | Ok dims -> Ok (process_id, dims)
+      | Error (_, message) -> Error message)
   | Error message, _ | _, Error message -> Error message
 
 (* ---- process/spawn|writeStdin|kill|resizePty ---- *)

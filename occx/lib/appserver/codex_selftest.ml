@@ -33534,7 +33534,7 @@ for line in sys.stdin:
        with
        | Ok input ->
            M.validate_command_exec input
-           = Error "command must not be empty"
+           = Error (-32600, "command must not be empty")
        | Error _ -> false)
       && (match
             M.process_spawn_of_params
@@ -42630,6 +42630,230 @@ for line in sys.stdin:
      && any_dp "failed to spawn process:" failed
      && any_dp {|"result":{}|} retried
      && any_dp {|"result":{}|} kill);
+  (* unit-test round 30 (tui-support eighth round):
+     command/exec guard order + codes, zero size dims
+     after policy admission, write/resize pre-lookup
+     guards (command_exec_processor.rs).  Frozen first:
+     size/combination/timeout guards carried -32600
+     instead of -32602, and a tty size with zero
+     rows/cols executed. *)
+  let module CG =
+    Codex_appserver
+    .Codex_appserver_unit_command_exec_guard_value_semantics
+  in
+  check "round30 blocked registry unchanged 14 = 13 windows + 1 macos"
+    (CG.blocked_count = 14 && CG.blocked_windows_count = 13
+     && CG.blocked_macos_count = 1
+     && CG.blocked_converted_this_round = 0
+     && List.length CG.transcribed_modules = 3);
+  check "round30 pure exec guard order and codes"
+    (CG.exec_guard ~command:[] ~has_sandbox_policy:true
+       ~permission_profile:(Some ":workspace") ~tty:false
+       ~size:(Some (0, 80)) ~disable_output_cap:true
+       ~output_bytes_cap:(Some 1) ~disable_timeout:true
+       ~timeout_ms:(Some (-1))
+     = Error (-32600, "command must not be empty")
+     && CG.exec_guard ~command:[ "cat" ] ~has_sandbox_policy:true
+          ~permission_profile:(Some ":workspace") ~tty:false
+          ~size:(Some (0, 80)) ~disable_output_cap:true
+          ~output_bytes_cap:(Some 1) ~disable_timeout:true
+          ~timeout_ms:(Some (-1))
+        = Error
+            ( -32600,
+              "`permissionProfile` cannot be combined with \
+               `sandboxPolicy`" )
+     && CG.exec_guard ~command:[ "cat" ] ~has_sandbox_policy:false
+          ~permission_profile:None ~tty:false ~size:(Some (0, 80))
+          ~disable_output_cap:true ~output_bytes_cap:(Some 1)
+          ~disable_timeout:true ~timeout_ms:(Some (-1))
+        = Error (-32602, "command/exec size requires tty: true")
+     && CG.exec_guard ~command:[ "cat" ] ~has_sandbox_policy:false
+          ~permission_profile:None ~tty:true ~size:(Some (0, 80))
+          ~disable_output_cap:true ~output_bytes_cap:(Some 1)
+          ~disable_timeout:true ~timeout_ms:(Some (-1))
+        = Error
+            ( -32602,
+              "command/exec cannot set both outputBytesCap and \
+               disableOutputCap" )
+     && CG.exec_guard ~command:[ "cat" ] ~has_sandbox_policy:false
+          ~permission_profile:None ~tty:true ~size:(Some (0, 80))
+          ~disable_output_cap:false ~output_bytes_cap:None
+          ~disable_timeout:true ~timeout_ms:(Some (-1))
+        = Error
+            ( -32602,
+              "command/exec cannot set both timeoutMs and \
+               disableTimeout" )
+     && CG.exec_guard ~command:[ "cat" ] ~has_sandbox_policy:false
+          ~permission_profile:None ~tty:true ~size:(Some (0, 80))
+          ~disable_output_cap:false ~output_bytes_cap:None
+          ~disable_timeout:false ~timeout_ms:(Some (-5))
+        = Error
+            ( -32602,
+              "command/exec timeoutMs must be non-negative, got -5" )
+     && CG.exec_guard ~command:[ "cat" ] ~has_sandbox_policy:false
+          ~permission_profile:None ~tty:true ~size:(Some (0, 80))
+          ~disable_output_cap:false ~output_bytes_cap:None
+          ~disable_timeout:false ~timeout_ms:(Some 0)
+        = Ok ()
+     && CG.terminal_size ~rows:0 ~cols:80
+        = Error
+            ( -32602,
+              "command/exec size rows and cols must be greater \
+               than 0" )
+     && CG.terminal_size ~rows:24 ~cols:0
+        = Error
+            ( -32602,
+              "command/exec size rows and cols must be greater \
+               than 0" )
+     && CG.terminal_size ~rows:24 ~cols:80 = Ok (24, 80)
+     && CG.write_guard ~has_delta:false ~close_stdin:false
+        = Error
+            ( -32602,
+              "command/exec/write requires deltaBase64 or \
+               closeStdin" )
+     && CG.write_guard ~has_delta:false ~close_stdin:true = Ok ());
+  check
+    "negative probe command/exec empty command rejects -32600 \
+     before combination/size guards"
+    (let reply =
+       rpc_dp 241 "command/exec"
+         {|{"command":[],"sandboxPolicy":{"type":"readOnly"},"permissionProfile":":workspace","size":{"rows":0,"cols":80}}|}
+     in
+     any_dp {|"code":-32600|} reply
+     && any_dp "command must not be empty" reply
+     && not (any_dp "cannot be combined" reply)
+     && not (any_dp "size requires tty" reply));
+  check
+    "negative probe command/exec policy combination rejects \
+     -32600 before size guard"
+    (let reply =
+       rpc_dp 242 "command/exec"
+         {|{"command":["/bin/true"],"sandboxPolicy":{"type":"readOnly"},"permissionProfile":":workspace","size":{"rows":0,"cols":80}}|}
+     in
+     any_dp {|"code":-32600|} reply
+     && any_dp "cannot be combined" reply
+     && not (any_dp "size requires tty" reply));
+  check
+    "negative probe command/exec size without tty rejects \
+     -32602 before cap combination"
+    (let reply =
+       rpc_dp 243 "command/exec"
+         {|{"command":["/bin/true"],"size":{"rows":0,"cols":80},"disableOutputCap":true,"outputBytesCap":1}|}
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp "command/exec size requires tty: true" reply
+     && not (any_dp "outputBytesCap" reply));
+  check
+    "negative probe command/exec cap combination rejects \
+     -32602 before timeout combination"
+    (let reply =
+       rpc_dp 244 "command/exec"
+         {|{"command":["/bin/true"],"disableOutputCap":true,"outputBytesCap":1,"disableTimeout":true,"timeoutMs":-1}|}
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp
+          "command/exec cannot set both outputBytesCap and \
+           disableOutputCap"
+          reply
+     && not (any_dp "disableTimeout" reply));
+  check
+    "negative probe command/exec timeout combination rejects \
+     -32602 before timeout sign"
+    (let reply =
+       rpc_dp 245 "command/exec"
+         {|{"command":["/bin/true"],"disableTimeout":true,"timeoutMs":-5}|}
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp
+          "command/exec cannot set both timeoutMs and disableTimeout"
+          reply
+     && not (any_dp "non-negative" reply));
+  check
+    "negative probe command/exec negative timeoutMs rejects \
+     -32602 before size dims"
+    (let reply =
+       rpc_dp 246 "command/exec"
+         {|{"command":["/bin/true"],"tty":true,"size":{"rows":0,"cols":80},"timeoutMs":-5}|}
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp
+          "command/exec timeoutMs must be non-negative, got -5" reply
+     && not (any_dp "rows and cols" reply));
+  let marker30 = Filename.concat test_home "cmd30-marker" in
+  (try Sys.remove marker30 with Sys_error _ -> ());
+  check
+    "negative probe command/exec tty size rows zero rejects \
+     -32602 and executes nothing"
+    (let reply =
+       rpc_dp 247 "command/exec"
+         (Printf.sprintf
+            {|{"command":["/bin/sh","-c","touch %s"],"tty":true,"size":{"rows":0,"cols":80}}|}
+            marker30)
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp "command/exec size rows and cols must be greater than 0"
+          reply
+     && not (Sys.file_exists marker30));
+  check
+    "negative probe command/exec tty size cols zero rejects \
+     -32602, executes nothing, registers no session"
+    (let reply =
+       rpc_dp 248 "command/exec"
+         (Printf.sprintf
+            {|{"command":["/bin/sh","-c","touch %s"],"processId":"cmd30cols","tty":true,"streamStdin":true,"size":{"rows":24,"cols":0}}|}
+            marker30)
+     in
+     let terminate =
+       rpc_dp 249 "command/exec/terminate"
+         {|{"processId":"cmd30cols"}|}
+     in
+     any_dp {|"code":-32602|} reply
+     && any_dp "command/exec size rows and cols must be greater than 0"
+          reply
+     && not (Sys.file_exists marker30)
+     && any_dp "no active command/exec" terminate);
+  check
+    "negative probe command/exec zero size dims reject only \
+     after sandbox policy admission"
+    (let reply =
+       rpc_dp 250 "command/exec"
+         {|{"command":["/bin/true"],"tty":true,"size":{"rows":0,"cols":80},"sandboxPolicy":{"type":"workspaceWrite","writableRoots":["relative30"]}}|}
+     in
+     any_dp {|"code":-32600|} reply
+     && any_dp
+          "invalid sandbox policy: writable root is not absolute: relative30"
+          reply
+     && not (any_dp "rows and cols" reply));
+  check
+    "negative probe command write/resize guards reject -32602 \
+     before session lookup, unknown session -32600"
+    (let no_delta =
+       rpc_dp 251 "command/exec/write" {|{"processId":"cmd30none"}|}
+     in
+     let bad_b64 =
+       rpc_dp 252 "command/exec/write"
+         {|{"processId":"cmd30none","deltaBase64":"!!!"}|}
+     in
+     let resize_zero =
+       rpc_dp 253 "command/exec/resize"
+         {|{"processId":"cmd30none","size":{"rows":0,"cols":80}}|}
+     in
+     let resize_unknown =
+       rpc_dp 254 "command/exec/resize"
+         {|{"processId":"cmd30none","size":{"rows":24,"cols":80}}|}
+     in
+     any_dp {|"code":-32602|} no_delta
+     && any_dp "command/exec/write requires deltaBase64 or closeStdin"
+          no_delta
+     && any_dp {|"code":-32602|} bad_b64
+     && any_dp "invalid deltaBase64" bad_b64
+     && not (any_dp "no active" bad_b64)
+     && any_dp {|"code":-32602|} resize_zero
+     && any_dp "command/exec size rows and cols must be greater than 0"
+          resize_zero
+     && not (any_dp "no active" resize_zero)
+     && any_dp {|"code":-32600|} resize_unknown
+     && any_dp "no active command/exec" resize_unknown);
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

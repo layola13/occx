@@ -1501,6 +1501,11 @@ let command_dispatch ctx id wire params =
             input.Command_process_wiring.stream_stdout_stderr
           in
           match
+            (* unit round 30: guard order with per-arm codes
+               (empty/combination -32600, size/cap/timeout
+               -32602), then policy admission, then the
+               zero size dims conversion -32602, before
+               the manager start arms *)
             match Command_process_wiring.validate_command_exec input with
             | Error _ as err -> err
             | Ok () -> (
@@ -1526,14 +1531,27 @@ let command_dispatch ctx id wire params =
                                (user_config_json ctx))
                           profile )
                 with
-                | Error _ as err, _ | _, (Error _ as err) -> err
-                | Ok (), Ok () ->
-                    Sem.validate_start ~process_id ~tty ~stream_stdin
-                      ~stream_stdout_stderr:stream_output
-                      ~is_windows_sandbox:false
-                      ~output_bytes_cap_is_default:true)
+                | Error message, _ | _, Error message ->
+                    Error (-32600, message)
+                | Ok (), Ok () -> (
+                    match
+                      Command_process_wiring.validate_command_exec_size
+                        input
+                    with
+                    | Error _ as err -> err
+                    | Ok () -> (
+                        match
+                          Sem.validate_start ~process_id ~tty
+                            ~stream_stdin
+                            ~stream_stdout_stderr:stream_output
+                            ~is_windows_sandbox:false
+                            ~output_bytes_cap_is_default:true
+                        with
+                        | Error message -> Error (-32600, message)
+                        | Ok () -> Ok ())))
           with
-          | Error message -> invalid id message
+          | Error (code, message) ->
+              [ respond_error id (R.make_error code message) ]
           | Ok () ->
           if
 
