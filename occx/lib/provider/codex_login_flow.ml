@@ -406,6 +406,54 @@ let code_exchange_should_retry_with_system_proxy ~failure
   failure = Exchange_connect_failed && allows_system_proxy_fallback
   && not redirect_observed
 
+(* exchange_code_for_tokens over injectable direct/proxy send
+   seams (server.rs): the one-time code POST is retried through
+   the system proxy only on a connect failure with fallback
+   allowed and no redirect observed; an HTTP response, a
+   timeout, or a transport failure after the POST was sent
+   never replays the code.  The send seam reports the typed
+   failure class reqwest would expose as is_connect/is_timeout;
+   redirect following and its method rewriting stay in the
+   transport, which records redirect_observed. *)
+let exchange_code_for_tokens_with_send ~send ~proxy_send
+    ~allows_system_proxy_fallback ~redirect_observed ~issuer ~client_id
+    ~redirect_uri ~pkce ~code =
+  let endpoint = A.token_endpoint_of_issuer issuer in
+  let form = A.token_exchange_form ~client_id ~redirect_uri ~pkce ~code in
+  let attempt send =
+    match
+      send
+        {
+          T.meth = "POST";
+          url = endpoint;
+          headers = [ ("content-type", "application/x-www-form-urlencoded") ];
+          body = Some form;
+        }
+    with
+    | Error (failure, msg) -> Error (failure, Transport_error msg)
+    | Ok resp ->
+        if resp.T.status >= 200 && resp.T.status < 300 then
+          match parse_exchanged_tokens resp.T.body with
+          | Ok tokens -> Ok tokens
+          | Error err -> Error (Exchange_invalid_response, err)
+        else
+          Error
+            ( Exchange_rejected,
+              Rejected { status = resp.T.status; body = resp.T.body } )
+  in
+  match attempt send with
+  | Ok tokens -> Ok tokens
+  | Error (failure, err) ->
+      if
+        code_exchange_should_retry_with_system_proxy ~failure
+          ~allows_system_proxy_fallback
+          ~redirect_observed:!redirect_observed
+      then
+        match attempt proxy_send with
+        | Ok tokens -> Ok tokens
+        | Error (_, err) -> Error err
+      else Error err
+
 (* urlencoding::encode: unreserved [A-Za-z0-9-_.~] literal,
    everything else %XX (space is %20, not '+'). Distinct from
    the form/query_pairs encoding in U.encode_query. *)

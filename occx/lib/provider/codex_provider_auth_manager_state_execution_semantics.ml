@@ -854,6 +854,118 @@ let account_oauth_grant manager =
             | _ -> None)
     | _ -> Ok None
 
+(* ---------- account grant lease (account_grant.rs) ---------- *)
+
+type account_oauth_grant = {
+  grant_manager : auth_manager;
+  grant_tokens : A.token_data;
+  grant_login_generation : int;
+}
+
+type account_oauth_grant_lease = {
+  lease_grant : account_oauth_grant;
+  lease_released : bool ref;
+}
+
+let grant_owner_is_current grant =
+  (auth_change_state grant.grant_manager).ST.login_generation
+  = grant.grant_login_generation
+  &&
+  match auth_cached grant.grant_manager with
+  | Some (Auth_chatgpt _ as auth) -> (
+      match get_token_data auth with
+      | Ok tokens -> same_account_grant grant.grant_tokens tokens
+      | Error _ -> false)
+  | _ -> false
+
+(* account_oauth_grant inspection: the login generation is
+   captured before the storage read, so a login change during
+   the read can never mint a grant for the new login. *)
+let account_oauth_grant_handle manager =
+  let login_generation = (auth_change_state manager).ST.login_generation in
+  match account_oauth_grant manager with
+  | Error e -> Error e
+  | Ok None -> Ok None
+  | Ok (Some tokens) ->
+      let grant =
+        {
+          grant_manager = manager;
+          grant_tokens = tokens;
+          grant_login_generation = login_generation;
+        }
+      in
+      if grant_owner_is_current grant then Ok (Some grant) else Ok None
+
+(* lease_account_oauth_grant: refresh exclusion lasts only
+   through the IdP exchange; login and logout stay available
+   and invalidate the grant independently of the lease.  The
+   synchronous form holds the refresh mutex, so a refresh on
+   another thread waits until release. *)
+let lease_account_oauth_grant manager =
+  Mutex.lock manager.mgr_refresh_mutex;
+  match account_oauth_grant_handle manager with
+  | Ok (Some grant) ->
+      Ok (Some { lease_grant = grant; lease_released = ref false })
+  | Ok None ->
+      Mutex.unlock manager.mgr_refresh_mutex;
+      Ok None
+  | Error e ->
+      Mutex.unlock manager.mgr_refresh_mutex;
+      Error e
+
+let lease_tokens lease = lease.lease_grant.grant_tokens
+let grant_tokens grant = grant.grant_tokens
+
+let lease_release lease =
+  if not !(lease.lease_released) then begin
+    lease.lease_released := true;
+    Mutex.unlock lease.lease_grant.grant_manager.mgr_refresh_mutex
+  end;
+  lease.lease_grant
+
+let grant_same_credential a b =
+  a.grant_login_generation = b.grant_login_generation
+  && M.account_oauth_grant_revision a.grant_tokens
+     = M.account_oauth_grant_revision b.grant_tokens
+
+(* current_tokens: a storage failure is an error, never proof
+   the saved grant is still valid; restoring identical
+   credentials after a login change cannot revive the grant
+   because the login generation moved. *)
+let grant_current_tokens grant =
+  if not (grant_owner_is_current grant) then Ok None
+  else
+    match read_persisted_account_tokens grant.grant_manager with
+    | Error e -> Error e
+    | Ok stored ->
+        Ok
+          (match stored with
+          | Some tokens
+            when grant_owner_is_current grant
+                 && M.account_oauth_grant_revision grant.grant_tokens
+                    = M.account_oauth_grant_revision tokens ->
+              Some tokens
+          | _ -> None)
+
+(* AuthOwner::chatgpt_preference_key: bound to user+workspace,
+   survives a same-owner refresh or legacy metadata drop,
+   never minted for a stale owner or empty identity. *)
+let auth_owner_chatgpt_preference_key owner =
+  let manager = owner.owner_manager in
+  if not (auth_owner_is_current owner) then None
+  else
+    match auth_cached manager with
+    | Some auth when is_chatgpt_auth auth -> (
+        match (get_chatgpt_user_id auth, get_account_id auth) with
+        | Some user, Some workspace
+          when U.trim user <> "" && U.trim workspace <> "" ->
+            Some
+              (M.chatgpt_preference_key_digest
+                 ~api_auth_mode:(A.auth_mode_to_string (api_auth_mode auth))
+                 ~user ~workspace)
+        | _ -> None)
+    | _ -> None
+
 (* constructors *)
 let manager_new ~hydration ~send ?(getenv = Sys.getenv_opt) config
     ~enable_codex_api_key_env =
@@ -964,6 +1076,65 @@ let manager_external_bearer_with_runtime ~hydration ~send ~config ~env runtime =
   in
   manager.mgr_network_policy := runtime.runtime_network_policy;
   manager
+
+(* ---------- workspace switching / saved-account bridge ----------
+   The workspace execution本体 carries its own host record;
+   the manager hands it the live cached snapshot, the shared
+   committed storage (and its saved-account policy), the
+   effective workspace allowlist, the external-auth presence
+   and the auth()/reload() hooks, so a switch publishes
+   through set_cached_auth exactly like upstream. *)
+
+module WS = Codex_provider_login_workspace_execution_semantics
+
+let workspace_host manager =
+  let host =
+    WS.manager_create ~send:manager.mgr_send
+      ?chatgpt_base_url:manager.mgr_chatgpt_base_url ()
+  in
+  host.WS.cached_auth :=
+    (match auth_cached manager with
+    | Some (Auth_chatgpt { chatgpt_state; chatgpt_storage }) ->
+        Some
+          (WS.Chatgpt
+             {
+               WS.storage = chatgpt_storage;
+               current = chatgpt_state.state_auth;
+             })
+    | Some auth -> (
+        match get_current_auth_json auth with
+        | Some json -> Some (WS.Other_auth json)
+        | None -> None)
+    | None -> None);
+  host.WS.external_auth := has_external_auth manager;
+  host.WS.allowed_workspaces := manager_effective_workspaces manager;
+  host.WS.auth_hook := (fun () -> ignore (manager_auth manager));
+  host.WS.reload_hook := (fun () -> ignore (reload manager));
+  host
+
+let manager_managed_account_session_id manager =
+  WS.managed_account_session_id
+    (match !((workspace_host manager).WS.cached_auth) with
+    | Some auth -> auth
+    | None -> WS.Other_auth A.empty_auth)
+
+let manager_switch_workspace manager session_id workspace_id =
+  WS.switch_workspace (workspace_host manager) session_id workspace_id
+
+let manager_rollback_workspace_switch manager switched =
+  WS.rollback_workspace_switch (workspace_host manager) switched
+
+let manager_workspace_login manager session_id workspace_id connection =
+  match !((workspace_host manager).WS.cached_auth) with
+  | Some auth -> WS.workspace_login_of_auth auth session_id workspace_id connection
+  | None -> Error (other_error "Workspace sign-in requires a managed login")
+
+let manager_saved_document manager =
+  WS.saved_document (workspace_host manager)
+
+let manager_add_account_login manager =
+  WS.add_account_login (workspace_host manager)
+    (fun ~access_token:_ ~workspace:_ -> Ok [])
 
 (* ---------- saved accounts (single-login gate) ---------- *)
 

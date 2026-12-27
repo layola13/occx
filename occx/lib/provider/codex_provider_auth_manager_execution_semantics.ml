@@ -1683,6 +1683,68 @@ let same_login_for_persistence (expected : A.token_data)
      && stored.refresh_token <> ""
      && stored.refresh_token = expected.refresh_token)
 
+(* persist_managed_chatgpt_agent_identity_record: identity
+   metadata may only land on the login that registered it; a
+   workspace switch or account change in between fails closed
+   instead of attaching the record to the new account, and
+   publishing credentials stays the manager's job (the cached
+   snapshot only gains the identity field). *)
+let persist_managed_chatgpt_agent_identity_record auth record =
+  match auth with
+  | Auth_chatgpt { chatgpt_state; chatgpt_storage } ->
+      ST.with_lock_for_write chatgpt_storage.ST.cs_inner (fun () ->
+          match ST.committed_load chatgpt_storage with
+          | Error e -> Error e
+          | Ok stored -> (
+              let previous_tokens =
+                match !(chatgpt_state.state_auth) with
+                | Some json -> json.A.tokens
+                | None -> None
+              in
+              let stored_tokens =
+                match stored with
+                | Some json -> json.A.tokens
+                | None -> None
+              in
+              match previous_tokens with
+              | Some previous
+                when not
+                       (match stored_tokens with
+                       | Some current ->
+                           same_login_for_persistence previous current
+                       | None -> false) ->
+                  Error
+                    (other_error
+                       "Account changed during agent identity registration.")
+              | _ -> (
+                  match stored with
+                  | None -> Error (other_error "auth data is not available")
+                  | Some stored ->
+                      let updated =
+                        {
+                          stored with
+                          A.agent_identity =
+                            Some (M.agent_identity_record_to_json record);
+                        }
+                      in
+                      (match
+                         ST.committed_compare_and_save chatgpt_storage stored
+                           updated
+                       with
+                      | Error e -> Error e
+                      | Ok () ->
+                          (match !(chatgpt_state.state_auth) with
+                          | Some cached ->
+                              chatgpt_state.state_auth :=
+                                Some
+                                  {
+                                    cached with
+                                    A.agent_identity = updated.A.agent_identity;
+                                  }
+                          | None -> ());
+                          Ok ()))))
+  | _ -> Ok ()
+
 type refresh_response = {
   rr_id_token : string option;
   rr_access_token : string option;
@@ -1740,9 +1802,18 @@ let persist_tokens storage expected provenance response =
 let request_chatgpt_token_refresh ~send ~refresh_token ~endpoint ~client_id
     ~reason =
   let decode body =
+    (* RefreshResponse is a serde struct: a non-object body or a
+       duplicated known field fails the whole response instead
+       of merging as an empty rotation *)
     match J.of_string body with
     | Error _ -> Error `Invalid
-    | Ok j ->
+    | Ok (J.Obj fields)
+      when List.exists
+             (fun name ->
+               List.length (List.filter (fun (k, _) -> k = name) fields) > 1)
+             [ "id_token"; "access_token"; "refresh_token" ] ->
+        Error `Invalid
+    | Ok (J.Obj _ as j) ->
         let opt_string name =
           match J.get name j with
           | None | Some J.Null -> Ok None
@@ -1762,6 +1833,7 @@ let request_chatgpt_token_refresh ~send ~refresh_token ~endpoint ~client_id
                 rr_refresh_token = refresh_token;
               }
         | _ -> Error `Invalid)
+    | Ok _ -> Error `Invalid
   in
   match
     LF.oauth_refresh ~send
@@ -1785,7 +1857,14 @@ let refresh_saved_oauth ~send ?getenv (tokens : A.token_data) reason =
   let client_id =
     match tokens.oauth_provenance with
     | Some p -> p.client_id
-    | None -> A.oauth_client_id ()
+    | None -> (
+        (* the client-id override rides the injected environment,
+           like the endpoint override above; reading the process
+           environment here would refresh against a staging
+           endpoint with the production client id *)
+        match getenv with
+        | Some getenv -> A.oauth_client_id ~getenv ()
+        | None -> A.oauth_client_id ())
   in
   match
     request_chatgpt_token_refresh ~send ~refresh_token:tokens.refresh_token
@@ -1808,24 +1887,28 @@ let proactive_refresh_reason auth =
       match !(chatgpt_state.state_auth) with
       | None -> None
       | Some json -> (
-          let expiry_reason =
+          (* a parseable expiry decides alone: a fresh access
+             token never falls through to the scheduled arm,
+             however stale last_refresh is *)
+          let expiry_decision =
             match json.tokens with
             | Some tokens -> (
                 match A.parse_jwt_expiration tokens.access_token with
                 | Ok (Some expires_at) ->
-                    if
-                      Int64.to_float expires_at
-                      <= Unix.gettimeofday ()
-                         +. float_of_int
-                              (A.chatgpt_access_token_refresh_window_minutes
-                              * 60)
-                    then Some A.Refresh_proactive_expiry
-                    else None
+                    Some
+                      (if
+                         Int64.to_float expires_at
+                         <= Unix.gettimeofday ()
+                            +. float_of_int
+                                 (A.chatgpt_access_token_refresh_window_minutes
+                                 * 60)
+                       then Some A.Refresh_proactive_expiry
+                       else None)
                 | _ -> None)
             | None -> None
           in
-          match expiry_reason with
-          | Some _ as reason -> reason
+          match expiry_decision with
+          | Some reason -> reason
           | None -> (
               match json.last_refresh with
               | Some last_refresh

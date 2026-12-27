@@ -2202,3 +2202,102 @@ Selftest: dune build -j 2 green; full provider selftest
 766 ok checks, all self-checks passed, including the new
 unit surface round twenty-three registry check; no previously
 passing check flipped.
+
+## Round twenty-four expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 1,004 -> 1,040 (+36 new
+cases pinned in
+codex_provider_login_refresh_workspace_unit_surface.ml,
+registry_count 36, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 214, same
+exclusion classes as round twenty-three. No cross-track sums.
+
+Cluster: the login refresh/workspace remainder
+(tests/suite/auth_refresh.rs 22,
+auth/manager/workspace_switching_tests.rs 11,
+tests/suite/login_proxy_fallback.rs 3). Lion four-class
+split: pure semantic 5 (refresh-window and fresh-token
+decisions, recovery eligibility, one-time-code retry
+decisions), mock IO 31 (capturing send seam in the wiremock
+role, temp homes, injected env, scripted token and
+workspace-exchange handlers, a refresh thread excluded by the
+account-grant lease), blocked 0, implementation detail 4 arms
+(system-proxy route selection pinned at the send seam, lease
+wake pinned by refresh-thread completion, redirect method
+rewriting pinned at the transport seam, child-process env
+isolation pinned through injected getenv).
+
+True-difference roots found and fixed in production
+(fail-open first: credential persistence, one-time-code
+replay, stale-grant revival):
+
+- R86 a fresh access token still refreshed on schedule:
+  proactive_refresh_reason fell through to the scheduled arm
+  whenever the expiry was outside the refresh window, so a
+  token with a parseable future expiry and a stale
+  last_refresh rotated anyway. A parseable expiry now decides
+  alone, matching upstream.
+- R87 a non-object refresh response merged as an empty
+  rotation: the refresh decode accepted any JSON value and
+  treated missing fields as absent, so a bare-string body
+  persisted a last_refresh bump and reported success. The
+  decode now requires a serde-struct object and rejects
+  duplicated known fields.
+- R88 refresh ignored the injected client-id override: the
+  endpoint override rode the injected environment but the
+  client id read the process environment, so a staging
+  refresh went out with the production client id. Both now
+  ride the injected getenv; recorded provenance still wins.
+- R89 the account-grant lease did not exist: inspection,
+  lease exclusion of refresh, same-credential revision
+  comparison, current-tokens recheck (login generation plus
+  stored revision, storage failure is an error), and the
+  owner preference key are now production behavior, so a
+  rotated, replaced, legacy-dropped, or logged-out grant
+  never revives and logout completes under a held lease.
+- R90 workspace switching was not wired to the manager: the
+  execution本体 carried a disconnected host record, so a
+  switch never published through set_cached_auth (owner
+  generation, saved-account policy clearing, external-auth
+  invalidation of a pending add were unobservable). The
+  manager now hands the本体 its live snapshot, shared
+  committed storage and policy, effective workspace
+  allowlist, external-auth presence, and auth/reload hooks;
+  persist_managed_chatgpt_agent_identity_record fails closed
+  when the account changed during registration instead of
+  attaching the record to the switched workspace.
+- R91 the one-time-code system-proxy fallback was a decision
+  without wiring: exchange_code_for_tokens_with_send now
+  retries through the proxy seam only on a connect failure
+  with fallback allowed and no redirect observed; an HTTP
+  response, a timeout, or a transport failure after the POST
+  was sent never replays the code (extra probe: the connect
+  arm retries exactly once, and never without fallback).
+
+Negative probes permanent in the same checks: a permanent
+refresh failure is never retried (401 reused, 400 reused,
+400 invalid_grant with a credential overlapping the error
+code), other 400 failures are not cached, credentials survive
+refresh and storage failures without the refresh token
+reaching the error, a stale grant never revives after a
+login change or logout (extra: grant storage failure is an
+error, not a valid grant), a workspace exchange for another
+user or workspace never persists, a logged-out session is
+never restored by a switch, an agent-identity record never
+lands on a switched account, external tokens invalidate a
+pending add, and a one-time code is never replayed after an
+HTTP response or a sent POST. Wiring: every probe drives
+production entries (manager_auth, refresh_token,
+refresh_token_from_authority, unauthorized_recovery,
+lease_account_oauth_grant, account_oauth_grant_handle,
+grant_current_tokens, manager_switch_workspace,
+manager_rollback_workspace_switch, manager_workspace_login,
+manager_add_account_login, commit_external_auth,
+persist_managed_chatgpt_agent_identity_record,
+exchange_code_for_tokens_with_send), not local models.
+Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+767 ok checks, all self-checks passed, including the new
+unit surface round twenty-four registry check; no previously
+passing check flipped.
