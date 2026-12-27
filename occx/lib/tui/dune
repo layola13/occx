@@ -704,7 +704,10 @@
   codex_unit_test_history_transcript_aux_checks
   codex_analytics_sidebar_dots_state
   codex_unit_test_analytics_sidebar_dots_census
-  codex_unit_test_analytics_sidebar_dots_checks))
+  codex_unit_test_analytics_sidebar_dots_checks
+  codex_app_recap_title_tips_state
+  codex_unit_test_app_recap_title_tips_census
+  codex_unit_test_app_recap_title_tips_checks))
 
 (executable
  (name codex_tui_selftest)

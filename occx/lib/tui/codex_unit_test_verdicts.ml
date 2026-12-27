@@ -2645,3 +2645,80 @@ let support_integration_registry_pin =
   && support_integration_net_registered = 527
   && registered_total_after_support_integration = 2_605
   && residual_after_support_integration = 4_802
+
+(* ---- tui support round 2 A-line: app recap/title/tips
+   (config line supporting tui, 2026-12-27) ----
+   Census chunk = recap_tests 45 + recap_generation 8 +
+   thread_title_tests 23 + turn_tips_tests 5 = 81,
+   classified in
+   codex_unit_test_app_recap_title_tips_census: pure
+   semantic 35, mock IO 27 (timer/channel/app-server
+   harness), snapshot golden 19, platform blocked 0
+   (windows cwd arm is a data branch on this host).
+   Name-by-name check against all prior censuses and
+   this registry: none of the 81 was already mapped, so
+   gross = net new = 81.  Dual caliber: A+B semantic
+   pins 62 and D snapshot entries 19 reported
+   separately, never mixed; snapshot golden format
+   stays frozen, state/wording pinned.  Census alone
+   does not reduce the residual.  Executable pins: 81
+   in codex_unit_test_app_recap_title_tips_checks,
+   fail-open first: opt-out/cloud/stale/obsolete recap
+   work discarded without clearing a newer owner,
+   temporary structured threads reject tool/input
+   requests with -32000, malformed/extra-field/oversized
+   generated metadata rejected, manual rename beats
+   automatic title, private realtime text never enters
+   a title prompt, duplicate/failed turns never spend
+   tip exposure.  Registered executable 2,605 -> 2,686
+   (mapped 81, blocked 0), residual 4,802 -> 4,721; no
+   cross-track sums.  New production state machine
+   codex_app_recap_title_tips_state.  Registered
+   unwired gap: the live app loop does not yet call
+   this state machine for recap scheduling/generation,
+   automatic/manual thread-title generation, or turn
+   tips (no prior executable surface for these
+   decisions was found in occx/lib/tui, so no true
+   difference in reused production code this round;
+   assertions not weakened).  ococ overlap registered
+   only. *)
+
+let app_recap_title_tips_clusters =
+  [ { upstream_file = "src/app/recap_tests.rs";
+      upstream_tests = 45; verdict = Consistent;
+      occx_check = "unit app recap title tips";
+      note = "bounded history; stale discarded" };
+    { upstream_file = "src/app/tests/recap_generation_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit app recap title tips";
+      note = "cloud/opt-out idle; temp thread rejects" };
+    { upstream_file = "src/app/thread_title_tests.rs";
+      upstream_tests = 23; verdict = Consistent;
+      occx_check = "unit app recap title tips";
+      note = "manual wins; private text excluded" };
+    { upstream_file = "src/app/turn_tips_tests.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit app recap title tips";
+      note = "exposure cadence; hidden spends nothing" } ]
+
+let app_recap_title_tips_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_recap_title_tips_clusters
+
+let app_recap_title_tips_blocked_tests = 0
+
+let registered_total_after_app_recap_title_tips =
+  registered_total_after_support_integration
+  + app_recap_title_tips_mapped_tests
+  - app_recap_title_tips_blocked_tests
+
+let residual_after_app_recap_title_tips =
+  upstream_denominator
+  - registered_total_after_app_recap_title_tips
+
+let app_recap_title_tips_registry_pin =
+  app_recap_title_tips_mapped_tests = 81
+  && List.length app_recap_title_tips_clusters = 4
+  && app_recap_title_tips_blocked_tests = 0
+  && registered_total_after_app_recap_title_tips = 2_686
+  && residual_after_app_recap_title_tips = 4_721

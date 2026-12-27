@@ -11041,3 +11041,53 @@ Central verification: dune build -j 2 (separate build
 dir, TMPDIR in workspace) of occx/bin/main.exe plus
 tui/provider/appserver selftests; counts in the
 integration commit message.  Not pushed.
+
+### Unit-test surface tui support round 2 A-line: app recap/title/tips (2026-12-27)
+
+Config line supporting tui. Census chunk
+codex_unit_test_app_recap_title_tips_census: recap_tests
+45 + tests/recap_generation_tests 8 + thread_title_tests
+23 + turn_tips_tests 5 = 81 of 7,407, checked name by
+name against every prior codex_unit_test_*census*.ml and
+the verdicts registry first; none was already mapped, so
+gross = net new = 81 (earlier recap/title scenario
+transcriptions in checks modules were never
+census-registered and do not count). Lion four-way:
+pure semantic A 35, mock IO B 27, snapshot golden D 19,
+platform blocked C 0 (the windows remote-cwd arm is a
+data branch simulated on this host, nothing
+skip-counted). Dual caliber: A+B semantic pins 62 and D
+snapshot entries 19 reported separately, never mixed;
+snapshot entries pinned on state/wording only, golden
+format frozen, not fake-cleared. Census alone does not
+reduce the residual.
+
+Executable semantic pins this round: 81 in
+codex_unit_test_app_recap_title_tips_checks against new
+production state machine codex_app_recap_title_tips_state,
+fail-open first: opt-out/cloud/stale/obsolete recap work
+discarded without clearing a newer owner, temporary
+structured threads reject tool/input requests (-32000)
+and disable memories/remote MCP with read-only sandbox,
+malformed/extra-field/oversized generated recap/title
+metadata rejected, manual rename beats automatic title
+and cancels pending generation, private realtime text
+never enters a title prompt, duplicate/failed/interrupted
+turns never spend turn-tip exposure, hidden tip
+candidates spend nothing. Registered executable
+2,605 -> 2,686 (mapped 81, blocked 0), residual
+4,802 -> 4,721; no cross-track sums.
+
+Registered unwired gap: the live app loop does not yet
+call this state machine for recap scheduling/generation,
+thread-title generation, or turn tips; no prior
+executable surface for these decisions was found, so no
+true difference in reused production code this round and
+no assertion was weakened. Journey criteria: empty/error
+states via empty-history, cloud-unavailable, opt-out and
+failure-retry pins; overlay gate via modal/queued/read-only
+tip suppression pins. ococ overlap registered only; no
+replacement. Only occx/lib/tui/ files changed; not pushed.
+selftest 3300 checks ok (81 pins + census + verdicts
+registry; dune build -j 2, separate build dir,
+TMPDIR=~/workspace/.tmp-cache/s2-a).

@@ -5462,4 +5462,12 @@ let () =
     .analytics_sidebar_dots_registry_pin;
   check "unit test verdicts support integration registry"
     Codex_unit_test_verdicts.support_integration_registry_pin;
+  check "unit app recap title tips census registry"
+    Codex_unit_test_app_recap_title_tips_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app recap title tips " ^ name) ok)
+    Codex_unit_test_app_recap_title_tips_checks.all_pins;
+  check "unit test verdicts app recap title tips registry"
+    Codex_unit_test_verdicts.app_recap_title_tips_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
