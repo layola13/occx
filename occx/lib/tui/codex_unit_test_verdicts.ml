@@ -6093,3 +6093,64 @@ let app_thread_session_lifecycle_registry_pin =
   && registered_total_after_app_thread_session_lifecycle
      = 6_030
   && residual_after_app_thread_session_lifecycle = 1_377
+(* Round 9 line D: history/transcript/markdown/diff
+   rendering remainder, 85 gross = 85 net new on the
+   round-8 integrated base (registered 5,945, residual
+   1,462): markdown_render_tests 37 + insert_history 33
+   + thread_transcript/other_items 3 + transcript_view
+   12.  Lion four-way: A39 B30 D16 C0; dual caliber
+   A+B 69 versus D 16, never mixed.  Pin/live dual
+   count: 85 pins, live-wired 0, wiring debt 85.
+   Standalone registered 6,030, residual 1,377;
+   parallel round-9 lines must not sum standalone. *)
+let history_markdown_transcript_render_clusters =
+  [ { upstream_file = "src/markdown_render_tests.rs";
+      upstream_tests = 37; verdict = Consistent;
+      occx_check = "unit history markdown transcript render";
+      note = "list/code/html/table layout; links retained" };
+    { upstream_file = "src/insert_history.rs";
+      upstream_tests = 33; verdict = Consistent;
+      occx_check = "unit history markdown transcript render";
+      note = "wrap policies; untrusted controls never emitted" };
+    { upstream_file = "src/thread_transcript/other_items_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit history markdown transcript render";
+      note = "patch outcome and notice projection wording" };
+    { upstream_file = "src/transcript_view_tests.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit history markdown transcript render";
+      note = "separators, paging, disclosure, indicators" } ]
+
+let history_markdown_transcript_render_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    history_markdown_transcript_render_clusters
+
+let history_markdown_transcript_render_blocked_tests = 0
+let history_markdown_transcript_render_semantic_pins = 39 + 30
+let history_markdown_transcript_render_snapshot_frozen = 16
+let history_markdown_transcript_render_live_wired = 0
+let history_markdown_transcript_render_wiring_debt = 85
+
+let registered_total_after_history_markdown_transcript_render =
+  registered_total_after_support_round_eight
+  + history_markdown_transcript_render_mapped_tests
+  - history_markdown_transcript_render_blocked_tests
+
+let residual_after_history_markdown_transcript_render =
+  upstream_denominator
+  - registered_total_after_history_markdown_transcript_render
+
+let history_markdown_transcript_render_registry_pin =
+  history_markdown_transcript_render_mapped_tests = 85
+  && List.length history_markdown_transcript_render_clusters = 4
+  && history_markdown_transcript_render_blocked_tests = 0
+  && history_markdown_transcript_render_semantic_pins = 69
+  && history_markdown_transcript_render_snapshot_frozen = 16
+  && history_markdown_transcript_render_semantic_pins
+     + history_markdown_transcript_render_snapshot_frozen
+     = history_markdown_transcript_render_mapped_tests
+  && history_markdown_transcript_render_live_wired = 0
+  && history_markdown_transcript_render_wiring_debt = 85
+  && registered_total_after_history_markdown_transcript_render
+     = 6_030
+  && residual_after_history_markdown_transcript_render = 1_377

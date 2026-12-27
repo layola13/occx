@@ -34,6 +34,10 @@ type block =
   | Code_block of string option * string list (* lang, lines *)
   | Bullet_list of (int * string) list (* depth, text *)
   | Ordered_list of (int * string) list (* number, text *)
+  | List_items of (int * string * string) list
+      (* level, marker, text: mixed nested lists, level
+         from the indent stack (markdown_render list
+         nesting); marker is bullet or "N." *)
   | Blockquote of string list
   | Horizontal_rule
   | Table of
@@ -336,6 +340,22 @@ let rewrite_inline_visualizations text =
     in
     String.concat "\n" (List.rev out)
 
+let leading_spaces line =
+  let rec go i =
+    if i < String.length line && line.[i] = ' ' then go (i + 1) else i
+  in
+  go 0
+
+(* One list item line: (indent, marker, text). *)
+let list_item_line line =
+  let indent = leading_spaces line in
+  match bullet_item line with
+  | Some (_, t) -> Some (indent, "\xe2\x80\xa2", t)
+  | None -> (
+      match ordered_item line with
+      | Some (num, t) -> Some (indent, Printf.sprintf "%d." num, t)
+      | None -> None)
+
 let parse_blocks text =
   let text = rewrite_inline_visualizations text in
   let lines = String.split_on_char '\n' text in
@@ -372,26 +392,33 @@ let parse_blocks text =
                   in
                   let qs, rest' = collect [] (line :: rest) in
                   go (Blockquote qs :: acc) rest'
-                else if bullet_item line <> None then
-                  let rec collect items = function
+                else if list_item_line line <> None then
+                  (* Mixed nested lists: level from the
+                     indent stack, so ordered-in-bullet and
+                     bullet-in-ordered keep their depth. *)
+                  let rec collect stack items = function
                     | l :: r -> (
-                        match bullet_item l with
-                        | Some it -> collect (it :: items) r
+                        match list_item_line l with
+                        | Some (indent, marker, t) ->
+                            let rec pop = function
+                              | top :: tl when top > indent -> pop tl
+                              | st -> st
+                            in
+                            let stack = pop stack in
+                            let stack, level =
+                              match stack with
+                              | top :: _ when top = indent ->
+                                  (stack, List.length stack - 1)
+                              | _ ->
+                                  (indent :: stack, List.length stack)
+                            in
+                            collect stack
+                              ((level, marker, t) :: items) r
                         | None -> (List.rev items, l :: r))
                     | [] -> (List.rev items, [])
                   in
-                  let items, rest' = collect [] (line :: rest) in
-                  go (Bullet_list items :: acc) rest'
-                else if ordered_item line <> None then
-                  let rec collect items = function
-                    | l :: r -> (
-                        match ordered_item l with
-                        | Some it -> collect (it :: items) r
-                        | None -> (List.rev items, l :: r))
-                    | [] -> (List.rev items, [])
-                  in
-                  let items, rest' = collect [] (line :: rest) in
-                  go (Ordered_list items :: acc) rest'
+                  let items, rest' = collect [] [] (line :: rest) in
+                  go (List_items items :: acc) rest'
                 else
                   match rest with
                   | sep :: rest2
@@ -429,11 +456,11 @@ let parse_blocks text =
                                && fence_info l = None
                                && bullet_item l = None
                                && ordered_item l = None && not (is_hr l) ->
-                            collect (trim l :: parts) r
+                            collect (l :: parts) r
                         | r -> (List.rev parts, r)
                       in
-                      let parts, rest' = collect [ trim line ] rest in
-                      go (Paragraph (String.concat " " parts) :: acc) rest'))
+                      let parts, rest' = collect [ line ] rest in
+                      go (Paragraph (String.concat "\n" parts) :: acc) rest'))
   in
   go [] lines
 
@@ -705,7 +732,19 @@ let rec render_block ~width = function
                 (add Underlined
                    (bold (fg (Indexed 74) default_style)))
               (prefix ^ t) ] ]
-    | Paragraph t -> wrap_spans ~width "" (parse_inline t)
+    | Paragraph t ->
+        (* Soft breaks render as new lines; a continuation
+           line keeps its source indent (list continuation
+           paragraphs, verbatim HTML block lines). *)
+        String.split_on_char '\n' t
+        |> List.concat_map (fun line ->
+               let indent = leading_spaces line in
+               let body = trim line in
+               if body = "" then [ [] ]
+               else
+                 wrap_spans ~width
+                   (String.make indent ' ')
+                   (parse_inline body))
     | Code_block (lang, body) ->
         (match lang with
          | Some ("bash" | "sh" | "shell" | "zsh") ->
@@ -715,6 +754,39 @@ let rec render_block ~width = function
                (fun l ->
                  [ span ~style:(dim default_style) l ])
                body)
+    | List_items items ->
+        let rendered =
+          List.map
+            (fun (level, marker, t) ->
+              let marker_text, t =
+                if marker = "\xe2\x80\xa2"
+                   && (starts_with t "[x] " || starts_with t "[X] ")
+                then
+                  ( "\xe2\x98\x91",
+                    String.sub t 4 (String.length t - 4) )
+                else if marker = "\xe2\x80\xa2" && starts_with t "[ ] "
+                then
+                  ( "\xe2\x98\x90",
+                    String.sub t 4 (String.length t - 4) )
+                else (marker, t)
+              in
+              let indent = String.make (level * 4) ' ' in
+              let prefix = indent ^ marker_text ^ " " in
+              wrap_spans ~width prefix (parse_inline t))
+            items
+        in
+        (* A wrapped item is separated from its next
+           sibling by a blank row; simple items stay
+           compact. *)
+        let rec join = function
+          | [] -> []
+          | [ rows ] -> rows
+          | rows :: rest ->
+              rows
+              @ (if List.length rows > 1 then [ [] ] else [])
+              @ join rest
+        in
+        join rendered
     | Bullet_list items ->
         List.concat_map
           (fun (depth, t) ->
@@ -782,7 +854,21 @@ let rec render_block ~width = function
         let cols = List.length header in
         let cell row i =
           match List.nth_opt row i with
-          | Some c -> inline_plain c
+          | Some c ->
+              (* escaped pipe renders as a literal pipe;
+                 split_table_row keeps it escaped for the
+                 table_detect layer *)
+              let plain = inline_plain c in
+              let b = Buffer.create (String.length plain) in
+              let rec un j =
+                if j < String.length plain then
+                  if plain.[j] = '\\' && j + 1 < String.length plain
+                     && plain.[j + 1] = '|'
+                  then begin Buffer.add_char b '|'; un (j + 2) end
+                  else begin Buffer.add_char b plain.[j]; un (j + 1) end
+              in
+              un 0;
+              Buffer.contents b
           | None -> ""
         in
         let tokens text =
@@ -1078,7 +1164,22 @@ let rec render_block ~width = function
                 |> List.concat))
 
 let render ?(width = 80) text =
-  parse_blocks text |> List.concat_map (render_block ~width)
+  let blocks = parse_blocks text in
+  (* No trailing blank rows; a blank between two simple
+     list blocks does not separate compact items. *)
+  let rec trim_trailing = function
+    | [] -> []
+    | [ Blank ] -> []
+    | b :: rest -> b :: trim_trailing rest
+  in
+  let rec compact = function
+    | List_items _ as a :: Blank :: (List_items _ as b) :: rest ->
+        compact (a :: b :: rest)
+    | b :: rest -> b :: compact rest
+    | [] -> []
+  in
+  blocks |> trim_trailing |> compact
+  |> List.concat_map (render_block ~width)
 
 let render_plain ?width text = lines_text (render ?width text)
 

@@ -13421,3 +13421,42 @@ leaves file and memory unchanged. Assertions not
 weakened. ococ overlap registered only; no
 replacement. Only occx/lib/tui/ files changed; not
 pushed.
+
+### Unit-test surface tui support round 9 line D (2026-12-27)
+
+History-cell/transcript/markdown/diff rendering
+remainder cluster on the round-8 integrated base
+(registered 5,945, residual 1,462 of 7,407):
+markdown_render_tests 37 + insert_history 33 +
+thread_transcript/other_items 3 + transcript_view 12
+= 85 gross, all net new, checked name by name against
+every prior census, checks module, the verdicts
+registry and this file; blocked 0.  Lion four-way:
+A pure semantic 39, B mock IO 30 (vt100 terminal/
+palette/config harness), D snapshot golden 16 (format
+frozen, state/wording pinned, never auto-accepted),
+C platform blocked 0 (skip count visible: 0).  Dual
+caliber, never mixed: A+B semantic pins 69 versus D
+snapshot entries 16; 69 + 16 = 85 net.  Pin/live dual
+count: 85 executable pins, live-wired 0, wiring debt
+85 (live terminal/markdown/transcript loops do not
+yet delegate to the new state module; registered, not
+fake-wired).  Registered 5,945 -> 6,030, residual
+1,462 -> 1,377 standalone; parallel round-9 lines
+must not sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_history_markdown_transcript_render_checks
+over new production state
+codex_history_markdown_transcript_render_state plus
+the live Codex_markdown renderer.  Fail-open first:
+untrusted control bytes in history text are stripped
+and never emitted (screen-clear/clipboard OSC payload
+cannot reach the terminal), link destinations carrying
+controls are dropped to plain text, unfinished or
+rejected patches keep their outcome wording instead of
+rendering as completed diffs, hidden transcript entries
+add no separator, unbound page keys are not consumed.
+Assertions not weakened.  ococ overlap registered
+only; no replacement.  Only occx/lib/tui/ files
+changed; not pushed.

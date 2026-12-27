@@ -839,7 +839,10 @@
   codex_unit_test_chatwidget_status_usage_checks
   codex_app_thread_session_lifecycle_state
   codex_unit_test_app_thread_session_lifecycle_census
-  codex_unit_test_app_thread_session_lifecycle_checks))
+  codex_unit_test_app_thread_session_lifecycle_checks
+  codex_history_markdown_transcript_render_state
+  codex_unit_test_history_markdown_transcript_render_census
+  codex_unit_test_history_markdown_transcript_render_checks))
 
 (executable
  (name codex_tui_selftest)

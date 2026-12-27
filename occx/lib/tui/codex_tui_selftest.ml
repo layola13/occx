@@ -1520,7 +1520,7 @@ let () =
   check "markdown task items"
     (Codex_markdown.render_plain ~width:40
        "- [x] done\n- [ ] open\n"
-     = [ "\xe2\x98\x91 done"; "\xe2\x98\x90 open"; "" ]);
+     = [ "\xe2\x98\x91 done"; "\xe2\x98\x90 open" ]); (* no trailing blank: upstream render shape, round 9 D *)
   check "slash no matches gate"
     (Codex_mentions.slash_no_matches "upd"
      && Codex_mentions.slash_no_matches "x"
@@ -1535,7 +1535,7 @@ let () =
     (Codex_markdown.render_plain ~width:60
        "Before.\n\n::codex-inline-vis{file=\"chart.html\"}\n\nAfter.\n"
      = [ "Before."; ""; "Visualization unavailable on this device.";
-         ""; "After."; "" ]
+         ""; "After." ]
      && Codex_markdown.render_plain ~width:60
           "```\n::codex-inline-vis{file=\"chart.html\"}\n```\n"
         |> List.mem "::codex-inline-vis{file=\"chart.html\"}");
@@ -5879,4 +5879,15 @@ let () =
   check "unit test verdicts app thread session lifecycle registry"
     Codex_unit_test_verdicts
     .app_thread_session_lifecycle_registry_pin;
+  check "unit history markdown transcript render census registry"
+    Codex_unit_test_history_markdown_transcript_render_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit history markdown transcript render " ^ name) ok)
+    Codex_unit_test_history_markdown_transcript_render_checks
+    .all_pins;
+  check "unit test verdicts history markdown transcript render registry"
+    Codex_unit_test_verdicts
+    .history_markdown_transcript_render_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
