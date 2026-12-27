@@ -11432,3 +11432,62 @@ occx/lib/tui/ files changed; not pushed.
 selftest 3832 checks ok (3744 baseline + 86 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir).
+
+### Unit-test surface tui support round 3 line D (tools line supporting tui, 2026-12-27)
+
+App thread/session/routing cluster: app_server_event_targets
+7 + app_server_requests 10 + background_requests 9 +
+loaded_threads 1 + pending_interactive_replay 13 +
+session_lifecycle 3 + side 4 + thread_event_buffer 1 +
+thread_events 13 + thread_goal_actions 6 + thread_routing
+3 + thread_session_state 4 + tests/thread_usage 3 +
+tests/resume_shutdown_tests 2 + tests/saved_chat_loading_tests
+6 = 85 of 7,407, classified in
+codex_unit_test_app_thread_session_routing_census: pure
+semantic 63, mock IO 18 (app/server/channel harness mocked,
+request order and outcome assembly pinned), snapshot golden
+4, platform blocked 0 (cfg(windows) cwd arms simulated as
+data on Linux, nothing skip-counted).  Checked by name
+against every prior codex_unit_test_*census*.ml and the
+verdicts file: none of the 85 was census-registered before
+(earlier scenario transcriptions were never
+census-registered), so gross = net new 85.  Dual caliber:
+A+B semantic pins 81 and D snapshot entries 4 reported
+separately, never mixed; snapshot entries pinned on
+state/wording only, golden format stays frozen, not
+fake-cleared.  Census alone does not reduce the residual.
+Executable pins: 85 in
+codex_unit_test_app_thread_session_routing_checks, fail-open
+first: approvals resolve only on their own thread
+(colliding ids, upper-case/dashless wire ids normalized),
+unlocalizable permissions rejected as unsupported, resolved
+prompts never replay on thread switch, turn completion and
+thread close drop pending approvals, oversized and
+replay-irrelevant notifications never evict approvals,
+coalescing never crosses the attachment boundary, private
+voice reasoning never surfaces, stale thread closes never
+exit, usage replies land only in the open status modal.
+Registered executable 3,117 -> 3,202 (mapped 85, blocked
+0), residual 4,290 -> 4,205; no cross-track sums.
+
+New production state machine
+codex_app_thread_session_routing_state (notification
+routing, pending app-server requests, background request
+assembly, loaded subagent tree, thread event store with
+bounded coalescing/rebase, session lifecycle and side
+wording, goal errors, turn permission routing, session
+sync, status-modal usage, resume shutdown, saved-chat
+loading).  Pin-freeze failures root-fixed in production,
+assertions not weakened: record-field ambiguity in
+contains_server_request, delta coalescing across the
+attachment boundary.  Registered unwired gap: the live
+app loop does not yet call this state machine; pins cover
+the decision surfaces, not end-to-end PTY frames.  Journey
+criteria: empty/error states via transient thread-read,
+ephemeral goal, dismissed modal and failed close-read
+pins; overlay gate via open-modal-only usage reply.
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+selftest 3831 checks ok (3744 baseline + 85 pins + census
++ verdicts registry; dune build -j 2, separate build dir,
+isolated worktree).

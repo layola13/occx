@@ -5523,4 +5523,13 @@ let () =
   check "unit test verdicts widgets markdown text registry"
     Codex_unit_test_verdicts
     .widgets_markdown_text_registry_pin;
+  check "unit app thread session routing census registry"
+    Codex_unit_test_app_thread_session_routing_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app thread session routing " ^ name) ok)
+    Codex_unit_test_app_thread_session_routing_checks.all_pins;
+  check "unit test verdicts app thread session routing registry"
+    Codex_unit_test_verdicts
+    .app_thread_session_routing_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

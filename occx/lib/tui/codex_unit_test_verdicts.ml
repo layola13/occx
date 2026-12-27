@@ -3337,3 +3337,115 @@ let widgets_markdown_text_registry_pin =
   && widgets_markdown_text_blocked_tests = 0
   && registered_total_after_widgets_markdown_text = 3_203
   && residual_after_widgets_markdown_text = 4_204
+
+(* ---- tui support round 3 line D: app thread/session/
+   routing (tools line supporting tui, 2026-12-27) ----
+   event targets 7 + app-server requests 10 + background
+   requests 9 + loaded threads 1 + pending interactive
+   replay 13 + session lifecycle 3 + side 4 + thread event
+   buffer 1 + thread events 13 + thread goal actions 6 +
+   thread routing 3 + thread session state 4 + thread
+   usage 3 + resume shutdown 2 + saved chat loading 6 =
+   85, classified in
+   codex_unit_test_app_thread_session_routing_census:
+   pure semantic 63, mock IO 18 (app/server/channel
+   harness mocked), snapshot golden 4, platform blocked 0
+   (cfg(windows) cwd arms simulated as data on Linux).
+   Checked by name against every prior census and this
+   file: none was census-registered before, gross = net
+   new 85.  Dual caliber: A+B semantic pins 81 and D
+   snapshot entries 4 reported separately, never mixed;
+   snapshot golden format stays frozen, state/wording
+   pinned.  Executable pins: 85 in
+   codex_unit_test_app_thread_session_routing_checks,
+   fail-open first: approvals resolve only on their own
+   thread, unlocalizable permissions rejected, resolved
+   prompts never replay, oversized/irrelevant deltas
+   never evict approvals, private voice reasoning never
+   surfaces, stale closes never exit.  Registered
+   executable 3,117 -> 3,202 (mapped 85, blocked 0),
+   residual 4,290 -> 4,205; no cross-track sums.  New
+   production state machine
+   codex_app_thread_session_routing_state; registered
+   unwired gap: live app loop does not yet call it.
+   ococ overlap registered only. *)
+
+let app_thread_session_routing_clusters =
+  [ { upstream_file = "src/app/app_server_event_targets.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "warning global; mcp app-scoped" };
+    { upstream_file = "src/app/app_server_requests.rs";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "own-thread only; unlocalizable rejected" };
+    { upstream_file = "src/app/background_requests.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "server auth snapshot; closed omitted" };
+    { upstream_file = "src/app/loaded_threads.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "subagent tree; unrelated excluded" };
+    { upstream_file = "src/app/pending_interactive_replay.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "resolved never replays" };
+    { upstream_file = "src/app/session_lifecycle.rs + side.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "transient live; side reference-only" };
+    { upstream_file = "src/app/thread_event_buffer_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "adjacent coalesce; budgets bounded" };
+    { upstream_file = "src/app/thread_events.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "rebase preserves; voice private dropped" };
+    { upstream_file = "src/app/thread_goal_actions.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "ephemeral wording; replace confirm" };
+    { upstream_file = "src/app/thread_routing.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "active profile; preserve; legacy" };
+    { upstream_file = "src/app/thread_session_state.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "active only; side untouched" };
+    { upstream_file = "src/app/tests/thread_usage.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "backend auth; open modal only" };
+    { upstream_file = "src/app/tests/resume_shutdown_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "stale close never exits" };
+    { upstream_file = "src/app/tests/saved_chat_loading_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit app thread session routing";
+      note = "docked replay; supersession revokes" } ]
+
+let app_thread_session_routing_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_thread_session_routing_clusters
+
+let app_thread_session_routing_blocked_tests = 0
+
+let registered_total_after_app_thread_session_routing =
+  registered_total_after_support_round_two
+  + app_thread_session_routing_mapped_tests
+  - app_thread_session_routing_blocked_tests
+
+let residual_after_app_thread_session_routing =
+  upstream_denominator
+  - registered_total_after_app_thread_session_routing
+
+let app_thread_session_routing_registry_pin =
+  app_thread_session_routing_mapped_tests = 85
+  && List.length app_thread_session_routing_clusters = 14
+  && app_thread_session_routing_blocked_tests = 0
+  && registered_total_after_app_thread_session_routing = 3_202
+  && residual_after_app_thread_session_routing = 4_205
