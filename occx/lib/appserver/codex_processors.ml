@@ -96,6 +96,8 @@ module Thread_list_cursor_wiring =
   Codex_appserver_unit_thread_list_cursor_value_semantics
 module Git_origin_wiring =
   Codex_appserver_unit_git_origin_url_value_semantics
+module Shell_command_wiring =
+  Codex_appserver_unit_shell_command_value_semantics
 
 
 type command_session = {
@@ -6896,40 +6898,36 @@ let dispatch ctx id wire raw_params =
                   ctx.notify method_ payload @ empty id))
       | None -> invalid id "missing field `threadId`"))
   | "thread/shellCommand" -> (
-      (* thread_shell_command (deepening73): required
-         threadId/command, trim + empty rejection before
-         the load, negative timeoutMs invalid_params
-         (-32602), then load + direct-input gate; the
-         trimmed command runs on the local host. *)
-      match
-        ( Content_wiring.required_string params "threadId",
-          Content_wiring.required_string params "command",
-          Content_wiring.shell_timeout params )
-      with
-      | Error message, _, _ | _, Error message, _ ->
-          invalid id message
-      | Ok _, Ok command, timeout -> (
-          let command = Content_wiring.trim command in
-          if command = "" then
-            invalid id "command must not be empty"
-          else
-            match timeout with
-            | Error (`Invalid_params, message) ->
-                invalid_params id message
-            | Error (`Decode, message) -> invalid id message
-            | Ok _timeout_ms ->
-                with_thread ctx id params (fun thread ->
-                    if direct_input_blocked thread then
-                      invalid id
-                        Native_wiring.direct_input_subagent_error
-                    else begin
-                      ignore
-                        (run_capture [ "/bin/sh"; "-c"; command ]
-                           ctx.cwd
-                           (Command_process_wiring.merged_environment
-                              []));
-                      empty id
-                    end)))
+      (* thread_shell_command (deepening73, unit round
+         33): decode the buffered raw params map or seq
+         form (params_obj would collapse a seq to {}),
+         Unicode trim + empty rejection before the
+         timeout conversion, negative timeoutMs
+         invalid_params (-32602), then load +
+         direct-input gate; the trimmed command runs on
+         the local host. *)
+      match Shell_command_wiring.decode raw_params with
+      | Error message -> invalid id message
+      | Ok decoded -> (
+          match Shell_command_wiring.admit decoded with
+          | Error (-32602, message) -> invalid_params id message
+          | Error (_, message) -> invalid id message
+          | Ok command ->
+              with_thread ctx id
+                (J.Object
+                   [ ("threadId", J.String decoded.thread_id) ])
+                (fun thread ->
+                  if direct_input_blocked thread then
+                    invalid id
+                      Native_wiring.direct_input_subagent_error
+                  else begin
+                    ignore
+                      (run_capture [ "/bin/sh"; "-c"; command ]
+                         ctx.cwd
+                         (Command_process_wiring.merged_environment
+                            []));
+                    empty id
+                  end)))
   | "thread/approveGuardianDeniedAction" -> (
       (* thread_approve_guardian_denied_action_inner: decode the
          GuardianAssessmentEvent first, then load the thread,

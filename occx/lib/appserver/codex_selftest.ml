@@ -43309,6 +43309,272 @@ for line in sys.stdin:
      && any_dp "invalid type: integer `7`, expected a string" malformed
      && not (any_dp "Already initialized" malformed)
      && any_dp "Already initialized" valid_again);
+  (* unit-test round 33 (tui-support eleventh round):
+     thread/shellCommand strict-decode + unicode-trim +
+     timeoutMs value arms (v2/thread.rs
+     ThreadShellCommandParams serde derive,
+     thread_shell_command_inner trim/empty/timeout/load
+     order; same trim feeds searchOccurrences blank
+     term).  Frozen first: seq-form params accepted by
+     the generic typed decode were rejected by the
+     handler re-reading raw params object-only, and the
+     ASCII-only production trim passed Unicode-blank
+     commands to the shell and ran Unicode-padded
+     commands untrimmed. *)
+  let module SC =
+    Codex_appserver
+    .Codex_appserver_unit_shell_command_value_semantics
+  in
+  check "round33 blocked registry unchanged 14 = 13 windows + 1 macos"
+    (SC.blocked_count = 14 && SC.blocked_windows_count = 13
+     && SC.blocked_macos_count = 1
+     && SC.blocked_converted_this_round = 0
+     && List.length SC.transcribed_modules = 2);
+  check "round33 pure decode null absent unknown fields seq extra ignored"
+    (match
+       ( SC.decode
+           (Some
+              (parse_exn
+                 {|{"threadId":"t","command":"true","timeoutMs":null,"extra":1}|})),
+         SC.decode
+           (Some (parse_exn {|["t","true",0,"extra"]|})) )
+     with
+    | Ok a, Ok b ->
+        a.SC.thread_id = "t" && a.SC.command = "true"
+        && a.SC.timeout_ms = None && b.SC.timeout_ms = Some 0L
+    | _ -> false);
+  check "round33 pure decode missing short-seq type and range wording"
+    (SC.decode (Some (parse_exn {|{"command":"true"}|}))
+     = Error "missing field `threadId`"
+     && SC.decode (Some (parse_exn {|["t","true"]|}))
+        = Error
+            "invalid length 2, expected struct \
+             ThreadShellCommandParams with 3 elements"
+     && SC.decode
+          (Some
+             (parse_exn
+                {|{"threadId":"t","command":"true","timeoutMs":1.5}|}))
+        = Error "invalid type: floating point `1.5`, expected i64"
+     && SC.decode
+          (Some
+             (parse_exn
+                {|{"threadId":"t","command":"true","timeoutMs":9223372036854775808}|}))
+        = Error
+            "invalid value: integer `9223372036854775808`, expected \
+             i64"
+     && SC.decode (Some (parse_exn {|"x"|}))
+        = Error
+            "invalid type: string \"x\", expected struct \
+             ThreadShellCommandParams");
+  check "round33 pure admit unicode blank padded zwsp timeout arms"
+    (let admit command timeout_ms =
+       SC.admit { SC.thread_id = "t"; command; timeout_ms }
+     in
+     admit "\xc2\xa0\xe3\x80\x80\x0b\x0c\xc2\x85" None
+     = Error (-32600, "command must not be empty")
+     && admit "\xc2\xa0true\xe3\x80\x80" (Some 0L) = Ok "true"
+     && admit "\xe2\x80\x8b" None = Ok "\xe2\x80\x8b"
+     && admit "true" (Some (-9223372036854775808L))
+        = Error
+            ( -32602,
+              "thread/shellCommand timeoutMs must be non-negative, \
+               got -9223372036854775808" )
+     && admit "  " (Some (-1L))
+        = Error (-32600, "command must not be empty"));
+  let home33 = Filename.concat test_home "shell-command33-home" in
+  (try Unix.mkdir home33 0o755 with Unix.Unix_error _ -> ());
+  let session33 =
+    S.create_session { test_config with codex_home = home33 }
+  in
+  ignore
+    (feed session33
+       {|{"id":3300,"method":"initialize","params":{"clientInfo":{"name":"selftest33","version":"0.1"},"capabilities":{"experimentalApi":true,"optOutNotificationMethods":["thread/started"]}}}|});
+  ignore (feed session33 {|{"method":"initialized"}|});
+  let started33 =
+    feed session33
+      {|{"id":3301,"method":"thread/start","params":{"cwd":"/tmp"}}|}
+  in
+  let tid33 =
+    List.fold_left
+      (fun found line ->
+        match found with
+        | Some _ -> found
+        | None -> (
+            match J.parse line with
+            | Ok json -> (
+                match J.find "result" json with
+                | Some result -> (
+                    match J.find "thread" result with
+                    | Some thread -> J.string_field "id" thread
+                    | None -> None)
+                | None -> None)
+            | Error _ -> None))
+      None started33
+    |> Option.value ~default:""
+  in
+  let shell33 id params =
+    feed session33
+      (Printf.sprintf
+         {|{"id":%d,"method":"thread/shellCommand","params":%s}|} id
+         params)
+  in
+  let marker33 name = Filename.concat home33 name in
+  check
+    "negative probe shellCommand unicode-blank command rejects empty \
+     before load"
+    (let unknown =
+       shell33 3302
+         {|{"threadId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","command":"\u00a0\u3000\u000b\u000c\u0085"}|}
+     in
+     let nbsp =
+       shell33 3303
+         (Printf.sprintf {|{"threadId":"%s","command":"\u00a0\u3000"}|} tid33)
+     in
+     tid33 <> ""
+     && any_dp {|"code":-32600|} unknown
+     && any_dp "command must not be empty" unknown
+     && not (any_dp "thread not found" unknown)
+     && any_dp "command must not be empty" nbsp
+     && not (any_dp {|"result"|} nbsp));
+  check
+    "negative probe shellCommand unicode-padded command runs trimmed"
+    (let marker = marker33 "padded" in
+     let reply =
+       shell33 3304
+         (Printf.sprintf
+            {|{"threadId":"%s","command":"\u00a0 touch %s \u3000"}|} tid33
+            marker)
+     in
+     any_dp {|"result":{}|} reply && Sys.file_exists marker);
+  check "negative probe shellCommand seq-form params run, extra ignored"
+    (let marker = marker33 "seq" in
+     let reply =
+       shell33 3305
+         (Printf.sprintf {|["%s","touch %s",null,"extra"]|} tid33
+            marker)
+     in
+     any_dp {|"result":{}|} reply && Sys.file_exists marker);
+  check
+    "negative probe shellCommand short seq and wrong-typed seq reject, \
+     nothing runs"
+    (let marker = marker33 "short-seq" in
+     let short =
+       shell33 3306
+         (Printf.sprintf {|["%s","touch %s"]|} tid33 marker)
+     in
+     let wrong =
+       shell33 3307
+         (Printf.sprintf {|["%s","touch %s","100"]|} tid33 marker)
+     in
+     any_dp
+       "invalid length 2, expected struct ThreadShellCommandParams \
+        with 3 elements"
+       short
+     && any_dp "invalid type: string" wrong
+     && any_dp "expected i64" wrong
+     && not (Sys.file_exists marker));
+  check
+    "negative probe shellCommand timeoutMs float string bool range \
+     reject, zero max null run"
+    (let marker = marker33 "timeout-bad" in
+     let bad timeout =
+       shell33 3308
+         (Printf.sprintf
+            {|{"threadId":"%s","command":"touch %s","timeoutMs":%s}|}
+            tid33 marker timeout)
+     in
+     let float_arm = bad "1.5" in
+     let string_arm = bad {|"100"|} in
+     let bool_arm = bad "true" in
+     let range_arm = bad "9223372036854775808" in
+     let zero =
+       shell33 3309
+         (Printf.sprintf
+            {|{"threadId":"%s","command":"true","timeoutMs":0}|} tid33)
+     in
+     let max_arm =
+       shell33 3310
+         (Printf.sprintf
+            {|{"threadId":"%s","command":"true","timeoutMs":9223372036854775807}|}
+            tid33)
+     in
+     any_dp "invalid type: floating point `1.5`, expected i64"
+       float_arm
+     && any_dp "expected i64" string_arm
+     && any_dp "invalid type: boolean `true`, expected i64" bool_arm
+     && any_dp
+          "invalid value: integer `9223372036854775808`, expected i64"
+          range_arm
+     && not (Sys.file_exists marker)
+     && any_dp {|"result":{}|} zero
+     && any_dp {|"result":{}|} max_arm);
+  check
+    "negative probe shellCommand guard order empty then timeout then \
+     load, duplicate last wins unknown ignored"
+    (let marker = marker33 "duplicate" in
+     let empty_first =
+       shell33 3311
+         (Printf.sprintf
+            {|{"threadId":"%s","command":"\u00a0","timeoutMs":-1}|} tid33)
+     in
+     let timeout_before_load =
+       shell33 3312
+         {|{"threadId":"aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee","command":"true","timeoutMs":-5}|}
+     in
+     let duplicate =
+       shell33 3313
+         (Printf.sprintf
+            {|{"threadId":"%s","command":"touch %s","command":"true"}|}
+            tid33 marker)
+     in
+     let unknown_field =
+       shell33 3314
+         (Printf.sprintf
+            {|{"threadId":"%s","command":"true","extra":{"x":1}}|}
+            tid33)
+     in
+     any_dp "command must not be empty" empty_first
+     && not (any_dp "timeoutMs must be non-negative" empty_first)
+     && any_dp {|"code":-32602|} timeout_before_load
+     && any_dp "timeoutMs must be non-negative, got -5"
+          timeout_before_load
+     && not (any_dp "thread not found" timeout_before_load)
+     && any_dp {|"result":{}|} duplicate
+     && not (Sys.file_exists marker)
+     && any_dp {|"result":{}|} unknown_field);
+  check
+    "negative probe shellCommand zero-width space is not blank, em \
+     space trims"
+    (let zwsp =
+       shell33 3315
+         (Printf.sprintf {|{"threadId":"%s","command":"\u200b"}|} tid33)
+     in
+     let em =
+       shell33 3316
+         (Printf.sprintf {|{"threadId":"%s","command":"true\u2003"}|}
+            tid33)
+     in
+     any_dp {|"result":{}|} zwsp
+     && not (any_dp "command must not be empty" zwsp)
+     && any_dp {|"result":{}|} em);
+  check
+    "negative probe searchOccurrences unicode-blank term rejects \
+     after thread id parse"
+    (let blank =
+       feed session33
+         (Printf.sprintf
+            {|{"id":3317,"method":"thread/searchOccurrences","params":{"threadId":"%s","searchTerm":"\u00a0\u3000"}}|}
+            tid33)
+     in
+     let bad_id =
+       feed session33
+         {|{"id":3318,"method":"thread/searchOccurrences","params":{"threadId":"nope","searchTerm":"\u00a0"}}|}
+     in
+     any_dp
+       "thread/searchOccurrences requires a non-empty searchTerm"
+       blank
+     && any_dp "invalid thread id" bad_id
+     && not (any_dp "non-empty searchTerm" bad_id));
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

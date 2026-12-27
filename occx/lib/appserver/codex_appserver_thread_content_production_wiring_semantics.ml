@@ -169,25 +169,11 @@ let required_strings params name =
       go [] items
   | Some _ -> Error (type_error name "a sequence of strings")
 
-let trim text =
-  let len = String.length text in
-  let start = ref 0 in
-  while
-    !start < len
-    && (text.[!start] = ' ' || text.[!start] = '\t'
-       || text.[!start] = '\n' || text.[!start] = '\r')
-  do
-    incr start
-  done;
-  let stop = ref len in
-  while
-    !stop > !start
-    && (text.[!stop - 1] = ' ' || text.[!stop - 1] = '\t'
-       || text.[!stop - 1] = '\n' || text.[!stop - 1] = '\r')
-  do
-    decr stop
-  done;
-  String.sub text !start (!stop - !start)
+(* Rust str::trim is Unicode White_Space, not ASCII
+   (unit round 33: a Unicode-blank shellCommand /
+   searchTerm passed this gate); delegate to round 27's
+   verified trim. *)
+let trim = Codex_appserver_unit_name_trim_value_semantics.trim
 
 (* ---- thread/searchOccurrences ---- *)
 

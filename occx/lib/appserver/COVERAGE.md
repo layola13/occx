@@ -10535,3 +10535,57 @@ one unrelated sigterm check flaked once and passed on rerun);
   hit the known update-loop sigterm and attachment/list
   id-order flakes under parallel tui build load before
   the green run).
+
+## Unit-test round 33 (tui-support eleventh round): thread/shellCommand strict-decode + unicode-trim + timeoutMs value arms
+
+- Transcribed app-server-protocol/src/protocol/v2/thread.rs
+  ThreadShellCommandParams serde derive (threadId/command
+  required strings, timeoutMs Option<i64> absent/null,
+  unknown fields ignored, duplicate object keys last-wins
+  through the Value buffer, seq form [threadId, command,
+  timeoutMs] positional with invalid-length short arms and
+  ignored trailing elements, float/string/bool/out-of-range
+  timeoutMs decode rejections) plus thread_processor.rs
+  thread_shell_command_inner guard order (Unicode trim,
+  empty invalid_request before timeout conversion, negative
+  timeoutMs invalid_params -32602, then load and
+  direct-input gate, trimmed command runs) into
+  `codex_appserver_unit_shell_command_value_semantics.ml`,
+  wired in the codex_processors shellCommand handler over
+  the buffered raw params; the shared content-wiring trim
+  now delegates to round 27's Unicode White_Space trim, so
+  thread/searchOccurrences' blank-searchTerm gate (after
+  the thread-id parse) moves with it.  Lion four-class:
+  pure semantic = decode + admission decisions; mock IO =
+  in-process dispatch probes with marker files (trimmed
+  seq/padded commands run, rejected arms execute nothing,
+  guard order against an unknown thread, U+200B is not
+  blank); blocked = the 14 native census arms;
+  implementation detail = none beyond pinned wording.
+  ococ overlap: none, registered.
+- Frozen first: 12 new checks, 7 passed pre-fix (blocked
+  registry, pure decisions, short-seq/wrong-typed timeout
+  rejections, zero/max timeout, zero-width-space arm), 5
+  production failures clustered fail-open/fail-closed (plus
+  the known update-loop sigterm flake): a Unicode-blank
+  command was passed to the shell instead of rejecting
+  empty before the load, a Unicode-padded command ran
+  untrimmed (no marker), seq-form params were rejected by
+  the handler re-reading raw params object-only, the
+  empty-before-timeout guard arm reported the timeout
+  wording for a Unicode-blank command, and a Unicode-blank
+  searchTerm searched instead of rejecting.  One frozen
+  assertion was corrected to upstream, not weakened: a
+  duplicate command key keeps the last value through the
+  Value buffer (round 17), so the arm pins last-wins with
+  the first command never executing.  Fixed: shared
+  decoder/admission in the handler, Unicode trim in the
+  shared content wiring.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1937 checks (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/support11-appserver; frozen run
+  1937 checks with the 5 production failures plus a known
+  flake; fixed runs hit the known update-loop sigterm and
+  attachment/list id-order flakes before the green run).
