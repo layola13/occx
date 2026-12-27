@@ -11938,3 +11938,63 @@ restore-once and copy-picker no-reflow pins. ococ
 overlap registered only; no replacement. Only
 occx/lib/tui/ files changed; not pushed.
 selftest 4706 checks ok (4619 baseline + 85 pins + census + verdicts registry; dune build -j 2, separate build dir, isolated worktree).
+### Unit-test surface tui support round 5 line B bottom_pane vim/register/wrapping (2026-12-27)
+
+Cluster: bottom_pane/textarea/vim_commands_tests.rs 47 +
+bottom_pane/chat_composer/vim_register_tests.rs 22 +
+bottom_pane/textarea/wrapping_tests.rs 18 = 87 gross, all
+net new (names previously only in the bottom_pane
+classification censuses / scenario transcription, never
+census-registered; E/F clusters and other round-5 lines
+avoided), blocked 0.  Lion four-way: A pure semantic 66,
+B mock IO 1 (paused-clock bare-count expiry), D snapshot
+golden 19 + render frame 1 = 20, C platform blocked 0
+whole tests; one cfg(windows) AltGr sub-arm inside
+replace_character_preserves_normal_mode_and_grapheme_boundaries
+skip-counted, not fake-green.  Dual caliber, never mixed:
+A+B semantic pins 67 versus D snapshot entries 20 (golden
+frozen, state/wording/labels pinned, no auto-accept);
+67 + 20 = 87.  Standalone from the round-4 integrated
+base 3,972: registered 4,059, residual 3,348 of 7,407;
+parallel round-5 lines must not sum standalone figures.
+
+Executable pins: 87 in
+codex_unit_test_bottom_pane_vim_wrap_checks over new
+production state codex_bottom_pane_wrap_state (grapheme/
+width wrapping, hanging spaces, cursor rows, masking,
+desired-column vertical nav), codex_bottom_pane_vim_
+register_state (elements, register capture/paste,
+operator ranges) and codex_bottom_pane_vim_wrap_state
+(vim modes, counts, find/search, replace mode and its
+backspace recovery stack, semantic dot-repeat, undo,
+remapped bindings, rich composer payloads).  Fail-open
+first: empty linewise captures never replace the live
+register, untrusted/ineffective dot replays abort without
+mutating, search/find never split graphemes or enter
+element labels, register debug output is redacted, rich
+paste relabels image/paste payloads uniquely.  Assertions
+not weakened; first pin runs froze failures root-fixed in
+production (dot count replacement and last-change update
+only on change, operator-w line cap only for counts above
+one, dd versus dG trailing-newline range, search operator
+line-start linewise range, multiline charwise paste-before
+cursor, sequential rich label renumbering, Devanagari
+vowel-sign grapheme segmentation in codex_textarea).
+Two D snapshot pins transcribe frozen state rather than
+golden frames (duplicate mention label retained while
+image/paste labels are unique; prose preview rows checked
+for width bound and space-insensitive content equality).
+Modeled semantics registered: insert-mode Ctrl-W after a
+rich yank in the same session is popup-owned on the draft
+(recorded, not executed) while replace-mode Ctrl-W
+executes; counted dot above one over a rich capture is a
+no-op reconciliation guard.  Registered unwired gap: live
+composer/textarea loops do not yet delegate to the new
+state machine; pins cover decision surfaces, not
+end-to-end PTY frames.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+
+selftest 4708 checks ok (4619 baseline + 87 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir, isolated worktree).

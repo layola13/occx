@@ -757,6 +757,11 @@
   codex_app_tail_replay_state
   codex_unit_test_app_tail_replay_census
   codex_unit_test_app_tail_replay_checks))
+  codex_bottom_pane_wrap_state
+  codex_bottom_pane_vim_register_state
+  codex_bottom_pane_vim_wrap_state
+  codex_unit_test_bottom_pane_vim_wrap_census
+  codex_unit_test_bottom_pane_vim_wrap_checks))
 
 (executable
  (name codex_tui_selftest)

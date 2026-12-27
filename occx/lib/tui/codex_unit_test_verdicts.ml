@@ -4031,3 +4031,69 @@ let app_tail_replay_registry_pin =
   && app_tail_replay_blocked_tests = 0
   && registered_total_after_app_tail_replay = 4_057
   && residual_after_app_tail_replay = 3_350
+(* ---- tui support round 5 line B (2026-12-27) ----
+   Bottom_pane vim/register/wrapping adjacent
+   unclaimed cluster: textarea/vim_commands 47 +
+   chat_composer/vim_register 22 + textarea/wrapping
+   18 = 87 gross, all net new (checked by name
+   against every prior registered census, the
+   verdicts registry and unit-test check pin names;
+   E/F widgets/keymap clusters avoided), blocked 0
+   whole tests (one cfg(windows) AltGr sub-arm
+   skip-counted).  Lion four-way: A pure semantic
+   66, B mock IO 1, D snapshot/render 20, C platform
+   0.  Dual caliber, never mixed: A+B semantic 67
+   versus D snapshot frozen 20; 67 + 20 = 87.
+   Standalone from the round-4 integrated base
+   3,972: registered 4,059, residual 3,435 -> 3,348
+   of 7,407; parallel round-5 lines must not sum
+   standalone figures.  Fail-open first: counted dot
+   never bypasses rich-register reconciliation,
+   empty captures never replace a live register,
+   empty yanks never replay a later register,
+   selection yank is never recorded, register debug
+   is redacted, find/search never split graphemes
+   or elements.  New production state
+   codex_bottom_pane_vim_wrap_state (register and
+   wrapping split into sibling modules).
+   Registered unwired gap: live composer/textarea
+   loops do not yet delegate to the new state
+   machine.  ococ overlap registered only. *)
+
+let bottom_pane_vim_wrap_clusters =
+  [ { upstream_file =
+        "src/bottom_pane/textarea/vim_commands_tests.rs";
+      upstream_tests = 47; verdict = Consistent;
+      occx_check = "unit bottom pane vim wrap";
+      note = "counted operators; semantic dot; linewise final-empty register" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/vim_register_tests.rs";
+      upstream_tests = 22; verdict = Consistent;
+      occx_check = "unit bottom pane vim wrap";
+      note = "rich register fresh identities; reconciliation; handoff live-only" };
+    { upstream_file =
+        "src/bottom_pane/textarea/wrapping_tests.rs";
+      upstream_tests = 18; verdict = Consistent;
+      occx_check = "unit bottom pane vim wrap";
+      note = "hanging spaces; textwrap boundaries; ambiguous width" } ]
+
+let bottom_pane_vim_wrap_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    bottom_pane_vim_wrap_clusters
+
+let bottom_pane_vim_wrap_blocked_tests = 0
+
+let registered_total_after_bottom_pane_vim_wrap =
+  3_972 + bottom_pane_vim_wrap_mapped_tests
+  - bottom_pane_vim_wrap_blocked_tests
+
+let residual_after_bottom_pane_vim_wrap =
+  upstream_denominator
+  - registered_total_after_bottom_pane_vim_wrap
+
+let bottom_pane_vim_wrap_registry_pin =
+  bottom_pane_vim_wrap_mapped_tests = 87
+  && List.length bottom_pane_vim_wrap_clusters = 3
+  && bottom_pane_vim_wrap_blocked_tests = 0
+  && registered_total_after_bottom_pane_vim_wrap = 4_059
+  && residual_after_bottom_pane_vim_wrap = 3_348

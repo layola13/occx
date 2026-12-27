@@ -106,6 +106,13 @@ let is_extend cp =
   || (cp >= 0xfe20 && cp <= 0xfe2f)
   || (cp >= 0xe0100 && cp <= 0xe01ef)
   || (cp >= 0x1f3fb && cp <= 0x1f3ff) (* emoji skin tones *)
+  || (cp >= 0x900 && cp <= 0x903) (* Devanagari signs *)
+  || cp = 0x93a || cp = 0x93c
+  || (cp >= 0x93e && cp <= 0x940)
+  || (cp >= 0x941 && cp <= 0x948)
+  || (cp >= 0x949 && cp <= 0x94c) || cp = 0x94d
+  || (cp >= 0x951 && cp <= 0x957)
+  || (cp >= 0x962 && cp <= 0x963)
 
 let is_regional_indicator cp = cp >= 0x1f1e6 && cp <= 0x1f1ff
 let zwj = 0x200d

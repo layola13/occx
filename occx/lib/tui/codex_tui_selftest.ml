@@ -5612,4 +5612,13 @@ let () =
     Codex_unit_test_app_tail_replay_checks.all_pins;
   check "unit test verdicts app tail replay registry"
     Codex_unit_test_verdicts.app_tail_replay_registry_pin;
+  check "unit bottom pane vim wrap census registry"
+    Codex_unit_test_bottom_pane_vim_wrap_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit bottom pane vim wrap " ^ name) ok)
+    Codex_unit_test_bottom_pane_vim_wrap_checks.all_pins;
+  check "unit test verdicts bottom pane vim wrap registry"
+    Codex_unit_test_verdicts
+    .bottom_pane_vim_wrap_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
