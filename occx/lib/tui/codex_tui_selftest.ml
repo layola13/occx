@@ -5826,4 +5826,15 @@ let () =
   check "unit test verdicts top startup session misc registry"
     Codex_unit_test_verdicts
     .top_startup_session_misc_registry_pin;
+  check "unit resume startup agents remainder census registry"
+    Codex_unit_test_resume_startup_agents_remainder_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit resume startup agents remainder " ^ name) ok)
+    Codex_unit_test_resume_startup_agents_remainder_checks
+    .all_pins;
+  check "unit test verdicts resume startup agents remainder registry"
+    Codex_unit_test_verdicts
+    .resume_startup_agents_remainder_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

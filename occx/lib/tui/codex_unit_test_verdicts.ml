@@ -5676,3 +5676,91 @@ let support_round_eight_integration_registry_pin =
   && support_round_eight_live_wired = 0
   && registered_total_after_support_round_eight = 5_945
   && residual_after_support_round_eight = 1_462
+
+(* ---- tui support round 9 line F (2026-12-27):
+   resume-picker sources/archive/preview, MCP
+   startup/login, session resume, agents navigation,
+   keymap gate and first-screen animation remainder on
+   the round-8 integrated base (registered 5,945,
+   residual 1,462 of 7,407): sources 11 + catalog 3 +
+   page loading 1 + archive 9 + transcript preview 9 +
+   mcp startup 6 + mcp login 5 + startup typeahead 1 +
+   session resume 3 + resume permissions 1 + reasoning
+   resume 2 + cloud rows 3 + rollout history 5 +
+   startup models 2 + saved gateway 1 + keymap gate 2 +
+   startup warning/flag 2 + empty-state animation 8 +
+   agents navigation 12 = 86 net new, checked name by
+   name against every prior census, COVERAGE.md and
+   this registry; gross 92 with 6 blocked (5 windows
+   startup-handoff arms + 1 ignored PTY child, C,
+   skip-counted, not fake-cleared).  Lion four-way:
+   A pure semantic 16, B mock IO 52, D snapshot golden
+   18 (format frozen, state/wording pinned, never
+   auto-accepted), C platform blocked 6.  Dual
+   caliber, never mixed: A+B = 68 versus D = 18.
+   Pin/live double count: 86 executable pins,
+   live-wired 0 (registered unwired gap: live loops do
+   not yet delegate to the new state module; wiring
+   debt 86).  Standalone registered 6,031, residual
+   1,376; parallel round-9 lines must not sum
+   standalone figures. *)
+let resume_startup_agents_remainder_clusters =
+  [ { upstream_file =
+        "src/resume_picker sources/catalog/page/archive tests";
+      upstream_tests = 24; verdict = Consistent;
+      occx_check = "unit resume startup agents remainder";
+      note = "owner-only directory filter; stale rejected" };
+    { upstream_file =
+        "src/resume_picker_transcript_preview_tests.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit resume startup agents remainder";
+      note = "rollback/oversized/budget fall back" };
+    { upstream_file = "src/app/tests mcp startup/login tests";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit resume startup agents remainder";
+      note = "terminal-only warnings; login generations" };
+    { upstream_file =
+        "src session/cloud/rollout/models/gateway resume tests";
+      upstream_tests = 18; verdict = Consistent;
+      occx_check = "unit resume startup agents remainder";
+      note = "missing metadata rejects; login rechecked" };
+    { upstream_file =
+        "src keymap gate/startup flags/empty-state tests";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit resume startup agents remainder";
+      note = "keymap view disables app shortcuts" };
+    { upstream_file = "src/app/tests/agents_navigation_tests.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit resume startup agents remainder";
+      note = "sandbox setup blocks replacement" } ]
+
+let resume_startup_agents_remainder_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    resume_startup_agents_remainder_clusters
+
+let resume_startup_agents_remainder_blocked_tests = 6
+let resume_startup_agents_remainder_semantic_pins = 16 + 52
+let resume_startup_agents_remainder_snapshot_frozen = 18
+let resume_startup_agents_remainder_live_wired = 0
+
+let registered_total_after_resume_startup_agents_remainder =
+  registered_total_after_support_round_eight
+  + resume_startup_agents_remainder_mapped_tests
+
+let residual_after_resume_startup_agents_remainder =
+  upstream_denominator
+  - registered_total_after_resume_startup_agents_remainder
+
+let resume_startup_agents_remainder_registry_pin =
+  resume_startup_agents_remainder_mapped_tests = 86
+  && List.length resume_startup_agents_remainder_clusters = 6
+  && resume_startup_agents_remainder_blocked_tests = 6
+  && resume_startup_agents_remainder_semantic_pins = 68
+  && resume_startup_agents_remainder_snapshot_frozen = 18
+  && resume_startup_agents_remainder_semantic_pins
+     + resume_startup_agents_remainder_snapshot_frozen
+     = resume_startup_agents_remainder_mapped_tests
+  && resume_startup_agents_remainder_live_wired = 0
+  && registered_total_after_resume_startup_agents_remainder
+     = 6_031
+  && residual_after_resume_startup_agents_remainder = 1_376

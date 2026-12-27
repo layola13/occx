@@ -13152,3 +13152,55 @@ occx/lib/tui/ files changed; not pushed.
 selftest 6207 checks ok (6123 baseline + 82 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir, isolated worktree).
+
+### Unit-test surface tui support round 9 line F (2026-12-27)
+
+Resume-picker sources/archive/preview, MCP startup/login,
+session resume, agents navigation, keymap gate and
+first-screen animation remainder on the round-8
+integrated base (registered 5,945, residual 1,462 of
+7,407; keymap/onboarding/agents_overview proper already
+fully census-registered, checked name by name against
+every prior census, this file and the verdicts
+registry): sources 11 + catalog 3 + page loading 1 +
+archive 9 + transcript preview 9 + mcp startup 6 + mcp
+login 5 + startup typeahead 1 + session resume 3 +
+resume permissions 1 + reasoning resume 2 + cloud rows
+3 + rollout history 5 + startup models 2 + saved
+gateway 1 + keymap gate 2 + startup warning/flag 2 +
+empty-state animation 8 + agents navigation 12 = 86
+net new; gross 92 with 6 blocked (5 cfg(windows)
+startup-handoff arms + 1 ignored PTY child, C,
+skip-counted, not fake-cleared).  Lion four-way: A pure
+semantic 16, B mock IO 52, D snapshot golden 18 (format
+frozen, state/wording pinned, never auto-accepted), C
+platform blocked 6.  Dual caliber, never mixed: A+B
+semantic pins 68 versus D snapshot entries 18; 68 + 18
+= 86 net.  Pin/live dual count: 86 executable pins,
+live-wired 0, wiring debt 86 (registered unwired gap:
+live loops do not yet delegate to
+codex_resume_startup_agents_remainder_state).
+Registered 5,945 -> 6,031, residual 1,462 -> 1,376
+standalone; parallel round-9 lines must not sum
+standalone figures.
+
+Executable pins: 86 in
+codex_unit_test_resume_startup_agents_remainder_checks
+over new production state
+codex_resume_startup_agents_remainder_state.
+Fail-open first: directory filters query only the
+owning backend, stale listing generations and old login
+completions/browser opens are rejected, missing session
+cwd metadata rejects instead of guessing, cloud history
+installs only after login recheck, archive rejects the
+current session and fires once, preview scan falls back
+on rollback-in-tail/oversized records/budget exhaustion
+instead of guessing, app-scoped MCP notifications never
+render in the active thread, keymap view disables app
+shortcuts while capturing, pending sandbox setup blocks
+thread replacement, missing thread links preserve the
+draft.  Assertions not weakened; standalone pin run
+froze 1 type error in collab name resolution, root-fixed
+in production state.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
