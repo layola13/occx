@@ -960,41 +960,51 @@ let popup_lines ?(width = 80) t =
       else rows
 
 (* --- Ctrl+R history search --- *)
-let hs_matches t query =
-  if query = "" then []
-  else
-    (* chat_composer_history search: case-insensitive
-       substring (upstream unicode lowercase; ascii here) *)
-    let query = String.lowercase_ascii query in
-    let seen = ref [] in
-    List.filter
-      (fun entry ->
-        if List.mem entry !seen then false
-        else (
-          seen := entry :: !seen;
-          let entry = String.lowercase_ascii entry in
-          let rec contains i =
-            i + String.length query <= String.length entry
-            && (String.sub entry i (String.length query) = query
-                || contains (i + 1))
-          in
-          contains 0))
-      t.history
+(* Live wiring (close round B): the session decisions
+   (unique matches, query application, stepping,
+   accept/cancel, footer text) are delegated to
+   Codex_composer_history_search_state, the transcribed
+   history_search.rs state machine; this module only
+   projects the session onto the editor.  Entries are
+   oldest-first there, newest-first here. *)
+module Hs_state = Codex_composer_history_search_state
 
-let hs_preview t hs =
-  match List.nth_opt (hs_matches t hs.hs_query) hs.hs_match_index with
-  | Some entry ->
-      { t with editor = Codex_textarea.set_text t.editor entry }
-  | None ->
-      (* no match: restore the saved draft preview while the
-         search stays open (history_search.rs) *)
-      if hs.hs_query = "" then t
-      else
-        { t with
-          editor =
-            { (Codex_textarea.set_text t.editor hs.hs_saved_draft)
-              with
-              cursor = hs.hs_saved_cursor } }
+let hs_matches t query =
+  Hs_state.unique_matches (List.rev t.history) query
+
+let hs_session t hs =
+  let session =
+    Hs_state.open_search ~entries:(List.rev t.history)
+      ~draft:hs.hs_saved_draft ~cursor:hs.hs_saved_cursor
+      ~vim_normal:false
+  in
+  let session = Hs_state.apply_query session hs.hs_query in
+  let rec step session n =
+    if n <= 0 then session
+    else step (Hs_state.step_search session ~older:true) (n - 1)
+  in
+  step session hs.hs_match_index
+
+(* Project a decided session: query/index back into the
+   composer record, preview into the editor.  A no-match
+   preview restores the saved draft at its saved cursor
+   (history_search.rs); a match preview puts the cursor
+   at the preview end. *)
+let hs_apply t hs (session : Hs_state.search_session) =
+  let hs =
+    { hs with
+      hs_query = session.query;
+      hs_match_index = session.match_index }
+  in
+  let editor = Codex_textarea.set_text t.editor session.preview in
+  let editor =
+    match session.status with
+    | Hs_state.No_match -> { editor with cursor = hs.hs_saved_cursor }
+    | _ -> editor
+  in
+  { t with history_search = Some hs; editor }
+
+let hs_preview t hs = hs_apply t hs (hs_session t hs)
 
 let begin_history_search t =
   { t with
@@ -1007,88 +1017,61 @@ let begin_history_search t =
           hs_match_index = 0 } }
 
 let hs_cancel t hs =
+  let draft, cursor, _active =
+    Hs_state.cancel_search (hs_session t hs)
+  in
   { t with
     history_search = None;
     editor =
-      { (Codex_textarea.set_text t.editor hs.hs_saved_draft) with
-        cursor = hs.hs_saved_cursor } }
+      { (Codex_textarea.set_text t.editor draft) with cursor } }
 
 let handle_history_search_key t hs (ev : Codex_key.event) =
   let open Codex_key in
+  let session = hs_session t hs in
   if ev.code = Esc || ev = with_ctrl (Char 'c') then
     (hs_cancel t hs, None_)
   else if ev.code = Enter then
     (* accept preview as editable draft; no match = stay *)
-    if hs_matches t hs.hs_query = [] then (t, None_)
-    else ({ t with history_search = None }, None_)
+    if session.status <> Hs_state.Match then (t, None_)
+    else
+      let preview, cursor, _active = Hs_state.accept_search session in
+      ( { t with
+          history_search = None;
+          editor =
+            { (Codex_textarea.set_text t.editor preview) with
+              cursor } },
+        None_ )
   else if ev = with_ctrl (Char 'r') || ev.code = Up then
-    let hs =
-      { hs with
-        hs_match_index =
-          min (hs.hs_match_index + 1)
-            (max 0 (List.length (hs_matches t hs.hs_query) - 1)) }
-    in
-    (hs_preview { t with history_search = Some hs } hs, None_)
+    (hs_apply t hs (Hs_state.step_search session ~older:true), None_)
   else if ev = with_ctrl (Char 's') || ev.code = Down then
-    let hs =
-      { hs with hs_match_index = max 0 (hs.hs_match_index - 1) }
-    in
-    (hs_preview { t with history_search = Some hs } hs, None_)
+    (hs_apply t hs (Hs_state.step_search session ~older:false), None_)
   else if ev.code = Backspace then
     let q = hs.hs_query in
     let q =
       if q = "" then q
       else String.sub q 0 (Codex_textarea.grapheme_prev q (String.length q))
     in
-    let hs = { hs with hs_query = q; hs_match_index = 0 } in
-    let t = { t with history_search = Some hs } in
-    if q = "" then
-      ( { t with
-          editor = Codex_textarea.set_text t.editor hs.hs_saved_draft },
-        None_ )
-    else (hs_preview t hs, None_)
+    (hs_apply t hs (Hs_state.apply_query session q), None_)
   else
     match ev.code with
     | Char c when ev.modifiers = no_mods || ev.modifiers = shift ->
-        let hs =
-          { hs with
-            hs_query = hs.hs_query ^ String.make 1 c;
-            hs_match_index = 0 }
-        in
-        (hs_preview { t with history_search = Some hs } hs, None_)
+        ( hs_apply t hs
+            (Hs_state.type_query session (String.make 1 c)),
+          None_ )
     | Text s when ev.modifiers = no_mods ->
-        let hs =
-          { hs with hs_query = hs.hs_query ^ s; hs_match_index = 0 }
-        in
-        (hs_preview { t with history_search = Some hs } hs, None_)
+        (hs_apply t hs (Hs_state.type_query session s), None_)
     | _ -> (t, None_)
 
 (* Footer line while history search is active
-   (history_search.rs history_search_footer_line):
-   display query shows newline/tab separators, a match
-   appends the emphasized enter/esc action hints, and
-   no match appends "  no match". *)
+   (history_search.rs history_search_footer_line),
+   decided by the session state machine: display query
+   shows newline/tab separators, a match appends the
+   enter/esc action hints, no match appends
+   "  no match". *)
 let history_search_footer t =
   match t.history_search with
   | None -> None
-  | Some hs ->
-      let total = List.length (hs_matches t hs.hs_query) in
-      let display_query =
-        let buf = Buffer.create (String.length hs.hs_query) in
-        String.iter
-          (fun c ->
-            match c with
-            | '\n' -> Buffer.add_string buf "↵"
-            | '\t' -> Buffer.add_string buf "⇥"
-            | c -> Buffer.add_char buf c)
-          hs.hs_query;
-        Buffer.contents buf
-      in
-      Some
-        (Printf.sprintf "reverse-i-search: %s%s" display_query
-           (if hs.hs_query = "" then ""
-            else if total = 0 then "  no match"
-            else "  enter accept · esc cancel"))
+  | Some hs -> Some (Hs_state.footer_text (hs_session t hs))
 
 (* Key dispatch: history search owns keys first, then the
    popup (Up/Down/Ctrl+P/Ctrl+N navigate, Tab/Enter accept,

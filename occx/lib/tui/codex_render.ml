@@ -366,26 +366,42 @@ let composer_styled_block ~width (composer : Codex_composer.t) =
   in
   (styled, row, col)
 
+(* Narrow-width shortening picks among the warning
+   notice forms decided by Codex_composer_inline_status
+   (full / compact / count), first form that fits next
+   to the base hint; the count form is the floor. *)
 let warning_label_for_width ~width ~base label =
   let fits l =
     Codex_text.display_width base + 1
     + Codex_text.display_width l
     <= width - 1
   in
-  if fits label then label
-  else
-    (* "⚠ N warning(s) · f2 to view" -> "⚠ N · f2" *)
-    let short =
-      match String.split_on_char ' ' label with
-      | warn :: count :: _ ->
-          warn ^ " " ^ count ^ " \xc2\xb7 f2"
-      | _ -> label
-    in
-    if fits short then short
-    else
-      match String.split_on_char ' ' label with
-      | warn :: count :: _ -> warn ^ " " ^ count
-      | _ -> label
+  let count =
+    match String.split_on_char ' ' label with
+    | _warn :: count :: _ -> int_of_string_opt count
+    | _ -> None
+  in
+  match count with
+  | None -> label
+  | Some count ->
+      let forms =
+        Codex_composer_inline_status.warning_labels
+          { Codex_composer_inline_status.popup_none = true;
+            passive_line_shown = true;
+            hint_override = false;
+            flash_visible = false;
+            history_search_open = false;
+            vim_query_open = false;
+            quit_hint_visible = false;
+            shortcut_label = "f2" }
+          count
+      in
+      (match List.find_opt fits forms with
+       | Some form -> form
+       | None -> (
+           match List.rev forms with
+           | last :: _ -> last
+           | [] -> label))
 
 let hint_line_of_app ~width ?warning_label (app : Codex_app.t) =
   let chat = app.chat in

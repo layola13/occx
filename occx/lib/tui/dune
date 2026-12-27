@@ -450,6 +450,7 @@
   codex_textarea_wrapping_title_setup_checks
   codex_app_link_view_checks
   codex_approval_overlay_checks
+  codex_approval_composer_live_wiring_checks
   codex_async_question_state_checks
   codex_composer_footer_shell_vim_checks
   codex_composer_skill_plugin_mention_checks

@@ -160,11 +160,14 @@ let option_lines ~width t req =
               (shortcut_label o.shortcut_action)))
   |> List.concat
 
-let hint_lines ~width =
+(* Footer hint composed by the overlay state machine
+   (approval_footer_hint via Codex_approval), wrapped
+   at the pane width. *)
+let hint_lines ~width req =
   Codex_text.wrap_text
     { (Codex_text.wrap_options width) with
       initial_indent = "  "; subsequent_indent = "  " }
-    "Press enter to confirm or esc to cancel"
+    (Codex_approval.footer_hint_text req)
 
 (* Bottom-pane frame shape (approval_overlay snapshots):
    header, blank pair, numbered options, blank, hint. *)
@@ -176,7 +179,7 @@ let render_lines ?(width = 80) t =
       @ [ ""; "" ]
       @ option_lines ~width t req
       @ [ "" ]
-      @ hint_lines ~width
+      @ hint_lines ~width req
 
 (* Height-fitted frame (list_selection_view clipping):
    when the header does not fit the pane, options and
@@ -194,7 +197,7 @@ let render_lines_fitted ~width ~max_height t =
       else
         let header = header_lines ~width req in
         let options = option_lines ~width t req in
-        let hint = hint_lines ~width in
+        let hint = hint_lines ~width req in
         let reserve = List.length options + List.length hint + 1 in
         let header_budget = max 0 (max_height - reserve) in
         let shown_header =

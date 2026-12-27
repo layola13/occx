@@ -6006,4 +6006,7 @@ let () =
   check "support round eleven integration registry"
     Codex_unit_test_verdicts
     .support_round_eleven_integration_registry_pin;
+  List.iter
+    (fun (name, ok) -> check ("live wiring " ^ name) ok)
+    Codex_approval_composer_live_wiring_checks.all_pins;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

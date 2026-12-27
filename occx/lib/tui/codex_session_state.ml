@@ -403,14 +403,33 @@ let bottom_override session =
       | Some (spec, selected) when not spec.picker_keep_composer ->
           Some (picker_lines ~width:session.width spec selected)
       | _ -> None)
+(* Warning notice forms decided by
+   Codex_composer_inline_status (warning_notice.rs
+   labels); the full form is the session label and the
+   render layer picks a narrower form by width.  The
+   show_warning_notice gating there is not wired: the
+   live gate is visible_warnings plus the hint-row
+   layout, registered as wiring debt. *)
+let warning_notice_host =
+  { Codex_composer_inline_status.popup_none = true;
+    passive_line_shown = true;
+    hint_override = false;
+    flash_visible = false;
+    history_search_open = false;
+    vim_query_open = false;
+    quit_hint_visible = false;
+    shortcut_label = "f2" }
+
 let warning_label session =
   let visible = visible_warnings session in
   if visible = [] then None
   else
-    Some
-      (Printf.sprintf "\xe2\x9a\xa0 %d warning%s \xc2\xb7 f2 to view"
-         (List.length visible)
-         (if List.length visible = 1 then "" else "s"))
+    match
+      Codex_composer_inline_status.warning_labels
+        warning_notice_host (List.length visible)
+    with
+    | full :: _ -> Some full
+    | [] -> None
 
 (* Blossom overlay: settled pose above the composer on
    the startup transcript; replay phase/opacity after

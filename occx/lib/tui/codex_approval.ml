@@ -214,7 +214,9 @@ type outcome =
 
 (* advance_queue (approval_overlay.rs): the next request
    is popped from the BACK of the queue (Vec::pop), so
-   queued prompts surface most-recent-first. *)
+   queued prompts surface most-recent-first.  Kept as
+   the fallback for decisions the overlay shape cannot
+   represent (see wiring note below). *)
 let advance t =
   match List.rev t.queue with
   | [] -> { current = None; queue = []; selected = 0; done_ = true }
@@ -222,10 +224,348 @@ let advance t =
       { current = Some next; queue = List.rev rest_rev; selected = 0;
         done_ = false }
 
+(* ---- live wiring to the overlay state machine ----
+   Close round B: selection application, shortcut
+   dispatch, cancel and queue advance are delegated to
+   Codex_approval_overlay_surface, the transcribed
+   approval_overlay.rs state machine (apply_selection /
+   try_handle_shortcut / cancel_current_request /
+   advance_queue, pop-from-back).  This module converts
+   between the live request/decision shapes and the
+   overlay shapes and projects the overlay back;
+   navigation / enter / digit handling stays here (the
+   ListSelectionView host side upstream), and enqueue
+   stays here because the live first prompt surfaces
+   immediately rather than through the queue.
+   Registered conversion limits: the live request
+   carries no thread label, environment or permissions
+   profile, so labels are None and the profile is a
+   sentinel that only distinguishes grant from deny in
+   the overlay effect stream (never rendered or
+   persisted); a network-policy amendment is encoded
+   by action because the live decision carries no
+   amendment id; file-change amendment decisions,
+   which options_for never produces, fall back to the
+   local advance above. *)
+module Overlay = Codex_approval_overlay_surface
+module Chord = Codex_keymap_chord_context_surface
+module Runtime_keymap = Codex_keymap_runtime_surface
+
+let chord_binding_of_keymap (b : Codex_keymap.binding) =
+  let modifiers =
+    List.fold_left
+      (fun acc part ->
+        acc
+        lor
+        match part with
+        | "shift" -> Chord.modifier_shift
+        | "ctrl" | "control" -> Chord.modifier_control
+        | "alt" -> Chord.modifier_alt
+        | "super" -> Chord.modifier_super
+        | _ -> 0)
+      0
+      (String.split_on_char '+' b.modifiers)
+  in
+  let code =
+    match b.key with
+    | "Esc" -> Some Chord.Esc
+    | "Enter" -> Some Chord.Enter
+    | "Tab" -> Some Chord.Tab
+    | "Backspace" -> Some Chord.Backspace
+    | k when String.length k = 1 -> Some (Chord.Char k.[0])
+    | _ -> None
+  in
+  Option.map (fun code -> Chord.binding code modifiers) code
+
+let overlay_bindings context action =
+  List.filter_map chord_binding_of_keymap
+    (Codex_keymap.bindings_for context action)
+
+let overlay_keymaps () =
+  let approval_table =
+    List.map
+      (fun action -> (action, overlay_bindings "approval" action))
+      [ "open_fullscreen"; "open_thread"; "approve";
+        "approve_for_session"; "approve_for_prefix"; "deny";
+        "decline"; "cancel" ]
+  in
+  let list_table =
+    List.map
+      (fun action -> (action, overlay_bindings "list" action))
+      [ "accept"; "cancel" ]
+  in
+  ( { Runtime_keymap.approval_table;
+      approval_chord_hints = Chord.chord_keymap_default () },
+    { Runtime_keymap.list_table;
+      list_chord_hints = Chord.chord_keymap_default () } )
+
+(* Shortcut bindings per live option action, mirroring
+   shortcut_pressed below. *)
+let option_shortcuts = function
+  | "strict_auto_review_r" -> [ Chord.plain (Chord.Char 'r') ]
+  | "decline_without_esc" -> [ Chord.plain (Chord.Char 'n') ]
+  | "cancel_with_esc" ->
+      Chord.plain Chord.Esc :: overlay_bindings "approval" "cancel"
+  | action -> overlay_bindings "approval" action
+
+let overlay_exec_decision = function
+  | Accept -> Some Overlay.Command_accept
+  | Accept_for_session -> Some Overlay.Command_accept_for_session
+  | Accept_with_execpolicy_amendment prefix ->
+      Some (Overlay.Command_accept_with_execpolicy_amendment prefix)
+  | Apply_network_policy_amendment `Allow ->
+      Some (Overlay.Command_apply_network_policy_amendment "allow")
+  | Apply_network_policy_amendment `Deny ->
+      Some (Overlay.Command_apply_network_policy_amendment "deny")
+  | Decline -> Some Overlay.Command_decline
+  | Cancel -> Some Overlay.Command_cancel
+
+let exec_decision_of_overlay = function
+  | Overlay.Command_accept -> Accept
+  | Overlay.Command_accept_for_session -> Accept_for_session
+  | Overlay.Command_accept_with_execpolicy_amendment prefix ->
+      Accept_with_execpolicy_amendment prefix
+  | Overlay.Command_apply_network_policy_amendment "deny" ->
+      Apply_network_policy_amendment `Deny
+  | Overlay.Command_apply_network_policy_amendment _ ->
+      Apply_network_policy_amendment `Allow
+  | Overlay.Command_decline -> Decline
+  | Overlay.Command_cancel -> Cancel
+
+let overlay_decision = function
+  | Command d ->
+      Option.map (fun d -> Overlay.Decision_command d)
+        (overlay_exec_decision d)
+  | File_change Accept ->
+      Some (Overlay.Decision_file_change Overlay.File_change_accept)
+  | File_change Accept_for_session ->
+      Some
+        (Overlay.Decision_file_change
+           Overlay.File_change_accept_for_session)
+  | File_change Decline ->
+      Some (Overlay.Decision_file_change Overlay.File_change_decline)
+  | File_change Cancel ->
+      Some (Overlay.Decision_file_change Overlay.File_change_cancel)
+  | File_change _ -> None
+  | Permissions Grant_for_turn ->
+      Some (Overlay.Decision_permissions Overlay.Grant_for_turn)
+  | Permissions Grant_for_turn_with_strict_auto_review ->
+      Some
+        (Overlay.Decision_permissions
+           Overlay.Grant_for_turn_with_strict_auto_review)
+  | Permissions Grant_for_session ->
+      Some (Overlay.Decision_permissions Overlay.Grant_for_session)
+  | Permissions Deny_permissions ->
+      Some (Overlay.Decision_permissions Overlay.Permissions_deny)
+  | Mcp_elicitation `Accept ->
+      Some
+        (Overlay.Decision_mcp_elicitation Overlay.Elicitation_accept)
+  | Mcp_elicitation `Decline ->
+      Some
+        (Overlay.Decision_mcp_elicitation Overlay.Elicitation_decline)
+  | Mcp_elicitation `Cancel ->
+      Some
+        (Overlay.Decision_mcp_elicitation Overlay.Elicitation_cancel)
+
+let overlay_options req =
+  List.filter_map
+    (fun (o : option_) ->
+      Option.map
+        (fun decision ->
+          { Overlay.option_label = o.label;
+            option_decision = decision;
+            option_shortcuts = option_shortcuts o.shortcut_action })
+        (overlay_decision o.decision))
+    (options_for req)
+
+(* Sentinel profile: see wiring note. *)
+let overlay_permissions_profile =
+  { Overlay.network_enabled = Some true;
+    file_system_entries = None }
+
+let overlay_request = function
+  | Exec
+      { thread_id; id; command; reason; available_decisions;
+        network_host; has_additional_permissions } ->
+      Overlay.Exec_request
+        { exec_kind = Overlay.Command_kind;
+          exec_thread_id = thread_id;
+          exec_thread_label = None;
+          exec_id = id;
+          exec_environment_id = None;
+          exec_command = command;
+          exec_reason = reason;
+          exec_available_decisions =
+            List.filter_map overlay_exec_decision available_decisions;
+          exec_network_approval_context =
+            Option.map
+              (fun host ->
+                { Overlay.protocol = Overlay.Protocol_https; host })
+              network_host;
+          exec_additional_permissions =
+            (if has_additional_permissions then
+               Some overlay_permissions_profile
+             else None) }
+  | Permissions_req { thread_id; request_id; reason } ->
+      Overlay.Permissions_request
+        { perm_thread_id = thread_id;
+          perm_thread_label = None;
+          perm_request_id = request_id;
+          perm_environment_id = None;
+          perm_reason = reason;
+          perm_permissions = overlay_permissions_profile }
+  | Apply_patch { thread_id; id; reason; changed_files } ->
+      Overlay.Apply_patch_request
+        { patch_thread_id = thread_id;
+          patch_thread_label = None;
+          patch_id = id;
+          patch_reason = reason;
+          patch_cwd = None;
+          patch_changes =
+            List.map
+              (fun change_path -> { Overlay.change_path })
+              changed_files }
+  | Mcp_elicitation_req
+      { thread_id; server_name; request_id; message;
+        has_required_fields } ->
+      Overlay.Mcp_elicitation_request
+        { elicitation_has_required_fields = has_required_fields;
+          elicitation_thread_id = thread_id;
+          elicitation_thread_label = None;
+          elicitation_server_name = server_name;
+          elicitation_environment_id = None;
+          elicitation_request_id = request_id;
+          elicitation_message = message }
+
+let request_of_overlay = function
+  | Overlay.Exec_request r ->
+      Exec
+        { thread_id = r.exec_thread_id;
+          id = r.exec_id;
+          command = r.exec_command;
+          reason = r.exec_reason;
+          available_decisions =
+            List.map exec_decision_of_overlay
+              r.exec_available_decisions;
+          network_host =
+            Option.map
+              (fun (c : Overlay.network_approval_context) -> c.host)
+              r.exec_network_approval_context;
+          has_additional_permissions =
+            r.exec_additional_permissions <> None }
+  | Overlay.Permissions_request r ->
+      Permissions_req
+        { thread_id = r.perm_thread_id;
+          request_id = r.perm_request_id;
+          reason = r.perm_reason }
+  | Overlay.Apply_patch_request r ->
+      Apply_patch
+        { thread_id = r.patch_thread_id;
+          id = r.patch_id;
+          reason = r.patch_reason;
+          changed_files =
+            List.map
+              (fun (c : Overlay.file_update_change) -> c.change_path)
+              r.patch_changes }
+  | Overlay.Mcp_elicitation_request r ->
+      Mcp_elicitation_req
+        { thread_id = r.elicitation_thread_id;
+          server_name = r.elicitation_server_name;
+          request_id = r.elicitation_request_id;
+          message = r.elicitation_message;
+          has_required_fields = r.elicitation_has_required_fields }
+
+let overlay_of_t t req =
+  let approval_keymap, list_keymap = overlay_keymaps () in
+  { Overlay.current_request = Some (overlay_request req);
+    queue = List.map overlay_request t.queue;
+    options = overlay_options req;
+    queued_prompt_needs_draw = false;
+    done_ = t.done_;
+    approval_keymap;
+    list_keymap;
+    effects = [] }
+
+let build_overlay_options overlay_req =
+  overlay_options (request_of_overlay overlay_req)
+
+let t_of_overlay (overlay : Overlay.approval_overlay) =
+  if overlay.done_ then
+    { current = None; queue = []; selected = 0; done_ = true }
+  else
+    { current = Option.map request_of_overlay overlay.current_request;
+      queue = List.map request_of_overlay overlay.queue;
+      selected = 0;
+      done_ = false }
+
+(* The decision the overlay emitted, if any.  A
+   permissions response carrying the sentinel profile
+   is a grant; the empty profile is the deny. *)
+let decision_of_effects effects =
+  List.find_map
+    (function
+      | Overlay.Exec_approval (_, _, d) ->
+          Some (Command (exec_decision_of_overlay d))
+      | Overlay.Patch_approval (_, _, d) ->
+          Some
+            (File_change
+               (match d with
+                | Overlay.File_change_accept -> Accept
+                | Overlay.File_change_accept_for_session ->
+                    Accept_for_session
+                | Overlay.File_change_decline -> Decline
+                | Overlay.File_change_cancel -> Cancel))
+      | Overlay.Request_permissions_response
+          (_, _, profile, scope, strict) ->
+          Some
+            (Permissions
+               (if profile = overlay_permissions_profile then
+                  match scope with
+                  | `Session -> Grant_for_session
+                  | `Turn ->
+                      if strict then
+                        Grant_for_turn_with_strict_auto_review
+                      else Grant_for_turn
+                else Deny_permissions))
+      | Overlay.Resolve_elicitation (_, _, _, action) ->
+          Some
+            (Mcp_elicitation
+               (match action with
+                | Overlay.Elicitation_accept -> `Accept
+                | Overlay.Elicitation_decline -> `Decline
+                | Overlay.Elicitation_cancel -> `Cancel))
+      | Overlay.Insert_history_cell _
+      | Overlay.Full_screen_approval_request _
+      | Overlay.Select_agent_thread _ -> None)
+    effects
+
+let outcome_of_overlay t req overlay =
+  match decision_of_effects overlay.Overlay.effects with
+  | Some decision -> Decided (req, decision, t_of_overlay overlay)
+  | None -> Ignored t
+
 let decide t opt =
   match t.current with
   | None -> Ignored t
-  | Some req -> Decided (req, opt.decision, advance t)
+  | Some req -> (
+      let options = options_for req in
+      let index =
+        let rec go i = function
+          | [] -> None
+          | (o : option_) :: rest ->
+              if o.label = opt.label && o.decision = opt.decision
+              then Some i
+              else go (i + 1) rest
+        in
+        go 0 options
+      in
+      match (index, overlay_decision opt.decision) with
+      | Some idx, Some _ ->
+          let overlay = overlay_of_t t req in
+          Overlay.apply_selection ~build_options:build_overlay_options
+            overlay idx;
+          outcome_of_overlay t req overlay
+      | _ -> Decided (req, opt.decision, advance t))
 
 (* cancel_current_request (approval_overlay.rs), reached
    via list.cancel (esc), on_ctrl_c, and -- in this port,
@@ -235,27 +575,57 @@ let decide t opt =
    whole queue; denying permissions answers only the
    current request and the queue advances.  This is NOT
    the same as selecting the Cancel option (n / enter),
-   which advances the queue like any other selection. *)
+   which advances the queue like any other selection.
+   Delegated to the overlay state machine. *)
 let cancel_current t =
   match t.current with
   | None -> Ignored t
-  | Some (Permissions_req _ as req) ->
-      Decided (req, Permissions Deny_permissions, advance t)
-  | Some (Exec _ as req) ->
-      Decided
-        ( req,
-          Command Cancel,
-          { current = None; queue = []; selected = 0; done_ = true } )
-  | Some (Apply_patch _ as req) ->
-      Decided
-        ( req,
-          File_change Cancel,
-          { current = None; queue = []; selected = 0; done_ = true } )
-  | Some (Mcp_elicitation_req _ as req) ->
-      Decided
-        ( req,
-          Mcp_elicitation `Cancel,
-          { current = None; queue = []; selected = 0; done_ = true } )
+  | Some req ->
+      let overlay = overlay_of_t t req in
+      Overlay.cancel_current_request
+        ~build_options:build_overlay_options overlay;
+      outcome_of_overlay t req overlay
+
+(* Footer hint text for the live paint, composed by
+   the overlay state machine (approval_footer_hint):
+   accept/cancel primary hints from the list keymap,
+   plus the open-thread affordance for labelled
+   threads (the live request carries no label yet, so
+   that arm is registered, not reachable). *)
+let footer_hint_text req =
+  let approval_keymap, list_keymap = overlay_keymaps () in
+  let hint_text = function
+    | Chord.Hint_single { Chord.code; _ } -> (
+        match code with
+        | Chord.Enter -> "enter"
+        | Chord.Esc -> "esc"
+        | Chord.Tab -> "tab"
+        | Chord.Back_tab -> "backtab"
+        | Chord.Backspace -> "backspace"
+        | Chord.Char c -> String.make 1 c
+        | Chord.F n -> "f" ^ string_of_int n
+        | Chord.Other_key name -> name)
+    | Chord.Hint_chord _ -> ""
+  in
+  let accept_cancel_hint_line accept accept_label cancel cancel_label =
+    let first =
+      match accept with
+      | Some hint -> [ "Press " ^ hint_text hint ^ " " ^ accept_label ]
+      | None -> []
+    in
+    let second =
+      match cancel with
+      | Some hint ->
+          [ (if first = [] then "Press " else " or ")
+            ^ hint_text hint ^ " " ^ cancel_label ]
+      | None -> []
+    in
+    first @ second
+  in
+  Overlay.approval_footer_hint ~accept_cancel_hint_line ~hint_text
+    ~parse_keybinding:(fun _ -> None)
+    (overlay_request req) approval_keymap list_keymap
+  |> String.concat ""
 
 let shortcut_pressed action (ev : Codex_key.event) =
   match action with
@@ -280,6 +650,27 @@ let shortcut_pressed action (ev : Codex_key.event) =
    plain digits 1-9 select-and-accept that row
    (auto_number_shortcuts).  Everything else is ignored:
    the composer behind the overlay sees no input. *)
+let chord_event_of_key (ev : Codex_key.event) =
+  let code =
+    match ev.code with
+    | Codex_key.Char c -> Chord.Char c
+    | Codex_key.Enter -> Chord.Enter
+    | Codex_key.Tab -> Chord.Tab
+    | Codex_key.Esc -> Chord.Esc
+    | Codex_key.Backspace -> Chord.Backspace
+    | Codex_key.F n -> Chord.F n
+    | _ -> Chord.Other_key "other"
+  in
+  let modifiers =
+    (if ev.modifiers.shift then Chord.modifier_shift else 0)
+    lor (if ev.modifiers.ctrl then Chord.modifier_control else 0)
+    lor (if ev.modifiers.alt then Chord.modifier_alt else 0)
+    lor (if ev.modifiers.super_ then Chord.modifier_super else 0)
+  in
+  { Chord.event_code = code;
+    event_modifiers = modifiers;
+    event_kind = `Press }
+
 let handle_key t (ev : Codex_key.event) =
   match t.current with
   | None -> Ignored t
@@ -288,42 +679,47 @@ let handle_key t (ev : Codex_key.event) =
       let n = List.length options in
       let selected = max 0 (min t.selected (n - 1)) in
       if
-        Codex_key.action_pressed "list" "cancel" ev
-        || ev = Codex_key.with_ctrl (Codex_key.Char 'c')
+        ev = Codex_key.with_ctrl (Codex_key.Char 'c')
         || ev = Codex_key.with_ctrl (Codex_key.Char 'd')
       then cancel_current t
       else
-        match
-          List.find_opt
-            (fun o -> shortcut_pressed o.shortcut_action ev)
-            options
-        with
-        | Some o -> decide t o
-        | None ->
-            if n = 0 then Ignored t
-            else if Codex_key.action_pressed "list" "move_down" ev then
-              Moved { t with selected = (selected + 1) mod n }
-            else if Codex_key.action_pressed "list" "move_up" ev then
-              Moved { t with selected = (selected + n - 1) mod n }
-            else if Codex_key.action_pressed "list" "page_down" ev then
-              (* page step = visible rows (max_popup_rows 8),
-                 clamped, no wrap (scroll_state.rs) *)
-              Moved
-                { t with selected = min (selected + min n 8) (n - 1) }
-            else if Codex_key.action_pressed "list" "page_up" ev then
-              Moved { t with selected = max (selected - min n 8) 0 }
-            else if Codex_key.action_pressed "list" "jump_top" ev then
-              Moved { t with selected = 0 }
-            else if Codex_key.action_pressed "list" "jump_bottom" ev then
-              Moved { t with selected = n - 1 }
-            else if Codex_key.action_pressed "list" "accept" ev then
-              decide t (List.nth options selected)
-            else
-              match ev with
-              | { Codex_key.code = Codex_key.Char c;
-                  modifiers = { ctrl = false; alt = false; _ } }
-                when c >= '1' && c <= '9' ->
-                  let idx = Char.code c - Char.code '1' in
-                  if idx < n then decide t (List.nth options idx)
-                  else Ignored t
-              | _ -> Ignored t
+        (* Shortcut dispatch delegated to the overlay
+           state machine (try_handle_shortcut): fullscreen
+           and open-thread first (no live surface yet, so
+           those effects decide nothing), then list.cancel
+           (esc), then the option shortcuts.  Everything
+           else falls through to list navigation below;
+           the composer behind the overlay sees no input. *)
+        let overlay = overlay_of_t t req in
+        if
+          Overlay.try_handle_shortcut
+            ~build_options:build_overlay_options overlay
+            (chord_event_of_key ev)
+        then outcome_of_overlay t req overlay
+        else if n = 0 then Ignored t
+        else if Codex_key.action_pressed "list" "move_down" ev then
+          Moved { t with selected = (selected + 1) mod n }
+        else if Codex_key.action_pressed "list" "move_up" ev then
+          Moved { t with selected = (selected + n - 1) mod n }
+        else if Codex_key.action_pressed "list" "page_down" ev then
+          (* page step = visible rows (max_popup_rows 8),
+             clamped, no wrap (scroll_state.rs) *)
+          Moved
+            { t with selected = min (selected + min n 8) (n - 1) }
+        else if Codex_key.action_pressed "list" "page_up" ev then
+          Moved { t with selected = max (selected - min n 8) 0 }
+        else if Codex_key.action_pressed "list" "jump_top" ev then
+          Moved { t with selected = 0 }
+        else if Codex_key.action_pressed "list" "jump_bottom" ev then
+          Moved { t with selected = n - 1 }
+        else if Codex_key.action_pressed "list" "accept" ev then
+          decide t (List.nth options selected)
+        else
+          match ev with
+          | { Codex_key.code = Codex_key.Char c;
+              modifiers = { ctrl = false; alt = false; _ } }
+            when c >= '1' && c <= '9' ->
+              let idx = Char.code c - Char.code '1' in
+              if idx < n then decide t (List.nth options idx)
+              else Ignored t
+          | _ -> Ignored t
