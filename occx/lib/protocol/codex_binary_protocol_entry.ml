@@ -2296,3 +2296,9 @@ let client_request_object_specs_wire_strict_depth_gate_entry =
 let client_request_read_list_wire_strict_depth_gate_entry =
   Codex_client_request_read_list_wire_strict_unit_depth_probes
   .client_request_read_list_wire_strict_depth_gate
+
+(* Client-request account wire-strict unit-depth gate
+   (unit-test round 20 wiring). *)
+let client_request_account_wire_strict_depth_gate_entry =
+  Codex_client_request_account_wire_strict_unit_depth_probes
+  .client_request_account_wire_strict_depth_gate

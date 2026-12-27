@@ -39,13 +39,15 @@
    unit-test round 17, so a forged approvalPolicy / sandbox /
    identity field errors on the main decode path; their
    method/scope/experimental arms are transcribed exactly.
-   Unit-test round 18: the mutating / exec / fs / environment /
-   initialize Object_specs client variants validate present
-   fields (argv, sandbox policy, absolute paths, closed goal /
-   credit enums, capability types) instead of keeping forged
-   values as typed wire; read/list Object_specs arms remain
-   presence/default/duplicate-only and are registered as the
-   residual.
+   Unit-test rounds 18-19: the mutating / exec / fs /
+   environment / initialize and read/list Object_specs client
+   variants validate present fields instead of keeping forged
+   values as typed wire.  Unit-test round 20: the Nullable
+   account read arms, the tagged account/login/start variants
+   and the untagged getConversationSummary arms delegate to
+   Codex_app_server_account_params_codecs for the same
+   present-field typing (closed appBrand/providerId enums,
+   ThreadId UUID shape, untagged variant order).
    Serialization scope reads the key field from normalized
    params, matching the macro field paths.
    ococ overlap (registered only, per standing rule): ococ has no
@@ -56,6 +58,7 @@ module W = Codex_app_server_v2_wire_codecs
 module Mcp_wire = Codex_app_server_v2_exec_policy_mcp_codecs
 module Thread_turn = Codex_app_server_v2_thread_turn_codecs
 module Plugin = Codex_app_server_v2_item_plugin_codecs
+module Account_params = Codex_app_server_account_params_codecs
 
 let ( let* ) = Result.bind
 
@@ -222,23 +225,6 @@ let initialize_specs =
   [ nested_req "clientInfo"
       [ req "name"; opt "title"; req "version" ];
     nested_skip "capabilities" initialize_capabilities_specs ]
-
-let login_account_variants =
-  [ ("apiKey", [ req "apiKey" ]);
-    ( "chatgpt",
-      [ bool_skip "codexStreamlinedLogin";
-        bool_skip "useHostedLoginSuccessPage";
-        opt "appBrand" ] );
-    ("chatgptDeviceCode", []);
-    ( "chatgptAuthTokens",
-      [ req "accessToken"; req "chatgptAccountId"; opt "chatgptPlanType" ] );
-    ("amazonBedrock", [ req "apiKey"; req "region"; opt "providerId" ]);
-    ( "amazonBedrockAccessKeys",
-      [ req "accessKeyId";
-        req "secretAccessKey";
-        opt "sessionToken";
-        req "region";
-        opt "providerId" ] ) ]
 
 let login_account_experimental_reasons =
   [ ("chatgptAuthTokens", "account/login/start.chatgptAuthTokens");
@@ -483,6 +469,7 @@ type params_kind =
   | Flatten_tagged_params of
       field_spec list * string * (string * field_spec list) list
   | Custom_params of (J.t -> (J.t, string) result)
+  | Nullable_custom_params of (J.t -> (J.t, string) result)
 
 type definition = {
   def_variant : string;
@@ -972,18 +959,18 @@ let client_definitions =
       (Custom_params Mcp_wire.mcp_resource_read_params_of_json)
       (Scope_optional_thread "threadId") Exp_none;
     define "LoginAccount" "account/login/start"
-      (Tagged_params ("type", login_account_variants))
+      (Custom_params Account_params.login_account_params_of_json)
       (Scope_global "account-auth") Exp_inspect_login_tag;
     define "LogoutAccount" "account/logout" Unit_optional
       (Scope_global "account-auth") Exp_none;
     define "GetAccountRateLimits" "account/rateLimits/read"
-      (Nullable_object
-         [ opt "threadId";
-           bool_skip "supportsLunaReserve";
-           bool_skip "excludeResetCreditDetails" ])
+      (Nullable_custom_params
+         Account_params.get_account_rate_limits_params_of_json)
       Scope_none Exp_none;
     define "GetAccountTokenUsage" "account/usage/read"
-      (Nullable_object [ opt "threadId" ]) Scope_none Exp_none;
+      (Nullable_custom_params
+         Account_params.get_account_token_usage_params_of_json)
+      Scope_none Exp_none;
     define "GetWorkspaceMessages" "account/workspaceMessages/read"
       Unit_optional Scope_none Exp_none;
     define "SendAddCreditsNudgeEmail" "account/sendAddCreditsNudgeEmail"
@@ -1006,8 +993,8 @@ let client_definitions =
       (Object_specs [ bool_skip "refreshToken" ])
       (Scope_global "account-auth") Exp_none;
     define "GetConversationSummary" "getConversationSummary"
-      (Untagged_params
-         [ [ req "rolloutPath" ]; [ req "conversationId" ] ])
+      (Custom_params
+         Account_params.get_conversation_summary_params_of_json)
       Scope_none Exp_none;
     define "FuzzyFileSearchSessionUpdate" "fuzzyFileSearch/sessionUpdate"
       (Custom_params (req_string_params [ "sessionId"; "query" ]))
@@ -1581,6 +1568,11 @@ let normalize_params kind params =
       Ok (Some normalized)
   | Custom_params _, None -> Error "missing field `params`"
   | Custom_params decode, Some json ->
+      let* normalized = decode json in
+      Ok (Some normalized)
+  | Nullable_custom_params _, None -> Ok None
+  | Nullable_custom_params _, Some J.Null -> Ok None
+  | Nullable_custom_params decode, Some json ->
       let* normalized = decode json in
       Ok (Some normalized)
 

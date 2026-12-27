@@ -12966,3 +12966,64 @@ pre-round total: 27 depth probes + 3 count pins + 1
 binary-entry gate; first run 4,242 ok / 22 FAIL as above;
 runs CPU-starved by concurrent tracks).  Remaining primary
 body occurrences 0 (unchanged).
+
+Unit-test surface round 20 (protocol line, denominator 399
+unchanged): client-request account params wire strictness
+cluster, the residual registered in round 19 -- the two
+Nullable_object account arms (account/rateLimits/read,
+account/usage/read), the tagged account/login/start
+variants and the untagged getConversationSummary arms:
+0 upstream cases transcribed (these envelope arms have
+none of their own), 26 checks in
+codex_client_request_account_wire_strict_unit_depth_probes.ml
+(lion four-way: pure semantics 26, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+a numeric threadId must never scope a rate-limit/usage
+read to a fabricated thread, a numeric apiKey /
+accessToken / chatgptAccountId / region / access-key field
+must never decode as a credential, a near-miss appBrand
+(Codex/chatGPT; upstream LoginAppBrand is lowercase) or
+providerId (camelCase; upstream BedrockProviderId is
+kebab-case) must never decode, and a numeric rolloutPath
+or non-UUID conversationId must never decode as a summary
+target; untagged order is pinned (string rolloutPath wins
+beside a malformed conversationId, malformed rolloutPath
+falls through to a valid conversationId).  First run:
+4,282 ok / 12 FAIL, all in the new surface, frozen as
+nullable, login, summary and make/gate clusters.  All were
+real production gaps fixed in production bodies only: new
+codex_app_server_account_params_codecs carries the strict
+decoders (present-field typing, closed appBrand/providerId
+enums, duplicate known fields error, unknown fields
+ignored, Option absent-or-null reads None, bool defaults
+skip when false, ThreadId UUID shape, untagged variant
+order) and the envelope delegates the four arms to it
+(Nullable_custom_params keeps absent-or-null params as
+None); the envelope file stays under the 2000-line cap.
+Wiring registry 3 points, every registered point has a
+caller, plus the
+client_request_account_wire_strict_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.  Registered residual: the tagged Account
+/ LoginAccountResponse response shapes and the server
+notification Object_specs arms still lack present-field
+inner typing beyond presence/defaults/duplicates; the
+envelope still defines only 56 of upstream's 200 client
+variants (the rest reject as unknown variants --
+fail-closed).
+
+Selftest (unit-test round 20): TMPDIR=
+~/workspace/.tmp-cache/ut20-protocol dune build -j 2
+--build-dir _build-ut20-protocol
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then the
+exe under the same TMPDIR; full protocol selfcheck: 4,294
+ok, 0 FAIL, "all self-checks passed" (+30 over the 4,264
+pre-round total: 26 depth probes + 3 count pins + 1
+binary-entry gate; first run 4,282 ok / 12 FAIL as above;
+one rerun after a runtime restart interrupted the second
+run with an empty log; runs CPU-starved by concurrent
+tracks).  Remaining primary body occurrences 0
+(unchanged).
