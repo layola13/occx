@@ -830,7 +830,10 @@
   codex_unit_test_resume_startup_agents_remainder_checks
   codex_widgets_clipboard_analytics_sidebar_state
   codex_unit_test_widgets_clipboard_analytics_sidebar_census
-  codex_unit_test_widgets_clipboard_analytics_sidebar_checks))
+  codex_unit_test_widgets_clipboard_analytics_sidebar_checks
+  codex_picker_popup_backtrack_pets_state
+  codex_unit_test_picker_popup_backtrack_pets_census
+  codex_unit_test_picker_popup_backtrack_pets_checks))
 
 (executable
  (name codex_tui_selftest)

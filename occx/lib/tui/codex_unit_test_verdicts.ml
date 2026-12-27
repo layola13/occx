@@ -5835,3 +5835,77 @@ let widgets_clipboard_analytics_sidebar_registry_pin =
   && registered_total_after_widgets_clipboard_analytics_sidebar
      = 6_029
   && residual_after_widgets_clipboard_analytics_sidebar = 1_378
+
+(* Unit-test surface, tui support round 9 line B
+   (2026-12-27): picker/popup/list remainder on the
+   round-8 integrated base (registered 5,945, residual
+   1,462 of 7,407).  bottom_pane proper verified
+   census- and pin-complete; this line claims the
+   remaining census-unregistered picker/popup/list
+   surfaces.  Lion four-way: A pure semantic 33, B mock
+   IO 41, D snapshot golden 10, C platform blocked 0.
+   Dual caliber, never mixed: A+B 74 versus D 10;
+   74 + 10 = 84 net.  Pin/live dual count: 84
+   executable pins, live-wired 0 (registered unwired
+   gap: live loops do not yet delegate to
+   codex_picker_popup_backtrack_pets_state; wiring
+   debt balance 84).  Standalone registered 6,029,
+   residual 1,378; parallel round-9 lines must not sum
+   standalone figures. *)
+let picker_popup_backtrack_pets_clusters =
+  [ { upstream_file = "src/app_backtrack.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit picker popup backtrack pets";
+      note = "steer/in-progress/hidden prompts never editable" };
+    { upstream_file =
+        "src/external_agent_config_migration mod/flow/source tests";
+      upstream_tests = 22; verdict = Consistent;
+      occx_check = "unit picker popup backtrack pets";
+      note = "empty selection never proceeds; escape skips" };
+    { upstream_file =
+        "src/pets picker/model/ambient/asset/mod/preview tests";
+      upstream_tests = 37; verdict = Consistent;
+      occx_check = "unit picker popup backtrack pets";
+      note = "manifest escape and frame bounds rejected" };
+    { upstream_file = "src/slash_command.rs";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit picker popup backtrack pets";
+      note = "canonical names and aliases" };
+    { upstream_file = "src/update_prompt.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit picker popup backtrack pets";
+      note = "ctrl-c/esc skip, navigation wraps" } ]
+
+let picker_popup_backtrack_pets_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    picker_popup_backtrack_pets_clusters
+
+let picker_popup_backtrack_pets_blocked_tests = 0
+let picker_popup_backtrack_pets_semantic_pins = 33 + 41
+let picker_popup_backtrack_pets_snapshot_frozen = 10
+let picker_popup_backtrack_pets_live_wired = 0
+
+let registered_total_after_picker_popup_backtrack_pets =
+  registered_total_after_support_round_eight
+  + picker_popup_backtrack_pets_mapped_tests
+  - picker_popup_backtrack_pets_blocked_tests
+
+let residual_after_picker_popup_backtrack_pets =
+  upstream_denominator
+  - registered_total_after_picker_popup_backtrack_pets
+
+let picker_popup_backtrack_pets_registry_pin =
+  picker_popup_backtrack_pets_mapped_tests = 84
+  && List.length picker_popup_backtrack_pets_clusters = 5
+  && picker_popup_backtrack_pets_blocked_tests = 0
+  && picker_popup_backtrack_pets_semantic_pins = 74
+  && picker_popup_backtrack_pets_snapshot_frozen = 10
+  && picker_popup_backtrack_pets_semantic_pins
+     + picker_popup_backtrack_pets_snapshot_frozen
+     + picker_popup_backtrack_pets_blocked_tests
+     = picker_popup_backtrack_pets_mapped_tests
+  && picker_popup_backtrack_pets_live_wired = 0
+  && registered_total_after_picker_popup_backtrack_pets
+     = 6_029
+  && residual_after_picker_popup_backtrack_pets = 1_378
+

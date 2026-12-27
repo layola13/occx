@@ -13262,3 +13262,54 @@ changed; not pushed.
 selftest 6728 checks ok (6642 baseline + 84 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir, TMPDIR isolated).
+
+### Unit-test surface tui support round 9 line B (2026-12-27)
+
+Picker/popup/list remainder cluster on the round-8
+integrated base (registered 5,945, residual 1,462 of
+7,407).  Assigned bottom_pane remaining surface was
+verified by name against every prior census, checks
+module, the verdicts registry and this file:
+bottom_pane proper (composer/popup/picker/list) is
+already census- and pin-complete (its only unpinned
+census names are the mcp elicitation 23 already
+claimed by the approval-elicitation expansion), so
+this line takes the remaining census-unregistered
+picker/popup/list-class surfaces: backtrack prompt
+list 13 + external-agent migration picker/flow/source
+22 + pets picker/model/ambient/asset/render 37 +
+slash-command list 5 + update popup 7 = 84 gross, all
+net new (prompt_snapshot is a distinct occurrence
+from the bottom_pane one of the same name); blocked
+0.  Lion four-way: A pure semantic 33, B mock IO 41,
+D snapshot golden 10 (format frozen, state/wording
+pinned, never auto-accepted), C platform blocked 0.
+Dual caliber, never mixed: A+B = 74 versus D = 10.
+Pin/live double count: 84 executable pins, live-wired
+0, wiring debt balance 84 registered (live loops do
+not yet delegate to
+codex_picker_popup_backtrack_pets_state).  Registered
+6,029, residual 1,378 standalone; parallel round-9
+lines must not sum standalone figures.
+
+Executable pins: 84 in
+codex_unit_test_picker_popup_backtrack_pets_checks
+over new production state
+codex_picker_popup_backtrack_pets_state.  Fail-open
+first: steer, in-progress, missing, stale and hidden
+review/nested prompts never become editable, empty
+migration selection never proceeds and numeric
+shortcuts follow only visible actions, escape/ctrl
+exits skip rather than import, pet manifests escaping
+their directory or violating frame/animation bounds
+are rejected, oversized downloads refuse without
+mutating the buffer, ctrl-c/esc on the update popup
+skip rather than update.  True deviation caught by a
+frozen pin and fixed in production state: in the
+migration customize view a numeric proceed shortcut
+only proceeds when the actions area has focus;
+from items focus it returns to summary.  Assertions
+not weakened.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+
