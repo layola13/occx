@@ -750,7 +750,10 @@
   codex_unit_test_composer_history_search_checks
   codex_chatwidget_status_rate_hook_state
   codex_unit_test_chatwidget_status_rate_hook_census
-  codex_unit_test_chatwidget_status_rate_hook_checks))
+  codex_unit_test_chatwidget_status_rate_hook_checks
+  codex_history_transcript_adjacent_state
+  codex_unit_test_history_transcript_adjacent_census
+  codex_unit_test_history_transcript_adjacent_checks))
 
 (executable
  (name codex_tui_selftest)

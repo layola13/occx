@@ -3883,3 +3883,62 @@ let chatwidget_status_rate_hook_registry_pin =
   && registered_total_after_chatwidget_status_rate_hook
      = 3_716
   && residual_after_chatwidget_status_rate_hook = 3_691
+(* ---- tui support round 4 line D: history/transcript
+   adjacent (2026-12-27) ----
+   History-cell tail 36 + transcript image 2 +
+   thread-transcript computer/tools 8 + transcript-view
+   follow/footer/layout/prompt-header/turn-details/
+   right-click 39 = 85 gross, all net new (checked by
+   name against every census and the verdicts registry;
+   main render and diff/exec/git-diff render avoided),
+   blocked 0.  Dual caliber, never mixed: A+B semantic
+   82 (A 68 + B 14) versus D snapshot 3, golden frozen.
+   Standalone from the round-3 integrated base 3,631:
+   registered 3,716, residual 3,691 of 7,407; parallel
+   round-4 lines must not sum standalone figures.
+   Fail-open first: visible boundaries block computer
+   joins, failed tools stay failed, unconfirmed copies
+   keep selection, foreign images never load.  New
+   production state codex_history_transcript_adjacent_state.
+   Registered unwired gap: live paint/view loops do not
+   yet delegate to the new state module.  ococ overlap
+   registered only. *)
+
+let history_transcript_adjacent_clusters =
+  [ { upstream_file = "src/history_cell/tests.rs (tail 36)";
+      upstream_tests = 36; verdict = Consistent;
+      occx_check = "unit history transcript adjacent";
+      note = "reasoning transcript-only; urls gutter-wrapped" };
+    { upstream_file = "src/transcript_image_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit history transcript adjacent";
+      note = "pad scale; sixel budget" };
+    { upstream_file = "src/thread_transcript computer/tools";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit history transcript adjacent";
+      note = "visible boundary blocks join; failed stays failed" };
+    { upstream_file = "src/transcript_view follow/footer/layout/header";
+      upstream_tests = 39; verdict = Consistent;
+      occx_check = "unit history transcript adjacent";
+      note = "hidden control eats no clicks; copy confirmed only" } ]
+
+let history_transcript_adjacent_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    history_transcript_adjacent_clusters
+
+let history_transcript_adjacent_blocked_tests = 0
+
+let registered_total_after_history_transcript_adjacent =
+  3_631 + history_transcript_adjacent_mapped_tests
+  - history_transcript_adjacent_blocked_tests
+
+let residual_after_history_transcript_adjacent =
+  upstream_denominator
+  - registered_total_after_history_transcript_adjacent
+
+let history_transcript_adjacent_registry_pin =
+  history_transcript_adjacent_mapped_tests = 85
+  && List.length history_transcript_adjacent_clusters = 4
+  && history_transcript_adjacent_blocked_tests = 0
+  && registered_total_after_history_transcript_adjacent = 3_716
+  && residual_after_history_transcript_adjacent = 3_691

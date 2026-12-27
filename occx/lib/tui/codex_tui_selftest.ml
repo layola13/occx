@@ -5596,4 +5596,13 @@ let () =
   check "unit test verdicts chatwidget status rate hook registry"
     Codex_unit_test_verdicts
     .chatwidget_status_rate_hook_registry_pin;
+  check "unit history transcript adjacent census registry"
+    Codex_unit_test_history_transcript_adjacent_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit history transcript adjacent " ^ name) ok)
+    Codex_unit_test_history_transcript_adjacent_checks.all_pins;
+  check "unit test verdicts history transcript adjacent registry"
+    Codex_unit_test_verdicts
+    .history_transcript_adjacent_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

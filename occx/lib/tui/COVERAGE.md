@@ -11821,3 +11821,44 @@ pending/shown/recovering and hook activity pins. ococ
 overlap registered only. Only occx/lib/tui/ changed;
 not pushed.
 selftest 4357 checks ok (4270 baseline + 85 pins + census + verdicts registry; dune build -j 2, separate build dir, isolated sparse worktree).
+### Unit-test surface tui support round 4 line D (2026-12-27)
+
+History-cell tail (remaining 36 of history_cell/tests.rs:
+user/plan/reasoning/agent-markdown) + transcript image 2 +
+thread-transcript computer/tools 8 + transcript-view
+follow/footer/layout/prompt-header/turn-details/right-click
+39 = 85 gross, all net new (checked by name against every
+prior census and the verdicts registry; round-3 main render
+and diff/exec/git-diff render avoided), blocked 0.  Lion
+four-way: A pure semantic 68, B mock IO 14, D snapshot
+golden 3, C platform blocked 0.  Dual caliber, never mixed:
+A+B semantic pins 82 versus D snapshot entries 3 (golden
+format frozen, state/wording pinned).  Standalone from the
+round-3 integrated base 3,631: registered 3,716, residual
+3,691 of 7,407; parallel round-4 lines must not sum
+standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_history_transcript_adjacent_checks over new
+production state codex_history_transcript_adjacent_state.
+Fail-open first: visible items and cross-turn joins never
+merge computer groups, failed commands stay failed with
+missing/zero exit, unconfirmed/error copies retain the
+selection and reading position, foreign-workspace images
+never load, hidden follow controls never consume clicks,
+reasoning stays transcript-only.  Assertions not weakened.
+Registered unwired gap: live paint/view loops do not yet
+delegate to the new state module; pins cover decision
+surfaces, not end-to-end PTY frames.  Journey criteria:
+empty/error states via empty viewport, loading/failed
+footer and empty-comment reasoning pins; overlay gate via
+follow-control visibility pins.  ococ overlap registered
+only; no replacement.  Only occx/lib/tui/ files changed;
+not pushed.
+
+selftest 4357 checks ok (4270 baseline + 85 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir, isolated worktree).  First pin
+run froze one failure (unclosed reasoning header
+lost its literal bold markers), root-fixed in
+production, assertion not weakened.
