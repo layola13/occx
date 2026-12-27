@@ -5399,4 +5399,13 @@ let () =
   check "unit test verdicts app server session launch registry"
     Codex_unit_test_verdicts
     .app_server_session_launch_registry_pin;
+  check "unit approval elicitation link census registry"
+    Codex_unit_test_approval_elicitation_link_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit approval elicitation link " ^ name) ok)
+    Codex_unit_test_approval_elicitation_link_checks.all_pins;
+  check "unit test verdicts approval elicitation link registry"
+    Codex_unit_test_verdicts
+    .approval_elicitation_link_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

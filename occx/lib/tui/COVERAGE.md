@@ -10590,3 +10590,59 @@ occx/lib/tui/ files changed; not pushed.
 selftest 2577 checks ok (2486 baseline + 89 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir).
+
+### Unit-test surface twenty-second expansion (tui line, 2026-12-27)
+
+Approval-gate cluster after app-server session +
+launch: approval_overlay 37 + mcp_server_elicitation
+23 + app_link_view 23 = 83 of 7,407, classified in
+codex_unit_test_approval_elicitation_link_census:
+pure semantic 26, mock IO 35 (overlay key/channel
+harness), snapshot golden 22, platform blocked 0
+(windows foreign-path arm is a data branch; the
+Linux arm runs, nothing skip-counted).  Dual
+caliber: A+B semantic pins 61 and D snapshot
+entries 22 reported separately, never mixed;
+snapshot entries pinned on state/wording only,
+golden format stays frozen, not fake-cleared.
+Census alone does not reduce the residual.
+Executable semantic pins this round: 83 in
+codex_unit_test_approval_elicitation_link_checks,
+fail-open first: list-cancel/Esc/Ctrl-C never
+approve (Esc cancels elicitation even when decline
+also binds Esc), hidden network-deny-forever
+shortcut unbound, plain non-ASCII key never
+approves, untrusted auth URLs (http, userinfo,
+chatgpt.com suffix lookalikes) and generic URLs
+(http, userinfo) rejected, resolved-elsewhere
+dismissals emit nothing and non-matching dismissals
+keep the view, generic external action resolves
+without connector refresh while codex_apps install
+refreshes.  Registered executable 1,995 -> 2,078
+(mapped 83, blocked 0), residual 5,412 -> 5,329;
+no cross-track sums.  New production state machine
+codex_approval_elicitation_link_state, reusing
+Codex_approval option labels, overlay-surface
+permission-rule formatting and elicitation_exec
+approval options.  True difference caught and
+fixed in reused production code: elicitation
+numeric_answer compared bounds as float, losing
+precision above 2^53 (accepted 9007199254740992
+against a 9007199254740993 minimum) and accepting
+integer text beyond u64; now exact i128 less_than
+1:1 with i64/u64 parse range and JSON number
+grammar, assertions not weakened.  First selftest
+runs froze 2 failures (apply-patch header dropped
+the reason URL; history-cell wrap did not break
+path tokens after '/'), each root-fixed in
+production or pin construction, then green.
+Journey criteria: empty/error states via empty
+command, no-changes destination and numeric
+validation pins; overlay gate via cancel/Esc/
+fullscreen/open-thread pins; PTY frame pins remain
+the first-expansion set, none re-counted.  ococ
+overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+selftest 2662 checks ok (2577 baseline + 83 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir).

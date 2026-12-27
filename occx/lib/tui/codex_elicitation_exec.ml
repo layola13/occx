@@ -230,36 +230,173 @@ let is_integer_text s =
     end
   end
 
-let is_number_text s =
-  match float_of_string_opt s with
-  | Some f -> f = f && abs_float f <> infinity
-  | None -> false
+(* Exact integer comparison on decimal text (i128 range):
+   upstream less_than compares as_i128 exactly; a float
+   comparison loses precision above 2^53 and would accept
+   e.g. 9007199254740992 against a minimum of
+   9007199254740993. *)
+let normalize_int_text s =
+  let neg, digits =
+    if String.length s > 0 && s.[0] = '-' then
+      (true, String.sub s 1 (String.length s - 1))
+    else if String.length s > 0 && s.[0] = '+' then
+      (false, String.sub s 1 (String.length s - 1))
+    else (false, s)
+  in
+  let rec strip i =
+    if i < String.length digits - 1 && digits.[i] = '0' then
+      strip (i + 1)
+    else String.sub digits i (String.length digits - i)
+  in
+  let digits = if digits = "" then "0" else strip 0 in
+  if digits = "0" then (false, "0") else (neg, digits)
+
+let compare_int_text a b =
+  let an, ad = normalize_int_text a in
+  let bn, bd = normalize_int_text b in
+  if an <> bn then if an then -1 else 1
+  else
+    let c =
+      if String.length ad <> String.length bd then
+        compare (String.length ad) (String.length bd)
+      else compare ad bd
+    in
+    if an then -c else c
+
+let int_text_in_range s lo hi =
+  is_integer_text s
+  && compare_int_text s lo >= 0
+  && compare_int_text s hi <= 0
+
+let as_i128_text s =
+  if
+    int_text_in_range s "-170141183460469231731687303715884105728"
+      "170141183460469231731687303715884105727"
+  then Some s
+  else None
+
+(* JSON number grammar (serde Number parse): no leading
+   plus, no bare fraction, no leading zeros. *)
+let is_json_number_text s =
+  let n = String.length s in
+  let digit i = i < n && s.[i] >= '0' && s.[i] <= '9' in
+  let rec digits i = if digit i then digits (i + 1) else i in
+  let i = if n > 0 && s.[0] = '-' then 1 else 0 in
+  if not (digit i) then false
+  else
+    let i = if s.[i] = '0' then i + 1 else digits i in
+    let i =
+      if i < n && s.[i] = '.' then
+        if digit (i + 1) then digits (i + 1) else -1
+      else i
+    in
+    if i < 0 then false
+    else if i < n && (s.[i] = 'e' || s.[i] = 'E') then
+      let j =
+        if i + 1 < n && (s.[i + 1] = '-' || s.[i + 1] = '+') then
+          i + 2
+        else i + 1
+      in
+      digit j && digits j = n
+    else i = n
+
+let is_number_text s = is_json_number_text s
+
+(* less_than 1:1: both i128 exact; mixed arms use the
+   saturating float cast (2^127 exclusive upper bound);
+   both non-i128 compare as f64; non-finite is an error. *)
+let less_than_text left right =
+  let float_of s =
+    match float_of_string_opt s with
+    | Some f when f = f && abs_float f <> infinity -> Ok f
+    | _ -> Error "Enter a finite number."
+  in
+  match (as_i128_text left, as_i128_text right) with
+  | Some a, Some b -> Ok (compare_int_text a b < 0)
+  | Some a, None -> (
+      match float_of right with
+      | Error e -> Error e
+      | Ok b ->
+          if b >= 1.7014118346046923e38 then Ok true
+          else
+            Ok
+              (compare_int_text a
+                 (Printf.sprintf "%.0f" (ceil b))
+               < 0))
+  | None, Some b -> (
+      match float_of left with
+      | Error e -> Error e
+      | Ok a ->
+          if a < -1.7014118346046923e38 then Ok true
+          else
+            Ok
+              (compare_int_text
+                 (Printf.sprintf "%.0f" (floor a))
+                 b
+               < 0))
+  | None, None -> (
+      match (float_of left, float_of right) with
+      | Ok a, Ok b -> Ok (a < b)
+      | Error e, _ -> Error e
+      | _, Error e -> Error e)
 
 let numeric_answer schema text =
   let parsed =
     match schema.ntype with
     | Integer ->
-        if is_integer_text text then Ok text
+        (* i64 parse, then u64 parse *)
+        if
+          int_text_in_range text "-9223372036854775808"
+            "18446744073709551615"
+        then
+          let neg, digits = normalize_int_text text in
+          Ok ((if neg then "-" else "") ^ digits)
         else Error "Enter a whole number."
     | Number ->
-        if is_number_text text then Ok text else Error "Enter a number."
+        if is_number_text text then Ok text
+        else Error "Enter a number."
   in
   match parsed with
   | Error e -> Error e
   | Ok num -> begin
-      let v = float_of_string num in
-      match schema.minimum with
-      | Some min when v < float_of_string min ->
-          Error
-            (Printf.sprintf "Enter a value of at least %s."
-               (format_schema_number min))
-      | _ -> begin
-          match schema.maximum with
-          | Some max when float_of_string max < v ->
-              Error
-                (Printf.sprintf "Enter a value of at most %s."
-                   (format_schema_number max))
-          | _ -> Ok (VNumber num)
+      let bound_error is_min bound =
+        Error
+          (Printf.sprintf "Enter a value of %s %s."
+             (if is_min then "at least" else "at most")
+             (format_schema_number bound))
+      in
+      let check_min =
+        match schema.minimum with
+        | None -> Ok ()
+        | Some min -> (
+            match less_than_text num min with
+            | Ok true -> bound_error true min
+            | Ok false -> Ok ()
+            | Error e -> Error e)
+      in
+      match check_min with
+      | Error e -> Error e
+      | Ok () -> begin
+          let check_max =
+            match schema.maximum with
+            | None -> Ok ()
+            | Some max -> (
+                match less_than_text max num with
+                | Ok true -> bound_error false max
+                | Ok false -> Ok ()
+                | Error e -> Error e)
+          in
+          match check_max with
+          | Error e -> Error e
+          | Ok () ->
+              (* Send the same value checked; non-i128
+                 values go through f64. *)
+              if as_i128_text num <> None then Ok (VNumber num)
+              else
+                match float_of_string_opt num with
+                | Some f when f = f && abs_float f <> infinity ->
+                    Ok (VNumber (string_of_float f))
+                | _ -> Error "Enter a finite number."
         end
     end
 

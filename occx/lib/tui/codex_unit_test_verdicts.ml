@@ -1894,3 +1894,73 @@ let app_server_session_launch_registry_pin =
   && app_server_session_launch_blocked_tests = 1
   && registered_total_after_app_server_session_launch = 1_995
   && residual_after_app_server_session_launch = 5_412
+
+(* ---- twenty-second expansion: approval gate
+   (tui line, 2026-12-27) ----
+   Census chunk = approval_overlay 37 +
+   mcp_server_elicitation 23 + app_link_view 23 = 83,
+   classified in
+   codex_unit_test_approval_elicitation_link_census:
+   pure semantic 26, mock IO 35 (overlay key/channel
+   harness), snapshot golden 22, platform blocked 0
+   (windows foreign-path arm is a data branch, Linux
+   arm runs).  Dual caliber: A+B semantic pins 61 and
+   D snapshot entries 22 reported separately, never
+   mixed; snapshot golden format stays frozen.
+   Census alone does not reduce the residual.
+   Executable pins: 83 in
+   codex_unit_test_approval_elicitation_link_checks,
+   fail-open first: list-cancel/Esc/Ctrl-C never
+   approve, hidden network-deny shortcut unbound,
+   non-ASCII key never approves, untrusted auth and
+   generic URLs rejected, resolved-elsewhere
+   dismissals emit nothing.  Registered executable
+   1,995 -> 2,078 (mapped 83, blocked 0), residual
+   5,412 -> 5,329; no cross-track sums.  New
+   production state machine
+   codex_approval_elicitation_link_state.  True
+   difference caught and fixed in reused production
+   code: elicitation numeric_answer compared bounds
+   as float, losing precision above 2^53 (accepted
+   9007199254740992 against a 9007199254740993
+   minimum) and accepting integer text beyond u64;
+   now exact i128 less_than 1:1 with i64/u64 parse
+   range and JSON number grammar; assertions not
+   weakened.  ococ overlap registered only. *)
+
+let approval_elicitation_link_clusters =
+  [ { upstream_file = "src/bottom_pane/approval_overlay.rs";
+      upstream_tests = 37; verdict = Consistent;
+      occx_check = "unit approval elicitation link";
+      note = "cancel never approves; deny shortcut unbound" };
+    { upstream_file =
+        "src/bottom_pane/mcp_server_elicitation.rs";
+      upstream_tests = 23; verdict = True_diff_fixed;
+      occx_check = "unit approval elicitation link";
+      note = "numeric bounds exact i128, not float" };
+    { upstream_file = "src/bottom_pane/app_link_view.rs";
+      upstream_tests = 23; verdict = Consistent;
+      occx_check = "unit approval elicitation link";
+      note = "untrusted urls rejected; refresh gated" } ]
+
+let approval_elicitation_link_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    approval_elicitation_link_clusters
+
+let approval_elicitation_link_blocked_tests = 0
+
+let registered_total_after_approval_elicitation_link =
+  registered_total_after_app_server_session_launch
+  + approval_elicitation_link_mapped_tests
+  - approval_elicitation_link_blocked_tests
+
+let residual_after_approval_elicitation_link =
+  upstream_denominator
+  - registered_total_after_approval_elicitation_link
+
+let approval_elicitation_link_registry_pin =
+  approval_elicitation_link_mapped_tests = 83
+  && List.length approval_elicitation_link_clusters = 3
+  && approval_elicitation_link_blocked_tests = 0
+  && registered_total_after_approval_elicitation_link = 2_078
+  && residual_after_approval_elicitation_link = 5_329
