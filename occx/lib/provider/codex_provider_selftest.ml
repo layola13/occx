@@ -19211,6 +19211,14 @@ let () =
      X.production_agrees () && X.registry_count = 49
      && X.blocked_count = 0);
 
+  check "unit surface round twenty-one external auth registry"
+    (let module X = P.Codex_provider_external_auth_unit_surface in
+     List.iter
+       (fun (name, ok) -> if not ok then Printf.printf "FAILPROBE %s\n%!" name)
+       (X.probes @ X.extra_probes);
+     X.production_agrees () && X.registry_count = 20
+     && X.blocked_count = 0);
+
   if !failures > 0 then begin
     Printf.printf "%d FAILURES\n" !failures;
     exit 1

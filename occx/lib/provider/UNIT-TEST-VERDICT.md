@@ -1960,3 +1960,73 @@ unit surface round twenty registry check; the only
 previously passing check that flipped was the r70 strictness
 pin encoding the missing-account_id rejection, corrected to
 upstream serde Option semantics.
+
+## Round twenty-one expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 928 -> 948 (+20 new
+cases pinned in codex_provider_external_auth_unit_surface.ml,
+registry_count 20, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 306, same
+exclusion classes as round twenty. No cross-track sums.
+
+Cluster: the external-auth remainder of
+login/src/auth/auth_tests.rs (20 cases: refresh-failure
+snapshot scoping, provider credentials under the primary
+network policy, command-backed external bearer caching,
+zero-interval, command failure and unauthorized-recovery
+retry/external-refresh arms, initial external auth policy
+preservation, permanent and transient reload-failure
+retention, workspace-policy change rejecting a pending
+fallback, disallowed credentials never reused after a
+transient failure, failed storage reload preserving cached
+identity, replacing external auth clearing permanent
+failure, runtime provider error classification, header
+installation, header workspace policy on install and
+refresh, workload identity immutability). Lion four-class
+split: pure semantic 3, mock IO 17 (scripted provider auth
+commands, in-memory external providers, temp homes, injected
+network-policy controller), blocked 0, implementation
+detail 0.
+
+True-difference root found and fixed in production
+(fail-open first: network policy revocation):
+
+- R79 the auth manager never revoked application network
+  policy on account-owner change: owns_network_policy was a
+  dead flag and no policy object rode the manager, so a
+  primary login switch left outstanding permits and the
+  restricted destination policy valid for the next account,
+  and provider credentials had no shared-policy runtime.
+  The manager now carries the application network policy,
+  the owning manager invalidates it exactly on owner change
+  in set_cached_auth, auxiliary/external-bearer managers
+  share the primary policy without owning it
+  (external_bearer_with_runtime over runtime_config),
+  http_client_factory_policy binds the current account,
+  auth_owner/auth_owner_for track owner generation, and
+  with_initial_external_auth suspends ownership during
+  startup hydration so initial credentials do not revoke
+  policy composed for them (shared workload-identity
+  installation now routes through it). Manager auth-mode
+  getters, change-state accessors and the optional/home
+  testing constructors were added on the same surface.
+
+Negative probes permanent in the same checks: a disallowed
+header workspace never installs and leaves no external auth
+(extra), an auxiliary provider manager refresh never
+invalidates the primary policy (extra), provider command
+stderr never reaches the refresh error, a transient failure
+never resurrects disallowed credentials, a failed storage
+reload never publishes a logout, and workload identity auth
+cannot be replaced, cleared, or logged out. Wiring: every
+probe drives production entries (manager_auth, refresh_token,
+refresh_token_from_authority, unauthorized_recovery,
+set/install/clear external auth, publish_reloaded_auth,
+reload/reload_with_cached_auth, manager_logout,
+external_bearer_with_runtime), not local models. Synthetic
+values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+764 ok checks, all self-checks passed, including the new
+unit surface round twenty-one registry check; no previously
+passing check flipped.

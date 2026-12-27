@@ -24,6 +24,7 @@ module M = Codex_auth_modes
 module ST = Codex_provider_auth_storage_execution_semantics
 module T = Codex_transport
 module MG = Codex_provider_auth_manager_execution_semantics
+module H = Codex_http_client
 
 open MG
 
@@ -66,7 +67,8 @@ type auth_manager = {
   mgr_agent_identity_authapi_base_url : string option;
   mgr_external_auth : external_auth option ref;
   mgr_workload_identity_selected : bool;
-  mgr_owns_network_policy : bool;
+  mgr_owns_network_policy : bool ref;
+  mgr_network_policy : H.network_policy ref;
   mgr_allowed_auth_modes : A.auth_mode list option ref;
   mgr_unsettled_refresh : A.token_data option ref;
   mgr_bootstrap_cooldown :
@@ -122,7 +124,8 @@ let make_manager ~hydration ~send ~getenv ~codex_home ~initial_auth
     mgr_agent_identity_authapi_base_url = agent_identity_authapi_base_url;
     mgr_external_auth = ref external_auth;
     mgr_workload_identity_selected = workload_identity_selected;
-    mgr_owns_network_policy = owns_network_policy;
+    mgr_owns_network_policy = ref owns_network_policy;
+    mgr_network_policy = ref H.network_policy_unmanaged;
     mgr_allowed_auth_modes = ref allowed_auth_modes;
     mgr_unsettled_refresh = ref None;
     mgr_bootstrap_cooldown = ref None;
@@ -152,6 +155,64 @@ let manager_effective_workspaces manager =
 
 let auth_cached manager = manager.mgr_inner.cached
 let has_external_auth manager = !(manager.mgr_external_auth) <> None
+
+let manager_auth_mode manager =
+  Option.map auth_mode (auth_cached manager)
+
+let manager_api_auth_mode manager =
+  Option.map api_auth_mode (auth_cached manager)
+
+(* application_network_policy / http_client_factory: content
+   clients bind the policy to the account current at factory
+   creation; the route config replacement seam mirrors tests
+   swapping auth_route_config before sharing the manager. *)
+let application_network_policy manager = !(manager.mgr_network_policy)
+
+let set_application_network_policy manager policy =
+  manager.mgr_network_policy := policy
+
+let http_client_factory_policy manager =
+  H.policy_for_current_account (application_network_policy manager)
+
+type auth_runtime_config = {
+  runtime_codex_home : string;
+  runtime_network_policy : H.network_policy;
+}
+
+let manager_runtime_config manager =
+  {
+    runtime_codex_home = manager.mgr_home;
+    runtime_network_policy = application_network_policy manager;
+  }
+
+let auth_change_state manager = !(manager.mgr_change_state)
+let auth_change_revision manager = !(manager.mgr_change_revision)
+
+let auth_change_state_for manager expected =
+  if same_source (auth_cached manager) (Some expected) then
+    Some (auth_change_state manager)
+  else None
+
+type auth_owner = {
+  owner_manager : auth_manager;
+  owner_generation : int;
+}
+
+let auth_owner manager =
+  {
+    owner_manager = manager;
+    owner_generation = (auth_change_state manager).ST.owner_generation;
+  }
+
+let auth_owner_for manager expected =
+  Option.map
+    (fun state ->
+      { owner_manager = manager; owner_generation = state.ST.owner_generation })
+    (auth_change_state_for manager expected)
+
+let auth_owner_is_current owner =
+  (auth_change_state owner.owner_manager).ST.owner_generation
+  = owner.owner_generation
 
 let has_refreshable_external_auth manager =
   has_external_auth manager
@@ -194,6 +255,11 @@ let set_cached_auth_locked manager new_auth =
       ST.saved_account_policy_default ()
   end;
   let new_auth = bind_storage manager.mgr_inner new_auth in
+  (* The primary account owner revokes application network
+     policy on owner change; auxiliary/provider managers that
+     share the policy never invalidate it. *)
+  if owner_changed && !(manager.mgr_owns_network_policy) then
+    H.network_policy_invalidate !(manager.mgr_network_policy);
   if changed_for_refresh then manager.mgr_inner.permanent_failure <- None;
   manager.mgr_inner.cached <- new_auth;
   if changed_for_refresh then begin
@@ -437,6 +503,17 @@ let set_external_auth manager provider =
       (permanent_external_auth_error
          "workload identity auth cannot be replaced at runtime")
   else install_external_auth manager provider
+
+(* with_initial_external_auth: hydrate startup credentials
+   before sharing; initial selection must not revoke policy
+   composed for those credentials, so ownership is suspended
+   for the install and restored afterwards. *)
+let with_initial_external_auth manager provider =
+  let owns = !(manager.mgr_owns_network_policy) in
+  manager.mgr_owns_network_policy := false;
+  let result = install_external_auth manager provider in
+  manager.mgr_owns_network_policy := owns;
+  result
 
 let clear_external_auth manager =
   if manager.mgr_workload_identity_selected then ()
@@ -848,6 +925,41 @@ let manager_external_bearer ~hydration ~send ~config ~env ~codex_home =
     ~agent_identity_authapi_base_url:None ~workload_identity_selected:false
     ~owns_network_policy:false ~allowed_auth_modes:None
 
+let manager_from_optional_auth_for_testing ~hydration ~send auth =
+  make_manager ~hydration ~send ~getenv:Sys.getenv_opt
+    ~codex_home:"non-existent" ~initial_auth:auth ~external_auth:None
+    ~enable_codex_api_key_env:false ~store_mode:M.File
+    ~keyring_kind:M.default_auth_keyring_backend_kind
+    ~forced_login_method:None ~forced_workspace_id:None
+    ~managed_policy:managed_auth_policy_default ~chatgpt_base_url:None
+    ~agent_identity_authapi_base_url:None ~workload_identity_selected:false
+    ~owns_network_policy:true ~allowed_auth_modes:None
+
+let manager_from_auth_for_testing_with_home ~hydration ~send auth ~codex_home =
+  make_manager ~hydration ~send ~getenv:Sys.getenv_opt ~codex_home
+    ~initial_auth:(Some auth) ~external_auth:None
+    ~enable_codex_api_key_env:false ~store_mode:M.File
+    ~keyring_kind:M.default_auth_keyring_backend_kind
+    ~forced_login_method:None ~forced_workspace_id:None
+    ~managed_policy:managed_auth_policy_default ~chatgpt_base_url:None
+    ~agent_identity_authapi_base_url:None ~workload_identity_selected:false
+    ~owns_network_policy:true ~allowed_auth_modes:None
+
+(* Test seam mirroring the upstream pre-share field assignment. *)
+let with_workload_identity_selected manager =
+  { manager with mgr_workload_identity_selected = true }
+
+(* external_bearer_with_runtime: a command-backed credential
+   source inherits the caller's home and network policy but
+   never owns (invalidates) that policy. *)
+let manager_external_bearer_with_runtime ~hydration ~send ~config ~env runtime =
+  let manager =
+    manager_external_bearer ~hydration ~send ~config ~env
+      ~codex_home:runtime.runtime_codex_home
+  in
+  manager.mgr_network_policy := runtime.runtime_network_policy;
+  manager
+
 (* ---------- saved accounts (single-login gate) ---------- *)
 
 let manager_saved_account_policy manager = manager.mgr_inner.saved_accounts
@@ -1115,7 +1227,7 @@ let shared_from_auth_config ~hydration ~send ?(getenv = Sys.getenv_opt) config
       let manager =
         { manager with mgr_workload_identity_selected = true }
       in
-      (match install_external_auth manager provider with
+      (match with_initial_external_auth manager provider with
       | Ok () -> Ok manager
       | Error e -> Error (other_error (refresh_error_to_string e)))
 
