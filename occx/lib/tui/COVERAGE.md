@@ -11719,3 +11719,59 @@ unwired gap: the live app loop does not yet call
 codex_app_thread_event_lifecycle_state end to end; pins
 cover decision surfaces, not PTY frames.  ococ overlap
 registered only.
+### Unit-test surface tui support round 4 line B composer/history/search (2026-12-27)
+
+Bottom_pane composer/history/search adjacent unclaimed
+cluster, avoiding claimed list/picker, popup/preview/
+status and composer edit/completion: agents_navigation
+10 + blockquote_paste 3 + embedded_input 3 +
+footer_state (find) 3 + history_search 11 +
+history_search_paste 6 + mouse 7 + reconnect 22 +
+vim_search 4 + chat_composer_enter 3 + search_batch 5 +
+chat_composer_history 9 = 86 gross of 7,407. Checked
+name by name against every prior census, the verdicts
+registry and codex_unit_test_bottom_pane_checks: the 17
+names in these files already registered by the
+bottom_pane round (parent-owned 2, blockquote 4,
+plain-text 1, history_search 8, history 2) are
+excluded, so gross = net new 86, blocked 0. Lion
+four-way: A pure semantic 44, B mock IO 12
+(channel/timer/tempdir-image/clipboard harness mocked),
+D snapshot/render 30 (golden format frozen,
+state/wording pinned), C platform blocked 0. Dual
+caliber, never mixed: A+B semantic pins 56 versus D 30.
+Standalone registered 3,631 -> 3,717, residual
+3,776 -> 3,690 from the round-3 integrated base;
+parallel round-4 lines must not sum standalone figures.
+
+Executable pins: 86 in
+codex_unit_test_composer_history_search_checks over new
+production state codex_composer_history_search_state,
+reusing history recall/batch and slash availability
+surfaces (14 history/batch pins run the recall upstream
+test bodies directly), fail-open first: restricted
+modes never dispatch outside their allowed set or
+retarget a highlighted row (export never becomes exit,
+cursor-split names never submit, pending-paste submits
+expand without dispatching), blocked drafts and
+attachments are preserved, unavailable/no-match search
+never replaces the saved draft, stale-bounds and
+stale-generation copies never clear a fresh selection,
+and agents navigation never steals a key from a
+non-empty, attached, plain-text, operator-pending or
+insert-mode prompt. True difference found in reused
+production code and fixed in codex_composer
+history_search_footer (assertions not weakened): match
+action hints (enter accept / esc cancel) were missing,
+the display query did not show newline/tab separators,
+and no-match wording was wrong. Registered unwired
+gap: the live composer does not yet delegate
+agents/history-search/mouse/restricted decisions to the
+new state module; pins cover decision surfaces, not
+PTY frames. Journey criteria: empty/error states via
+empty prompt, empty/ANSI paste, unavailable search,
+validation-error and blocked-draft pins; overlay gate
+via find-footer focus and retained-suggestion pins.
+ococ overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+selftest 4358 checks ok (4270 baseline + 86 pins + census + verdicts registry; dune build -j 2, separate build dir, isolated sparse worktree).

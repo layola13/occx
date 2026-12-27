@@ -3742,3 +3742,102 @@ let app_thread_event_lifecycle_registry_pin =
   && registered_total_after_app_thread_event_lifecycle
      = 3_716
   && residual_after_app_thread_event_lifecycle = 3_691
+(* ---- tui support round 4 line B (2026-12-27):
+   bottom_pane composer/history/search adjacent cluster
+   = 86 gross, 0 blocked, net new 86.  The 17 names in
+   these files already registered by the bottom_pane
+   round are excluded; every remaining name was checked
+   against every prior census, this verdicts registry
+   and codex_unit_test_bottom_pane_checks.  Dual
+   caliber, never mixed: A+B semantic 56 (A 44 + B 12)
+   versus D snapshot/render 30 (golden format frozen,
+   state/wording pinned).  Standalone figure from the
+   round-3 integrated base 3,631: registered 3,717,
+   residual 3,690 of 7,407; parallel round-4 lines must
+   not sum standalone figures.  Fail-open first:
+   restricted modes never dispatch outside their allowed
+   set or retarget a highlighted row, blocked
+   drafts/attachments preserved, unavailable/no-match
+   search never replaces the saved draft, stale copies
+   never clear a fresh selection.  True difference found
+   and fixed in codex_composer history_search_footer:
+   match hints (enter accept / esc cancel), separator
+   display query and "  no match" wording were missing
+   or wrong.  Registered unwired gap: the live composer
+   does not yet delegate agents/history-search/mouse/
+   restricted decisions to the new state module; pins
+   cover decision surfaces, not PTY frames.  ococ
+   overlap registered only. *)
+
+let composer_history_search_clusters =
+  [
+    {
+      upstream_file =
+        "src/bottom_pane/chat_composer/agents_navigation_tests.rs";
+      upstream_tests = 10;
+      verdict = Consistent;
+      occx_check = "unit composer history search";
+      note = "empty-prompt gate; remaps; read-only keys";
+    };
+    {
+      upstream_file =
+        "src/bottom_pane/chat_composer/blockquote_paste_tests.rs + embedded_input_tests.rs + footer_state_tests.rs";
+      upstream_tests = 9;
+      verdict = Consistent;
+      occx_check = "unit composer history search";
+      note = "quote continuation; validation; find focus";
+    };
+    {
+      upstream_file =
+        "src/bottom_pane/chat_composer/history_search.rs + history_search_paste_tests.rs";
+      upstream_tests = 17;
+      verdict = True_diff_fixed;
+      occx_check = "unit composer history search";
+      note = "footer hints/display query/no-match fixed";
+    };
+    {
+      upstream_file =
+        "src/bottom_pane/chat_composer/mouse_tests.rs + reconnect_tests.rs";
+      upstream_tests = 29;
+      verdict = Consistent;
+      occx_check = "unit composer history search";
+      note = "copy ownership; restricted dispatch fail-closed";
+    };
+    {
+      upstream_file =
+        "src/bottom_pane/chat_composer/vim_search_tests.rs + chat_composer_enter_tests.rs";
+      upstream_tests = 7;
+      verdict = Consistent;
+      occx_check = "unit composer history search";
+      note = "vim query preserves draft; enter expires burst";
+    };
+    {
+      upstream_file =
+        "src/bottom_pane/chat_composer_history.rs + search_batch_tests.rs";
+      upstream_tests = 14;
+      verdict = Consistent;
+      occx_check = "unit composer history search";
+      note = "recall/batch upstream bodies run directly";
+    };
+  ]
+
+let composer_history_search_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    composer_history_search_clusters
+
+let composer_history_search_blocked_tests = 0
+
+let registered_total_after_composer_history_search =
+  3_631 + composer_history_search_mapped_tests
+  - composer_history_search_blocked_tests
+
+let residual_after_composer_history_search =
+  upstream_denominator
+  - registered_total_after_composer_history_search
+
+let composer_history_search_registry_pin =
+  composer_history_search_mapped_tests = 86
+  && List.length composer_history_search_clusters = 6
+  && composer_history_search_blocked_tests = 0
+  && registered_total_after_composer_history_search = 3_717
+  && residual_after_composer_history_search = 3_690

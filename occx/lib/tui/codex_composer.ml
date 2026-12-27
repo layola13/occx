@@ -1063,17 +1063,32 @@ let handle_history_search_key t hs (ev : Codex_key.event) =
         (hs_preview { t with history_search = Some hs } hs, None_)
     | _ -> (t, None_)
 
-(* Footer line while history search is active. *)
+(* Footer line while history search is active
+   (history_search.rs history_search_footer_line):
+   display query shows newline/tab separators, a match
+   appends the emphasized enter/esc action hints, and
+   no match appends "  no match". *)
 let history_search_footer t =
   match t.history_search with
   | None -> None
   | Some hs ->
       let total = List.length (hs_matches t hs.hs_query) in
+      let display_query =
+        let buf = Buffer.create (String.length hs.hs_query) in
+        String.iter
+          (fun c ->
+            match c with
+            | '\n' -> Buffer.add_string buf "↵"
+            | '\t' -> Buffer.add_string buf "⇥"
+            | c -> Buffer.add_char buf c)
+          hs.hs_query;
+        Buffer.contents buf
+      in
       Some
-        (Printf.sprintf "reverse-i-search: %s%s"
-           hs.hs_query
-           (if hs.hs_query <> "" && total = 0 then " (no matches)"
-            else ""))
+        (Printf.sprintf "reverse-i-search: %s%s" display_query
+           (if hs.hs_query = "" then ""
+            else if total = 0 then "  no match"
+            else "  enter accept · esc cancel"))
 
 (* Key dispatch: history search owns keys first, then the
    popup (Up/Down/Ctrl+P/Ctrl+N navigate, Tab/Enter accept,

@@ -5577,4 +5577,13 @@ let () =
   check "unit test verdicts app thread event lifecycle registry"
     Codex_unit_test_verdicts
     .app_thread_event_lifecycle_registry_pin;
+  check "unit composer history search census registry"
+    Codex_unit_test_composer_history_search_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit composer history search " ^ name) ok)
+    Codex_unit_test_composer_history_search_checks.all_pins;
+  check "unit test verdicts composer history search registry"
+    Codex_unit_test_verdicts
+    .composer_history_search_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
