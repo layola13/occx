@@ -443,6 +443,10 @@ type channel = {
   read_fd : Unix.file_descr;
   write_fd : Unix.file_descr;
   close : unit -> unit;
+  (* openssl helper stderr, captured bounded so a TLS
+     handshake failure can be classified (certificate vs IO)
+     instead of collapsing to a bare EOF. *)
+  tls_failure : string option ref;
 }
 
 let connect_tcp ~host ~port =
@@ -467,6 +471,7 @@ let socket_channel fd =
   {
     read_fd = fd;
     write_fd = fd;
+    tls_failure = ref None;
     close =
       (fun () ->
         (try Unix.shutdown fd Unix.SHUTDOWN_ALL
@@ -703,15 +708,22 @@ let spawn_openssl ~host ~connect_host ~connect_port ~alpn
       Unix.close stdout_w;
       Unix.close stderr_w;
       (* drain stderr so a chatty failure cannot block the
-         helper; its text never surfaces (wording is ours) *)
+         helper; capture it bounded for TLS classification *)
+      let tls_failure = ref None in
       let _drain =
         Thread.create
           (fun () ->
+            let buf = Buffer.create 1024 in
             let chunk = Bytes.create 4096 in
             let rec go () =
               match Unix.read stderr_r chunk 0 (Bytes.length chunk) with
               | 0 -> ()
-              | _ -> go ()
+              | n ->
+                  if Buffer.length buf < 8192 then
+                    Buffer.add_subbytes buf chunk 0
+                      (min n (8192 - Buffer.length buf));
+                  tls_failure := Some (Buffer.contents buf);
+                  go ()
               | exception Unix.Unix_error _ -> ()
             in
             go ();
@@ -722,6 +734,7 @@ let spawn_openssl ~host ~connect_host ~connect_port ~alpn
       {
         read_fd = stdout_r;
         write_fd = stdin_w;
+        tls_failure;
         close =
           (fun () ->
             if not !closed then begin
@@ -803,6 +816,7 @@ let relay_openssl ~host ~alpn ~client_identity ~trust ~upstream ~leftover =
   {
     read_fd = helper.read_fd;
     write_fd = helper.write_fd;
+    tls_failure = helper.tls_failure;
     close =
       (fun () ->
         if not !closed then begin

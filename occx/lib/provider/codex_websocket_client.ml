@@ -35,6 +35,7 @@ type conn = {
   mutable close_reason : string;
   mutable close_sent : bool;
   mutable tcp_nodelay : bool;
+  mutable protocol_failed : bool;
 }
 
 type message =
@@ -413,6 +414,7 @@ type handshake_error = {
   handshake_message : string;
   handshake_status : int option;
   handshake_headers : (string * string) list;
+  handshake_body : string option;
 }
 
 let handshake_detailed conn (u : H.url_parts) ~headers =
@@ -471,13 +473,31 @@ let handshake_detailed conn (u : H.url_parts) ~headers =
                 "websocket handshake: invalid Sec-WebSocket-Accept";
               handshake_status = Some 101;
               handshake_headers = response_headers;
+              handshake_body = None;
             })
   | Some status, response_headers ->
+      (* A rejected upgrade retains its response body as
+         evidence (tungstenite Http response); read exactly
+         the declared content-length, bounded. *)
+      let body =
+        match
+          List.find_map
+            (fun (name, value) ->
+              if lower name = "content-length" then
+                int_of_string_opt (String.trim value)
+              else None)
+            response_headers
+        with
+        | Some length when length >= 0 && length <= 1024 * 1024 -> (
+            try Some (read_exact conn length) with Eof -> None)
+        | _ -> None
+      in
       Error
         {
           handshake_message = Printf.sprintf "HTTP error: %d" status;
           handshake_status = Some status;
           handshake_headers = response_headers;
+          handshake_body = body;
         }
   | None, response_headers ->
       Error
@@ -485,6 +505,7 @@ let handshake_detailed conn (u : H.url_parts) ~headers =
           handshake_message = "websocket handshake: invalid response head";
           handshake_status = None;
           handshake_headers = response_headers;
+              handshake_body = None;
         }
 
 let handshake conn (u : H.url_parts) ~headers =
@@ -521,7 +542,8 @@ let connect_detailed_with ~url ~headers ?route_override
                 ~default:(if scheme = "wss" then 443 else 80)
             in
             Some
-              (try
+              (let channel_tls_failure = ref (ref None) in
+               try
                  let channel, via_proxy =
                    match (scheme, route) with
                    | "ws", Direct -> (
@@ -582,16 +604,18 @@ let connect_detailed_with ~url ~headers ?route_override
                        raise N.Connect_failed
                    | _ -> raise N.Connect_failed
                  in
+                 channel_tls_failure := channel.N.tls_failure;
                  let conn =
                    { channel; buf = ""; closed = None;
                      close_reason = ""; close_sent = false;
-                     tcp_nodelay = nodelay }
+                     tcp_nodelay = nodelay; protocol_failed = false }
                  in
                  let detailed_error message =
                    {
                      handshake_message = message;
                      handshake_status = None;
                      handshake_headers = [];
+              handshake_body = None;
                    }
                  in
                  let result =
@@ -614,6 +638,7 @@ let connect_detailed_with ~url ~headers ?route_override
                       handshake_message = message;
                       handshake_status = None;
                       handshake_headers = [];
+              handshake_body = None;
                     }
               | N.Connect_failed ->
                   Error
@@ -621,14 +646,56 @@ let connect_detailed_with ~url ~headers ?route_override
                       handshake_message = "error sending request";
                       handshake_status = None;
                       handshake_headers = [];
+              handshake_body = None;
                     }
               | Eof ->
+                  (* A wss handshake that dies in the TLS layer
+                     keeps its certificate evidence instead of
+                     collapsing to a bare EOF; the stderr drain
+                     may lag stdout EOF briefly. *)
+                  let tls_text =
+                    let deadline = Unix.gettimeofday () +. 0.3 in
+                    let rec wait () =
+                      match !(!channel_tls_failure) with
+                      | Some text when text <> "" -> Some text
+                      | _ when Unix.gettimeofday () < deadline ->
+                          Unix.sleepf 0.005;
+                          wait ()
+                      | _ -> None
+                    in
+                    if scheme = "wss" then wait () else None
+                  in
+                  let message =
+                    match tls_text with
+                    | Some text
+                      when List.exists
+                             (fun needle ->
+                               let lower_text = lower text in
+                               let rec go i =
+                                 i + String.length needle
+                                 <= String.length lower_text
+                                 && (String.sub lower_text i
+                                       (String.length needle)
+                                     = needle
+                                     || go (i + 1))
+                               in
+                               go 0)
+                             [
+                               "certificate verify"; "verify error";
+                               "unable to get local issuer";
+                               "self-signed"; "self signed";
+                               "hostname mismatch"; "alert unknown ca";
+                             ] ->
+                        "TLS certificate verification failed during \
+                         websocket handshake"
+                    | _ -> "connection closed during handshake"
+                  in
                   Error
                     {
-                      handshake_message =
-                        "connection closed during handshake";
+                      handshake_message = message;
                       handshake_status = None;
                       handshake_headers = [];
+                      handshake_body = None;
                     }
               | Unix.Unix_error (err, _, _) ->
                   Error
@@ -636,6 +703,7 @@ let connect_detailed_with ~url ~headers ?route_override
                       handshake_message = Unix.error_message err;
                       handshake_status = None;
                       handshake_headers = [];
+              handshake_body = None;
                     }))
   | _ -> None
 
@@ -830,6 +898,7 @@ let recv_message conn =
   try assemble 0 [] 0
   with
   | Protocol_error code ->
+      conn.protocol_failed <- true;
       conn.closed <- Some code;
       (* tungstenite answers a protocol failure with a
          close frame carrying the failure code *)
@@ -838,6 +907,7 @@ let recv_message conn =
         ^ String.make 1 (Char.chr (code land 0xff)));
       Closed code
   | Message_too_large ->
+      conn.protocol_failed <- true;
       conn.closed <- Some 1009;
       send_close_frame conn
         (String.make 1 (Char.chr (1009 lsr 8))

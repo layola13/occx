@@ -127,12 +127,14 @@ let exchange wire =
           N.read_fd = client_fd;
           write_fd = client_fd;
           close = (fun () -> try Unix.close client_fd with _ -> ());
+          tls_failure = ref None;
         };
       W.buf = "";
       W.closed = None;
       W.close_reason = "";
       W.close_sent = false;
       W.tcp_nodelay = false;
+      W.protocol_failed = false;
     }
   in
   write_all peer_fd wire;
@@ -326,12 +328,14 @@ let production_agrees () =
               N.read_fd = client_fd;
               write_fd = client_fd;
               close = (fun () -> try Unix.close client_fd with _ -> ());
+              tls_failure = ref None;
             };
           W.buf = "";
           W.closed = None;
           W.close_reason = "";
           W.close_sent = false;
           W.tcp_nodelay = false;
+          W.protocol_failed = false;
         }
       in
       W.send_text conn (String.make 126 'y');
@@ -375,12 +379,14 @@ let production_agrees () =
               N.read_fd = client_fd;
               write_fd = client_fd;
               close = (fun () -> try Unix.close client_fd with _ -> ());
+              tls_failure = ref None;
             };
           W.buf = "";
           W.closed = None;
           W.close_reason = "";
           W.close_sent = false;
           W.tcp_nodelay = false;
+          W.protocol_failed = false;
         }
       in
       Unix.close peer_fd;

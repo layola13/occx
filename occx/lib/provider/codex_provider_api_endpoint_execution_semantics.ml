@@ -1998,7 +1998,7 @@ let websocket_connect_evidence_of_headers response_headers turn_state =
     server_model = headers_get response_headers "openai-model";
   }
 
-let map_ws_error message status response_headers url =
+let map_ws_error ?body message status response_headers url =
   match status with
   | Some status ->
       Transport
@@ -2007,10 +2007,36 @@ let map_ws_error message status response_headers url =
              status;
              url = Some url;
              headers = Some response_headers;
-             body = None;
+             body;
              retry_after_ms = retry_after_ms_of_headers response_headers;
            })
   | None -> Stream message
+
+(* ResponsesWebsocketProbeError Display/Debug
+   (responses_websocket_probe.rs): the Display is fixed and
+   Debug hides every wire value (headers, close reason, body). *)
+let probe_error_to_string _error = "Responses WebSocket probe failed"
+
+let probe_close_debug close =
+  Printf.sprintf "ResponsesWebsocketClose { code: %S, .. }"
+    close.close_code
+
+let probe_debug probe =
+  Printf.sprintf
+    "ResponsesWebsocketProbe { status: %d, reasoning_included: %b, \
+     server_model_present: %b, immediate_close: %s, .. }"
+    probe.probe_status probe.reasoning_included probe.server_model_present
+    (match probe.immediate_close with
+     | Some close -> "Some(" ^ probe_close_debug close ^ ")"
+     | None -> "None")
+
+let probe_error_debug error =
+  Printf.sprintf
+    "ResponsesWebsocketProbeError { stage: %s, status: %s, .. }"
+    (match error.probe_stage with Probe_tls -> "Tls" | Probe_unknown -> "Unknown")
+    (match error.probe_status_before with
+     | Some status -> "Some(" ^ string_of_int status ^ ")"
+     | None -> "None")
 
 let probe_handshake client extra_headers default_headers
     ~immediate_close_timeout_ms =
@@ -2048,7 +2074,9 @@ let probe_handshake client extra_headers default_headers
           in
           Error
             (probe_error_before_upgrade
-               (map_ws_error err.Codex_websocket_client.handshake_message
+               (map_ws_error
+                  ?body:err.Codex_websocket_client.handshake_body
+                  err.Codex_websocket_client.handshake_message
                   err.Codex_websocket_client.handshake_status
                   err.Codex_websocket_client.handshake_headers ws_url)
                stage)
@@ -2061,18 +2089,26 @@ let probe_handshake client extra_headers default_headers
           (* wait briefly for an immediate close frame *)
           let result = ref None in
           let done_flag = ref false in
+          let read_failed = ref false in
           let _thread =
             Thread.create
               (fun () ->
-                let message = Codex_websocket_client.recv_message conn in
-                result :=
-                  Some
-                    (match message with
-                     | Codex_websocket_client.Closed code ->
-                         Some
-                           (close_frame_to_probe code
-                              conn.Codex_websocket_client.close_reason)
-                     | _ -> None);
+                (match
+                   (try Some (Codex_websocket_client.recv_message conn)
+                    with _ -> None)
+                 with
+                 | Some (Codex_websocket_client.Closed code)
+                   when conn.Codex_websocket_client.protocol_failed
+                        || code = 1006 ->
+                     read_failed := true
+                 | Some (Codex_websocket_client.Closed code) ->
+                     result :=
+                       Some
+                         (Some
+                            (close_frame_to_probe code
+                               conn.Codex_websocket_client.close_reason))
+                 | Some _ -> result := Some None
+                 | None -> read_failed := true);
                 done_flag := true)
               ()
           in
@@ -2087,12 +2123,25 @@ let probe_handshake client extra_headers default_headers
             if !done_flag then Option.value !result ~default:None else None
           in
           Codex_websocket_client.close conn;
-          Ok
-            {
-              probe_url = ws_url;
-              probe_status = status;
-              probe_headers = tracking_headers;
-              reasoning_included = evidence.reasoning_included;
-              server_model_present = evidence.server_model <> None;
-              immediate_close;
-            })
+          if !done_flag && !read_failed then
+            (* A malformed frame after upgrade is a probe
+               failure retaining the 101 status and the
+               allowlisted tracking headers, never a clean
+               probe with no immediate close. *)
+            Error
+              {
+                probe_error = Stream "websocket protocol error";
+                probe_stage = Probe_unknown;
+                probe_status_before = Some status;
+                probe_headers_before = Some tracking_headers;
+              }
+          else
+            Ok
+              {
+                probe_url = ws_url;
+                probe_status = status;
+                probe_headers = tracking_headers;
+                reasoning_included = evidence.reasoning_included;
+                server_model_present = evidence.server_model <> None;
+                immediate_close;
+              })

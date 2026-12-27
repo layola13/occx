@@ -1380,9 +1380,135 @@ type rustls_client_config = {
   rustls_ca_certificates : int;
 }
 
+(* parse_certificates (custom_ca.rs): every PEM section must be
+   well-formed (matching BEGIN/END labels, valid base64 body);
+   CERTIFICATE and TRUSTED CERTIFICATE sections count, CRL and
+   other sections are ignored only when well-formed, and a
+   malformed section fails the whole load instead of being
+   counted by its BEGIN line.  Certificate DER must be one
+   SEQUENCE (TRUSTED may carry trailing X509_AUX bytes). *)
+let pem_base64_decode text =
+  let value = function
+    | 'A' .. 'Z' as c -> Char.code c - Char.code 'A'
+    | 'a' .. 'z' as c -> Char.code c - Char.code 'a' + 26
+    | '0' .. '9' as c -> Char.code c - Char.code '0' + 52
+    | '+' -> 62
+    | '/' -> 63
+    | _ -> -1
+  in
+  let clean =
+    String.concat ""
+      (List.filter_map
+         (fun c ->
+           if c = ' ' || c = '\t' || c = '\r' then None
+           else Some (String.make 1 c))
+         (List.init (String.length text) (String.get text)))
+  in
+  let n = String.length clean in
+  if n = 0 || n mod 4 <> 0 then None
+  else
+    let padding =
+      if clean.[n - 1] <> '=' then 0
+      else if n >= 2 && clean.[n - 2] = '=' then 2
+      else 1
+    in
+    let rec valid i =
+      i >= n - padding
+      || (value clean.[i] >= 0 && valid (i + 1))
+    in
+    if not (valid 0) then None
+    else
+      let out = Buffer.create (n / 4 * 3) in
+      let rec go i =
+        if i < n then begin
+          let v j = if clean.[j] = '=' then 0 else value clean.[j] in
+          let triple =
+            (v i lsl 18) lor (v (i + 1) lsl 12) lor (v (i + 2) lsl 6)
+            lor v (i + 3)
+          in
+          Buffer.add_char out (Char.chr ((triple lsr 16) land 0xff));
+          if i + 4 < n || padding < 2 then
+            Buffer.add_char out (Char.chr ((triple lsr 8) land 0xff));
+          if i + 4 < n || padding < 1 then
+            Buffer.add_char out (Char.chr (triple land 0xff));
+          go (i + 4)
+        end
+      in
+      go 0;
+      Some (Buffer.contents out)
+
+let pem_der_sequence_ok der trusted =
+  let n = String.length der in
+  if n < 2 || der.[0] <> '\x30' then false
+  else
+    let first = Char.code der.[1] in
+    let header, length =
+      if first < 0x80 then (2, first)
+      else
+        let count = first land 0x7f in
+        if count = 0 || count > 4 || 2 + count > n then (0, -1)
+        else
+          let rec acc i total =
+            if i = count then total
+            else acc (i + 1) ((total lsl 8) lor Char.code der.[2 + i])
+          in
+          (2 + count, acc 0 0)
+    in
+    length >= 0
+    && (if trusted then header + length <= n else header + length = n)
+
+let parse_pem_certificates text =
+  let lines = String.split_on_char '\n' text in
+  let label_of line prefix =
+    let line = String.trim line in
+    let plen = String.length prefix in
+    if
+      String.length line > plen + 5
+      && String.sub line 0 plen = prefix
+      && String.sub line (String.length line - 5) 5 = "-----"
+    then
+      Some (String.sub line plen (String.length line - plen - 5))
+    else None
+  in
+  let rec outside certificates = function
+    | [] -> Ok certificates
+    | line :: rest -> (
+        match label_of line "-----BEGIN " with
+        | Some label -> inside certificates label [] rest
+        | None ->
+            if String.trim line = "" then outside certificates rest
+            else if
+              String.length (String.trim line) >= 11
+              && String.sub (String.trim line) 0 11 = "-----BEGIN "
+            then Error "malformed PEM section header"
+            else outside certificates rest)
+  and inside certificates label body = function
+    | [] -> Error "unterminated PEM section"
+    | line :: rest -> (
+        match label_of line "-----END " with
+        | Some end_label when end_label = label -> (
+            match pem_base64_decode (String.concat "" (List.rev body)) with
+            | None -> Error "invalid base64 in PEM section"
+            | Some der ->
+                if label = "CERTIFICATE" || label = "TRUSTED CERTIFICATE"
+                then
+                  if pem_der_sequence_ok der (label = "TRUSTED CERTIFICATE")
+                  then outside (certificates + 1) rest
+                  else Error "invalid certificate DER in PEM section"
+                else outside certificates rest)
+        | Some _ -> Error "mismatched PEM section labels"
+        | None ->
+            let trimmed = String.trim line in
+            (* PEM header lines (Key: Value) precede the body. *)
+            if body = [] && String.contains trimmed ':' then
+              inside certificates label body rest
+            else inside certificates label (trimmed :: body) rest)
+  in
+  outside 0 lines
+
+(* Section counting for root-store bookkeeping; the strict
+   load gate is parse_pem_certificates above. *)
 let count_pem_certificates text =
-  let needle = "-----BEGIN CERTIFICATE-----" in
-  let trusted = "-----BEGIN TRUSTED CERTIFICATE-----" in
   let count needle =
     let n = String.length text and m = String.length needle in
     let total = ref 0 in
@@ -1391,7 +1517,8 @@ let count_pem_certificates text =
     done;
     !total
   in
-  count needle + count trusted
+  count "-----BEGIN CERTIFICATE-----"
+  + count "-----BEGIN TRUSTED CERTIFICATE-----"
 
 (* maybe_build_rustls_client_config_with_env: no configured
    bundle is Ok None (callers keep their default connector);
@@ -1412,16 +1539,24 @@ let maybe_build_rustls_client_config ?(getenv = Sys.getenv_opt) () =
       with
       | Error source -> Error (Read_ca_file { source_env; path; source })
       | Ok text ->
-          let certificates = count_pem_certificates text in
-          if certificates = 0 then
-            Error
-              (Invalid_ca_file
-                 {
-                   source_env;
-                   path;
-                   detail = "no certificates found in PEM file";
-                 })
-          else
+          match parse_pem_certificates text with
+          | Error reason ->
+              Error
+                (Invalid_ca_file
+                   {
+                     source_env;
+                     path;
+                     detail = "failed to parse PEM file: " ^ reason;
+                   })
+          | Ok 0 ->
+              Error
+                (Invalid_ca_file
+                   {
+                     source_env;
+                     path;
+                     detail = "no certificates found in PEM file";
+                   })
+          | Ok certificates ->
             Ok
               (Some
                  {

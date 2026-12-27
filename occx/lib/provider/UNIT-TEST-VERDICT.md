@@ -2857,3 +2857,78 @@ Selftest: dune build -j 2 green; full provider selftest
 775 ok checks, all self-checks passed, including the new
 unit surface round thirty registry check; no previously
 passing check flipped.
+
+## Round thirty-one expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 1,225 -> 1,252 (+27 new
+cases pinned in codex_provider_integration_remainder_unit_surface.ml,
+registry_count 27, plus 1 extra permanent negative probe not
+counted in the registry). Remaining unregistered: 2, both
+blocked below. No cross-track sums.
+
+Cluster: the integration remainder (http-client/tests/ca_env.rs
+10, codex-api/tests/realtime_websocket_e2e.rs 9,
+realtime_websocket_tls.rs 1, responses_websocket_logging.rs 1,
+responses_websocket_probe.rs 2, websocket-client dialer
+subprocess probes 2, responses-api-proxy shared OIDC custom-CA
+1, http-client WinHTTP proxy-bypass 1). Lion four-class split:
+pure semantic 1 (WinHTTP bypass), mock IO 26 (loopback
+websocket/TLS/proxy fixtures, openssl certificates with private
+halves only in temp dirs, production realtime client / probe /
+pool / dialer / proxy-auth entries), blocked 2
+(platform_tls_rejects_a_self_signed_server needs the Windows
+platform TLS verifier, curl_supports_windows_proxy_authentication
+needs curl SSPI/NTLM/SPNEGO features; registered, not
+fake-green on Linux), implementation detail 4 arms (subprocess
+env isolation pins as in-process env scrubbing with restore,
+log-facade frame records pin as the encoded-body/tool-result
+debug projections, custom_ca_probe pins as pool build/execute,
+python ssl fixtures stand in for rustls servers).
+
+First real run: 20/27 probes passed, baseline 775 ok checks with
+one pre-existing check flipped by the PEM strictness below
+(root-store section counting, restored); failure cluster frozen
+at 7, fail-open first. Assertions unchanged; production fixed:
+
+- R122 custom-CA PEM loading counted BEGIN lines: a malformed
+  or unterminated CERTIFICATE section, garbage base64, or a
+  non-DER body loaded as a usable bundle. parse_pem_certificates
+  now requires matching labels, valid base64 and one DER
+  SEQUENCE per certificate (TRUSTED may carry X509_AUX tail),
+  well-formed CRL/other sections are ignored, malformed
+  sections fail the whole load with the upstream
+  failed-to-parse-PEM wording and hint (extra probe).
+- R123 the responses websocket probe masked post-upgrade
+  failures: a malformed frame collapsed to a clean probe with
+  immediate_close 1002, a rejected upgrade dropped its body,
+  and Debug/Display surfaces did not exist. Protocol failures
+  and abnormal 1006 now fail the probe retaining the 101 status
+  and allowlisted tracking headers, rejected upgrades retain
+  status/headers/body, and probe/probe-error Debug hides every
+  wire value with the fixed Display wording.
+- R124 wss handshake TLS failures collapsed to a bare EOF, so
+  an untrusted certificate was indistinguishable from an IO
+  close and realtime system-trust rejection carried no
+  certificate evidence. The openssl helper stderr is captured
+  bounded on the channel and certificate-verification failures
+  classify as TLS with certificate wording; plain closes stay
+  Unknown/IO.
+
+Negative probes permanent in the same checks: system trust
+rejects the generated CA while custom trust accepts it,
+rejected auth/CA sends nothing, private connector results and
+call ids never enter diagnostics plaintext or hex, probe Debug
+never carries fixture secrets, stale NO_PROXY mismatch still
+proxies, and malformed PEM sections fail closed (extra).
+Wiring: every probe drives production entries
+(maybe_build_rustls_client_config, route_aware_pool_execute,
+realtime_client_connect/connect_webrtc_sideband/
+connect_existing_call_sideband, probe_handshake,
+connect_detailed, auth_header over the production pool,
+proxy_bypass_matches_origin), not local models. Synthetic
+values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+776 ok checks, all self-checks passed, including the new
+unit surface round thirty-one registry check; no previously
+passing check flipped.
