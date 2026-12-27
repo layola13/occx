@@ -776,7 +776,10 @@
   codex_unit_test_app_session_catalog_checks
   codex_chatwidget_tail_adjacent_state
   codex_unit_test_chatwidget_tail_adjacent_census
-  codex_unit_test_chatwidget_tail_adjacent_checks))
+  codex_unit_test_chatwidget_tail_adjacent_checks
+  codex_terminal_event_frame_state
+  codex_unit_test_terminal_event_frame_census
+  codex_unit_test_terminal_event_frame_checks))
 
 (executable
  (name codex_tui_selftest)

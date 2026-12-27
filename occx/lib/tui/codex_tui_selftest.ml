@@ -5669,4 +5669,11 @@ let () =
     Codex_unit_test_app_session_catalog_checks.all_pins;
   check "unit test verdicts app session catalog registry"
     Codex_unit_test_verdicts.app_session_catalog_registry_pin;
+  check "unit terminal event frame census registry"
+    Codex_unit_test_terminal_event_frame_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit terminal event frame " ^ name) ok)
+    Codex_unit_test_terminal_event_frame_checks.all_pins;
+  check "unit test verdicts terminal event frame registry"
+    Codex_unit_test_verdicts.terminal_event_frame_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -4495,3 +4495,30 @@ let chatwidget_tail_adjacent_registry_pin =
   && registered_total_after_chatwidget_tail_adjacent = 4_485
   && residual_after_chatwidget_tail_adjacent = 2_922
 
+
+(* ---- tui support round 6 line F terminal/event/frame
+   (2026-12-27): 87 gross, all net new on the round-5
+   integrated base (registered 4,400, residual 3,007).
+   Dual caliber: A42 + B41 = 83 semantic pins versus D4
+   snapshot frozen, C0.  Standalone: registered 4,487,
+   residual 2,920 of 7,407; parallel round-6 lines must
+   not sum standalone figures. *)
+let terminal_event_frame_gross_mapped = 87
+let terminal_event_frame_semantic_pins = 42 + 41
+let terminal_event_frame_snapshot_frozen = 4
+let terminal_event_frame_blocked_tests = 0
+let registered_total_after_terminal_event_frame =
+  registered_total_after_support_round_five
+  + terminal_event_frame_gross_mapped
+let residual_after_terminal_event_frame =
+  upstream_denominator - registered_total_after_terminal_event_frame
+let terminal_event_frame_registry_pin =
+  terminal_event_frame_gross_mapped = 87
+  && terminal_event_frame_semantic_pins = 83
+  && terminal_event_frame_snapshot_frozen = 4
+  && terminal_event_frame_semantic_pins
+     + terminal_event_frame_snapshot_frozen
+     = terminal_event_frame_gross_mapped
+  && terminal_event_frame_blocked_tests = 0
+  && registered_total_after_terminal_event_frame = 4_487
+  && residual_after_terminal_event_frame = 2_920

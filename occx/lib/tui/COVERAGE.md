@@ -12273,3 +12273,50 @@ build dir, isolated worktree at bfd7481a; first pin
 run froze two failures, bullet display width and
 stream-preview label, root-fixed in production,
 assertions not weakened).
+### Unit-test surface tui support round 6 line F (2026-12-27)
+
+Terminal probe/event/frame cluster on the round-5
+integrated base (registered 4,400, residual 3,007 of
+7,407): terminal_probe 14 + startup_replay 8 +
+exit_report 1 + images 10 + resize_reflow 5 + primary 1
++ iterm_session_status 7 + screen_reader 7 +
+event_stream 14 + frame_requester 9 + frame_rate 2 +
+link_pointer 4 + screen_size 5 = 87 gross, all net new
+(checked by name against every prior census at
+bfd7481a; windows probe/input arms not claimed),
+blocked 0 whole tests. Lion four-way: A pure semantic
+42, B mock IO 41 (socket/queue harness, env guard,
+config seeding, fake event source, paused clock,
+failing writer, backend size harness), D snapshot
+golden 4 (deadline fill colour, iTerm status fields,
+persisted status header, pointer sequences; format
+frozen, state/wording pinned, never auto-accepted),
+C platform blocked 0. Dual caliber, never mixed:
+A+B = 83 versus D = 4. Registered 4,400 -> 4,487,
+residual 3,007 -> 2,920 of 7,407 standalone; parallel
+round-6 lines must not sum standalone figures.
+
+Executable pins: 87 in
+codex_unit_test_terminal_event_frame_checks over new
+production state codex_terminal_event_frame_state.
+Fail-open first: partial/malformed terminal replies
+never become capabilities, oversized OSC payloads are
+bounded without exposure, paste is never consumed as
+a reply, Escape never overtakes queued Enter/paste,
+queued gestures without mouse capture are dropped,
+failed pointer writes keep cleanup armed, malformed
+config edits never expose contents, detected screen
+reader reduces motion even when persistence fails.
+Pin-freeze root fix in production, assertion not
+weakened: status header padding counts display width,
+not bytes. Registered unwired gap: live TUI loops do
+not yet delegate to the new state module; pins cover
+decision surfaces, not PTY frames. Journey criteria:
+empty/error states via empty probe replies, malformed
+OSC/config and stream error pins; overlay gate via
+capture-release pointer restore and selection-escape
+ordering pins. ococ overlap registered only; no
+replacement. Only occx/lib/tui/ files changed; not
+pushed.
+selftest 5325 checks ok on A+C+F head (dune build -j 2,
+isolated tui tree; F pins 87 + census + registry).
