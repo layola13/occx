@@ -5649,4 +5649,7 @@ let () =
   check "unit test verdicts keymap terminal theme statusline registry"
     Codex_unit_test_verdicts
     .keymap_terminal_theme_statusline_registry_pin;
+  check "unit test verdicts support round five integration registry"
+    Codex_unit_test_verdicts
+    .support_round_five_integration_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

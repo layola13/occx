@@ -4324,3 +4324,28 @@ let keymap_terminal_theme_statusline_registry_pin =
   && keymap_terminal_theme_statusline_blocked_tests = 0
   && registered_total_after_keymap_terminal_theme_statusline = 4_057
   && residual_after_keymap_terminal_theme_statusline = 3_350
+
+(* ---- tui support round 5 integration (2026-12-27):
+   A 85 + B 87 + C 85 + E 86 + F 85 = 428 gross/net,
+   D/provider lines blocked by execution-risk check,
+   not counted, not fake-cleared.  Dual caliber:
+   A+B semantic 326 vs D snapshot frozen 102.
+   Registered 3,972 -> 4,400, residual 3,435 -> 3,007
+   of 7,407. *)
+let support_round_five_gross_mapped = 85 + 87 + 85 + 86 + 85
+let support_round_five_semantic_pins = 66 + 67 + 62 + 52 + 79
+let support_round_five_snapshot_frozen = 19 + 20 + 23 + 34 + 6
+let registered_total_after_support_round_five =
+  registered_total_after_support_round_four
+  + support_round_five_gross_mapped
+let residual_after_support_round_five =
+  upstream_denominator - registered_total_after_support_round_five
+let support_round_five_integration_registry_pin =
+  support_round_five_gross_mapped = 428
+  && support_round_five_semantic_pins = 326
+  && support_round_five_snapshot_frozen = 102
+  && support_round_five_semantic_pins
+     + support_round_five_snapshot_frozen
+     = support_round_five_gross_mapped
+  && registered_total_after_support_round_five = 4_400
+  && residual_after_support_round_five = 3_007

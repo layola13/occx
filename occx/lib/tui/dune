@@ -756,18 +756,18 @@
   codex_unit_test_history_transcript_adjacent_checks
   codex_app_tail_replay_state
   codex_unit_test_app_tail_replay_census
-  codex_unit_test_app_tail_replay_checks))
+  codex_unit_test_app_tail_replay_checks
   codex_bottom_pane_wrap_state
   codex_bottom_pane_vim_register_state
   codex_bottom_pane_vim_wrap_state
   codex_unit_test_bottom_pane_vim_wrap_census
-  codex_unit_test_bottom_pane_vim_wrap_checks))
+  codex_unit_test_bottom_pane_vim_wrap_checks
   codex_chatwidget_remainder_state
   codex_unit_test_chatwidget_remainder_census
-  codex_unit_test_chatwidget_remainder_checks))
+  codex_unit_test_chatwidget_remainder_checks
   codex_markdown_text_render_adjacent_state
   codex_unit_test_markdown_text_render_adjacent_census
-  codex_unit_test_markdown_text_render_adjacent_checks))
+  codex_unit_test_markdown_text_render_adjacent_checks
   codex_keymap_terminal_theme_statusline_state
   codex_unit_test_keymap_terminal_theme_statusline_census
   codex_unit_test_keymap_terminal_theme_statusline_checks))
