@@ -43069,6 +43069,246 @@ for line in sys.stdin:
      && any_dp "headers require wss:// or a loopback" trick
      && any_dp {|"status":"unknown"|} status
      && any_dp {|"result":{}|} http_loop);
+  (* unit-test round 32 (tui-support tenth round):
+     initialize params strict-decode + seq-form value arms
+     (v1.rs InitializeParams/ClientInfo/
+     InitializeCapabilities serde derive, decode before
+     Already-initialized).  Frozen first: object-form
+     wrong-typed arms already rejected by the generic
+     typed decode with serde wording, but full-length
+     seq-form params/clientInfo/capabilities accepted
+     there (and upstream) were rejected by the handler
+     re-reading raw params object-only. *)
+  let module ID =
+    Codex_appserver
+    .Codex_appserver_unit_initialize_decode_value_semantics
+  in
+  let init32_session () = S.create_session test_config in
+  let init32 session id params =
+    feed session
+      (Printf.sprintf {|{"id":%d,"method":"initialize","params":%s}|}
+         id params)
+  in
+  let valid32 = {|{"clientInfo":{"name":"selftest32","version":"0.1"}}|} in
+  check "round32 blocked registry unchanged 14 = 13 windows + 1 macos"
+    (ID.blocked_count = 14 && ID.blocked_windows_count = 13
+     && ID.blocked_macos_count = 1
+     && ID.blocked_converted_this_round = 0
+     && List.length ID.transcribed_modules = 3);
+  check "round32 pure decode defaults nulls unknown fields empty strings"
+    (match
+       ID.decode
+         (Some
+            (parse_exn
+               {|{"clientInfo":{"name":"","title":null,"version":"","extra":1},"capabilities":null,"unknown":true}|}))
+     with
+    | Ok d ->
+        d.ID.name = "" && d.ID.title = None && d.ID.version = ""
+        && not d.ID.experimental_api
+        && not d.ID.required_human_approval
+        && d.ID.opt_out_notification_methods = None
+        && d.ID.extensions = None
+    | Error _ -> false);
+  check "round32 pure decode seq forms positional extra ignored"
+    (match
+       ID.decode
+         (Some
+            (parse_exn
+               {|[[ "seq32", "T", "2" ], [ true, false, true, false, false, ["thread/started"], {"k":1} ], "extra"]|}))
+     with
+    | Ok d ->
+        d.ID.name = "seq32" && d.ID.title = Some "T"
+        && d.ID.version = "2" && d.ID.required_human_approval
+        && d.ID.experimental_api
+        && d.ID.opt_out_notification_methods = Some [ "thread/started" ]
+        && d.ID.extensions <> None
+    | Error _ -> false);
+  check "round32 pure decode type errors precede missing fields"
+    (ID.decode
+       (Some (parse_exn {|{"clientInfo":{"name":"x","title":7}}|}))
+     = Error "invalid type: integer `7`, expected a string"
+     && ID.decode (Some (parse_exn {|{"capabilities":"all"}|}))
+        = Error
+            "invalid type: string \"all\", expected struct \
+             InitializeCapabilities"
+     && ID.decode None = Error "missing field `clientInfo`"
+     && ID.decode (Some (parse_exn {|[{"name":"x","version":"1"}]|}))
+        = Error
+            "invalid length 1, expected struct InitializeParams with \
+             2 elements");
+  check
+    "negative probe initialize seq-form params initializes with name \
+     in userAgent"
+    (let reply =
+       init32 (init32_session ()) 3201
+         {|[{"name":"seq32name","version":"1"},null]|}
+     in
+     any_dp {|"result"|} reply && any_dp "seq32name" reply
+     && not (any_dp {|"error"|} reply));
+  check
+    "negative probe initialize seq-form clientInfo and capabilities \
+     initialize, opt-out live"
+    (let session = init32_session () in
+     let reply =
+       init32 session 3202
+         {|{"clientInfo":["seq32info",null,"1"],"capabilities":[false,false,true,false,false,["thread/started"],{}]}|}
+     in
+     let started =
+       feed session {|{"id":3203,"method":"thread/start","params":{}}|}
+     in
+     any_dp {|"result"|} reply && any_dp "seq32info" reply
+     && any_dp {|"result"|} started
+     && not (any_dp {|"method":"thread/started"|} started));
+  check
+    "negative probe initialize short seq forms reject invalid length, \
+     retry initializes"
+    (let session = init32_session () in
+     let short_params =
+       init32 session 3204 {|[{"name":"x","version":"1"}]|}
+     in
+     let short_info =
+       init32 session 3205 {|{"clientInfo":["x"]}|}
+     in
+     let short_caps =
+       init32 session 3206
+         {|{"clientInfo":{"name":"x","version":"1"},"capabilities":[true]}|}
+     in
+     let retry = init32 session 3207 valid32 in
+     any_dp
+          "invalid length 1, expected struct InitializeParams with 2 \
+           elements"
+          short_params
+     && any_dp
+          "invalid length 1, expected struct ClientInfo with 3 elements"
+          short_info
+     && any_dp
+          "invalid length 1, expected struct InitializeCapabilities \
+           with 7 elements"
+          short_caps
+     && any_dp {|"result"|} retry);
+  check
+    "negative probe initialize wrong-typed title and capabilities \
+     reject -32600, retry initializes"
+    (let session = init32_session () in
+     let bad_title =
+       init32 session 3208
+         {|{"clientInfo":{"name":"x","title":7,"version":"1"}}|}
+     in
+     let bad_caps =
+       init32 session 3209
+         {|{"clientInfo":{"name":"x","version":"1"},"capabilities":"all"}|}
+     in
+     let retry = init32 session 3210 valid32 in
+     any_dp {|"code":-32600|} bad_title
+     && any_dp
+          "Invalid request: invalid type: integer `7`, expected a \
+           string"
+          bad_title
+     && any_dp "expected struct InitializeCapabilities" bad_caps
+     && not (any_dp {|"result"|} bad_title)
+     && any_dp {|"result"|} retry);
+  check
+    "negative probe initialize wrong-typed capability bools reject, \
+     retry initializes"
+    (let session = init32_session () in
+     let human =
+       init32 session 3211
+         {|{"clientInfo":{"name":"x","version":"1"},"capabilities":{"requiredHumanApproval":1}}|}
+     in
+     let experimental =
+       init32 session 3212
+         {|{"clientInfo":{"name":"x","version":"1"},"capabilities":{"experimentalApi":"true"}}|}
+     in
+     let attestation =
+       init32 session 3213
+         {|{"clientInfo":{"name":"x","version":"1"},"capabilities":{"requestAttestation":null}}|}
+     in
+     let retry = init32 session 3214 valid32 in
+     any_dp "invalid type: integer `1`, expected a boolean" human
+     && any_dp
+          "invalid type: string \\\"true\\\", expected a boolean"
+          experimental
+     && any_dp "invalid type: unit value, expected a boolean"
+          attestation
+     && not (any_dp {|"result"|} human)
+     && any_dp {|"result"|} retry);
+  check
+    "negative probe initialize optOut and extensions wrong shape \
+     reject, valid forms initialize"
+    (let session = init32_session () in
+     let bad_item =
+       init32 session 3215
+         {|{"clientInfo":{"name":"x","version":"1"},"capabilities":{"optOutNotificationMethods":["thread/started",7]}}|}
+     in
+     let bad_ext =
+       init32 session 3216
+         {|{"clientInfo":{"name":"x","version":"1"},"capabilities":{"extensions":[]}}|}
+     in
+     let retry =
+       init32 session 3217
+         {|{"clientInfo":{"name":"x","version":"1"},"capabilities":{"optOutNotificationMethods":["thread/started"],"extensions":{"openai/form":{"x":1}}}}|}
+     in
+     any_dp "invalid type: integer `7`, expected a string" bad_item
+     && any_dp "invalid type: sequence, expected a map" bad_ext
+     && not (any_dp {|"result"|} bad_item)
+     && any_dp {|"result"|} retry);
+  check
+    "negative probe initialize wrong-typed name version clientInfo \
+     params carry serde wording"
+    (let name_bad =
+       init32 (init32_session ()) 3218
+         {|{"clientInfo":{"name":7,"version":"1"}}|}
+     in
+     let version_bad =
+       init32 (init32_session ()) 3219
+         {|{"clientInfo":{"name":"x","version":null}}|}
+     in
+     let info_bad =
+       init32 (init32_session ()) 3220 {|{"clientInfo":null}|}
+     in
+     let params_bad = init32 (init32_session ()) 3221 {|"x"|} in
+     any_dp "invalid type: integer `7`, expected a string" name_bad
+     && any_dp "invalid type: unit value, expected a string"
+          version_bad
+     && any_dp "invalid type: unit value, expected struct ClientInfo"
+          info_bad
+     && any_dp
+          "invalid type: string \\\"x\\\", expected struct \
+           InitializeParams"
+          params_bad
+     && not (any_dp "missing field" name_bad));
+  check
+    "negative probe initialize missing fields wording, nulls and \
+     unknown fields initialize"
+    (let missing_info = init32 (init32_session ()) 3222 {|{}|} in
+     let missing_name =
+       init32 (init32_session ()) 3223
+         {|{"clientInfo":{"version":"1"}}|}
+     in
+     let missing_version =
+       init32 (init32_session ()) 3224 {|{"clientInfo":{"name":"x"}}|}
+     in
+     let nulls =
+       init32 (init32_session ()) 3225
+         {|{"clientInfo":{"name":"x","title":null,"version":"1","extra":{}},"capabilities":null,"unknown":1}|}
+     in
+     any_dp "Invalid request: missing field `clientInfo`" missing_info
+     && any_dp "missing field `name`" missing_name
+     && any_dp "missing field `version`" missing_version
+     && any_dp {|"result"|} nulls);
+  check
+    "negative probe initialize decode precedes Already initialized"
+    (let session = init32_session () in
+     let first = init32 session 3226 valid32 in
+     let malformed =
+       init32 session 3227
+         {|{"clientInfo":{"name":"x","title":7,"version":"1"}}|}
+     in
+     let valid_again = init32 session 3228 valid32 in
+     any_dp {|"result"|} first
+     && any_dp "invalid type: integer `7`, expected a string" malformed
+     && not (any_dp "Already initialized" malformed)
+     && any_dp "Already initialized" valid_again);
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

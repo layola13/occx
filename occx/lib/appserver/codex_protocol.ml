@@ -59,66 +59,42 @@ type initialize_params = {
   capabilities : initialize_capabilities;
 }
 
-(* Decode like serde: clientInfo.name/version required strings,
-   title nullable, capabilities optional.  Error strings mimic the
-   serde messages wrapped by message_processor.rs as
+(* Decode like serde (unit-test round 32 strict-decode +
+   seq-form value arms): the shared decision surface in
+   Codex_appserver_unit_initialize_decode_value_semantics
+   decodes both the map and seq forms, agreeing with the
+   generic typed decode ahead of the handler; error
+   strings are wrapped by message_processor.rs as
    "Invalid request: {err}". *)
 let initialize_params_of_json params : (initialize_params, string) result =
-  let params = match params with Some p -> p | None -> J.Object [] in
-  match J.find "clientInfo" params with
-  | None -> Error "missing field `clientInfo`"
-  | Some client_info -> (
-      match
-        ( J.string_field "name" client_info,
-          J.string_field "version" client_info )
-      with
-      | None, _ -> Error "missing field `name`"
-      | _, None -> Error "missing field `version`"
-      | Some name, Some version ->
-          let title =
-            match J.find "title" client_info with
-            | Some (J.String s) -> Some s
-            | _ -> None
-          in
-          let caps_json =
-            match J.find "capabilities" params with
-            | Some (J.Object _ as c) -> c
-            | _ -> J.Object []
-          in
-          let bool_field key =
-            match J.find key caps_json with
-            | Some (J.Bool b) -> b
-            | _ -> false
-          in
-          let opt_out =
-            match J.find "optOutNotificationMethods" caps_json with
-            | Some (J.Array items) ->
-                Some
-                  (List.filter_map
-                     (function J.String s -> Some s | _ -> None)
-                     items)
-            | _ -> None
-          in
-          let extensions =
-            match J.find "extensions" caps_json with
-            | Some (J.Object _ as e) -> Some e
-            | _ -> None
-          in
-          Ok
+  match
+    Codex_appserver_unit_initialize_decode_value_semantics.decode params
+  with
+  | Error _ as error -> error
+  | Ok decoded ->
+      Ok
+        {
+          client_info =
             {
-              client_info = { name; title; version };
-              capabilities =
-                {
-                  required_human_approval = bool_field "requiredHumanApproval";
-                  explicit_gateway_oauth = bool_field "explicitGatewayOauth";
-                  experimental_api = bool_field "experimentalApi";
-                  request_attestation = bool_field "requestAttestation";
-                  mcp_server_openai_form_elicitation =
-                    bool_field "mcpServerOpenaiFormElicitation";
-                  opt_out_notification_methods = opt_out;
-                  extensions;
-                };
-            })
+              name = decoded.name;
+              title = decoded.title;
+              version = decoded.version;
+            };
+          capabilities =
+            {
+              required_human_approval =
+                decoded.required_human_approval;
+              explicit_gateway_oauth =
+                decoded.explicit_gateway_oauth;
+              experimental_api = decoded.experimental_api;
+              request_attestation = decoded.request_attestation;
+              mcp_server_openai_form_elicitation =
+                decoded.mcp_server_openai_form_elicitation;
+              opt_out_notification_methods =
+                decoded.opt_out_notification_methods;
+              extensions = decoded.extensions;
+            };
+        }
 
 (* InitializeResponse { userAgent, codexHome, platformFamily,
    platformOs } -- platform values are Rust std::env::consts::FAMILY

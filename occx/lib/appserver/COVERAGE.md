@@ -10495,3 +10495,43 @@ one unrelated sigterm check flaked once and passed on rerun);
   known flake; first fixed rerun hit the known
   update-loop sigterm flake and one missed prefixed
   pin, corrected before the green run).
+
+## Unit-test round 32 (tui-support tenth round): initialize strict-decode + seq-form value arms
+
+- Transcribed app-server-protocol/src/protocol/v1.rs
+  InitializeParams/ClientInfo/InitializeCapabilities
+  serde derive (Option nulls/absent, defaulted capability
+  bools, unknown fields ignored, type errors before
+  missing fields, struct seq form positional with
+  invalid-length short arms and ignored trailing
+  elements) plus message_processor.rs decode-before-
+  Already-initialized into
+  `codex_appserver_unit_initialize_decode_value_semantics.ml`,
+  wired in codex_protocol initialize_params_of_json.
+  Lion four-class: pure semantic = decode decisions +
+  serde wording; mock IO = in-process dispatch probes
+  (fresh session per arm, seq name/opt-out live,
+  rejections commit nothing, valid retry initializes);
+  blocked = the 14 native census arms; implementation
+  detail = none beyond pinned wording.  ococ overlap:
+  none, registered.
+- Frozen first: 13 new checks; object-form wrong-typed
+  title/capabilities/capability bools/optOut/extensions/
+  name/version/clientInfo/params already rejected by the
+  generic typed decode with serde wording and short seq
+  forms already invalid-length, but 2 production failures
+  clustered fail-closed: full-length seq-form params and
+  seq-form clientInfo/capabilities, accepted by typed
+  decode and upstream, were rejected by the handler
+  re-reading buffered raw params object-only.  Fixed:
+  shared decoder accepts both forms positionally, so
+  seq initialize commits with name, experimentalApi and
+  optOutNotificationMethods live.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1925 checks (dune -j 2, TMPDIR/build-dir under
+  ~/workspace/.tmp-cache/support10-appserver; fixed runs
+  hit the known update-loop sigterm and attachment/list
+  id-order flakes under parallel tui build load before
+  the green run).
