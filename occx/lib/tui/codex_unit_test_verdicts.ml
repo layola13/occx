@@ -4262,3 +4262,65 @@ let markdown_text_render_adjacent_registry_pin =
   && registered_total_after_markdown_text_render_adjacent
      = 4_058
   && residual_after_markdown_text_render_adjacent = 3_349
+(* ---- tui support round 5 line F (2026-12-27) ----
+   Keymap/terminal/theme/statusline cluster on the round-4
+   integrated base 3,972: key_hint 14, keymap conflict/
+   consent/find/navigation/select/unicode/voice 34,
+   keymap_setup capture/menu/picker 11, terminal keyboard
+   modes 15, style/theme 6, statusline metrics/settings 5
+   = 85 gross/net, blocked 0 whole tests (cfg(windows)
+   AltGr arms skip-counted inside two tests).  Dual
+   caliber, never mixed: A+B semantic 79 versus D snapshot
+   frozen 6.  Registered 4,057, residual 3,350 of 7,407.
+   New production state
+   codex_keymap_terminal_theme_statusline_state; registered
+   unwired gap: live TUI loops do not yet delegate to it.
+   ococ overlap registered only. *)
+
+let keymap_terminal_theme_statusline_clusters =
+  [ { upstream_file = "src/key_hint.rs + key_hint_label_tests.rs";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit keymap terminal theme statusline";
+      note = "release never presses; C0 ctrl aliases; hint readable" };
+    { upstream_file = "src/keymap conflict/consent/find/nav/select/unicode/voice";
+      upstream_tests = 34; verdict = Consistent;
+      occx_check = "unit keymap terminal theme statusline";
+      note = "consent rejects unicode; defaults yield, explicit fails" };
+    { upstream_file = "src/keymap_setup capture/menu/picker";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit keymap terminal theme statusline";
+      note = "cancel/repeat/formatting emit nothing; geometry anchored" };
+    { upstream_file = "src/terminal_capabilities/keyboard_modes.rs";
+      upstream_tests = 15; verdict = Consistent;
+      occx_check = "unit keymap terminal theme statusline";
+      note = "unknown tmux/WSL conservative; env overrides detection" };
+    { upstream_file = "src/style.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit keymap terminal theme statusline";
+      note = "attention reset on light; accent by colour depth" };
+    { upstream_file = "src/statusline_metrics + app/status_line_settings";
+      upstream_tests = 5; verdict = Consistent;
+      occx_check = "unit keymap terminal theme statusline";
+      note = "custom OTEL suppresses; failed write preserves live" } ]
+
+let keymap_terminal_theme_statusline_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    keymap_terminal_theme_statusline_clusters
+
+let keymap_terminal_theme_statusline_blocked_tests = 0
+
+let registered_total_after_keymap_terminal_theme_statusline =
+  registered_total_after_support_round_four
+  + keymap_terminal_theme_statusline_mapped_tests
+  - keymap_terminal_theme_statusline_blocked_tests
+
+let residual_after_keymap_terminal_theme_statusline =
+  upstream_denominator
+  - registered_total_after_keymap_terminal_theme_statusline
+
+let keymap_terminal_theme_statusline_registry_pin =
+  keymap_terminal_theme_statusline_mapped_tests = 85
+  && List.length keymap_terminal_theme_statusline_clusters = 6
+  && keymap_terminal_theme_statusline_blocked_tests = 0
+  && registered_total_after_keymap_terminal_theme_statusline = 4_057
+  && residual_after_keymap_terminal_theme_statusline = 3_350

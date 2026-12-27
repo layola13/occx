@@ -768,6 +768,9 @@
   codex_markdown_text_render_adjacent_state
   codex_unit_test_markdown_text_render_adjacent_census
   codex_unit_test_markdown_text_render_adjacent_checks))
+  codex_keymap_terminal_theme_statusline_state
+  codex_unit_test_keymap_terminal_theme_statusline_census
+  codex_unit_test_keymap_terminal_theme_statusline_checks))
 
 (executable
  (name codex_tui_selftest)

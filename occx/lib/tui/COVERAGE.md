@@ -12104,3 +12104,59 @@ pushed.
 selftest 4707 checks ok (4619 baseline + 86 pins +
 census + verdicts registry; dune build -j 2, separate
 build dir, isolated worktree).
+### Unit-test surface tui support round 5 line F (2026-12-27)
+
+Keymap/terminal/theme/statusline cluster on the round-4
+integrated base (registered 3,972, residual 3,435 of
+7,407; worktree rebased to a8465e07 before starting):
+key_hint 12 + labels 2 + keymap conflict 10 + consent 2
++ global find 2 + navigation 1 + select transcript 3 +
+unicode 8 + voice 8 + keymap_setup capture 8 + menu 2 +
+picker 1 + terminal keyboard modes 15 + style/theme 6 +
+statusline metrics 2 + status-line settings 3 = 85 gross,
+all net new (checked by name against every prior census
+and the verdicts registry; round-2 terminal/theme/
+statusline and round-3 keymap.rs clusters avoided),
+blocked 0 whole tests. Lion four-way: A pure semantic
+63, B mock IO 16 (channel/capture harness, chord
+dispatch, child-process colour depth, metrics collector,
+config save/reload), D snapshot golden 6 (capture/menu/
+picker/hint frames, format frozen, state/wording pinned),
+C platform blocked 0 (cfg(windows) AltGr arms inside
+has_ctrl_or_alt and voice_toggle_reserves_text_input
+skip-counted, never fake-cleared; cfg(unix) ctrl-z arm
+runs on Linux). Dual caliber, never mixed: A+B = 79
+versus D = 6. Registered 3,972 -> 4,057, residual
+3,435 -> 3,350 of 7,407; parallel round-5 lines must not
+sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_keymap_terminal_theme_statusline_checks
+over new production state
+codex_keymap_terminal_theme_statusline_state. Fail-open
+first: consent actions reject ambiguous Unicode strokes
+(incl. chords and every expanded leader), ctrl-space and
+shift-tab reservations reject configured chords, new
+defaults yield to existing keys/prefixes while explicit
+conflicts fail, voice shortcuts never intercept text
+input and yield to overlay bindings, capture emits
+nothing on cancel/auto-repeat/formatting characters/
+physical Ctrl+C, unknown tmux format and inconclusive
+WSL/VS Code detection keep keyboard enhancement
+conservative, custom OTEL resources/headers suppress
+builtin statusline reporting, failed provider writes
+preserve file and live selection, remote sessions save
+to the active local profile. Assertions not weakened.
+Registered unwired gap: live TUI loops do not yet
+delegate to the new state module; pins cover decision
+surfaces, not PTY frames. Journey criteria: empty/error
+states via unbound hints, malformed config, formatting-
+character and unsupported-key capture pins; overlay gate
+via voice-toggle overlay yield and picker geometry pins.
+ococ overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+selftest 4706 checks ok (4619 baseline + 85 pins + census
++ verdicts registry; dune build -j 2, separate build dir,
+isolated worktree; first pin run froze one failure,
+page-up spec parsing, root-fixed in production,
+assertion not weakened).

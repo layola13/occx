@@ -5640,4 +5640,13 @@ let () =
   check "unit test verdicts markdown text render adjacent registry"
     Codex_unit_test_verdicts
     .markdown_text_render_adjacent_registry_pin;
+  check "unit keymap terminal theme statusline census registry"
+    Codex_unit_test_keymap_terminal_theme_statusline_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit keymap terminal theme statusline " ^ name) ok)
+    Codex_unit_test_keymap_terminal_theme_statusline_checks.all_pins;
+  check "unit test verdicts keymap terminal theme statusline registry"
+    Codex_unit_test_verdicts
+    .keymap_terminal_theme_statusline_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
