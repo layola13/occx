@@ -12804,6 +12804,49 @@ Support round 7 integration: A-F unified registry 5439/1968
 (517 net, A+B semantic 424 vs D snapshot frozen 93, pin/live
 517/0, wiring debt registered per cluster; provider residual
 66, appserver blocked 14 pure native arms).
+### Tui support round 8 line B: bottom_pane shell/status/slash (2026-12-27)
+
+Bottom_pane remaining unclaimed cluster claimed by
+unique registry ID: bottom_pane/mod.rs 44 +
+chat_composer/status_surface_tests.rs 29 +
+slash_commands.rs 16 = 89 gross, all net new (checked
+name by name against COVERAGE, every prior census and
+checks module and the verdicts registry; names only
+in bottom_pane census/tail classification), blocked
+0. Lion four-way: A pure semantic 40, B mock IO 25
+(channel/timer/paste/view harness), D snapshot golden
+24 (format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0. Dual caliber,
+never mixed: A+B = 65 versus D = 24. Pin/live double
+count: 89 executable pins, live-wired 0. Registered
+5,528, residual 1,879 standalone on the round-7
+integrated base (5,439/1,968); parallel round-8 lines
+must not sum standalone figures.
+
+Executable pins: 89 in
+codex_unit_test_bottom_pane_shell_status_checks over
+new production state
+codex_bottom_pane_shell_status_state. Fail-open
+first: typed approval shortcuts during the 1s
+typing-idle delay stay composer text and never
+submit an approval, continued typing pushes the idle
+deadline, dismissed delayed approvals never
+resurface, esc dismisses skill/slash popups and
+keeps agent-command editing instead of interrupting,
+esc release after picker dismissal is ignored,
+feature-gated slash commands never resolve while
+dispatch-enforced gates still resolve for a specific
+error, status rows yield to the draft and hints show
+only whole. Assertions not weakened. Registered
+unwired gap: live bottom pane does not yet delegate
+to the new state module (live-wired 0); pins cover
+decision surfaces, not PTY frames. ococ overlap
+registered only; no replacement. Only occx/lib/tui/
+files changed; not pushed.
+selftest 6214 checks ok (6123 baseline + 89 pins +
+census + verdicts registry; dune build -j 2, isolated
+worktree on round-7 integrated base).
+
 ### Unit-test surface tui support round 8 line D (2026-12-27)
 
 Widgets/markdown/text remaining cluster on the round-7

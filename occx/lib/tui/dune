@@ -810,6 +810,9 @@
   codex_app_dots_provider_defaults_state
   codex_unit_test_app_dots_provider_defaults_census
   codex_unit_test_app_dots_provider_defaults_checks
+  codex_bottom_pane_shell_status_state
+  codex_unit_test_bottom_pane_shell_status_census
+  codex_unit_test_bottom_pane_shell_status_checks
   codex_markdown_render_text_state
   codex_unit_test_markdown_render_text_census
   codex_unit_test_markdown_render_text_checks

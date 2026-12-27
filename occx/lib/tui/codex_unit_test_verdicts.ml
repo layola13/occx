@@ -5173,6 +5173,87 @@ let support_round_seven_integration_registry_pin =
   && registered_total_after_support_round_seven = 5_439
   && residual_after_support_round_seven = 1_968
 
+(* ---- tui support round 8 line B (2026-12-27):
+   bottom_pane shell/status/slash cluster on the
+   round-7 integrated base (registered 5,439, residual
+   1,968 of 7,407): bottom_pane/mod.rs 44 +
+   chat_composer/status_surface_tests.rs 29 +
+   slash_commands.rs 16 = 89 gross, all net new,
+   checked name by name against COVERAGE, every prior
+   census/checks module and this registry (names only
+   in bottom_pane census/tail classification).  Lion
+   four-way: A pure semantic 40, B mock IO 25
+   (channel/timer/paste/view harness), D snapshot
+   golden 24 (format frozen, state/wording pinned,
+   never auto-accepted), C platform blocked 0.  Dual
+   caliber, never mixed: A+B semantic pins 65 versus D
+   snapshot frozen 24; 65 + 24 = 89.  Pin/live dual
+   count: executable pins 89, live-loop delegation 0
+   (registered unwired gap: live bottom pane does not
+   yet delegate to the new state module).  Registered
+   5,528, residual 1,879 standalone; parallel round-8
+   lines must not sum standalone figures.  Fail-open
+   first: typed approval shortcuts during the 1s
+   typing-idle delay stay composer text and never
+   submit, continued typing pushes the deadline, a
+   dismissed delayed approval never resurfaces, esc
+   dismisses skill/slash popups and agent-command
+   editing instead of interrupting, esc release after
+   picker dismissal is ignored, feature-gated slash
+   commands (worktree/dot/voice/goal/service tiers)
+   never resolve while dispatch-enforced gates
+   (usage/side) still resolve for a specific error.
+   New production state
+   codex_bottom_pane_shell_status_state.  ococ overlap
+   registered only. *)
+
+let bottom_pane_shell_status_clusters =
+  [ { upstream_file = "src/bottom_pane/mod.rs";
+      upstream_tests = 44; verdict = Consistent;
+      occx_check = "unit bottom pane shell status";
+      note = "approval delay; esc routing; view stack" };
+    { upstream_file =
+        "src/bottom_pane/chat_composer/status_surface_tests.rs";
+      upstream_tests = 29; verdict = Consistent;
+      occx_check = "unit bottom pane shell status";
+      note = "row budget yields to draft; whole hints" };
+    { upstream_file = "src/bottom_pane/slash_commands.rs";
+      upstream_tests = 16; verdict = Consistent;
+      occx_check = "unit bottom pane shell status";
+      note = "feature gates hide; dispatch gates resolve" } ]
+
+let bottom_pane_shell_status_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    bottom_pane_shell_status_clusters
+
+let bottom_pane_shell_status_blocked_tests = 0
+let bottom_pane_shell_status_semantic_pins = 40 + 25
+let bottom_pane_shell_status_snapshot_frozen = 24
+let bottom_pane_shell_status_live_wired = 0
+
+let registered_total_after_bottom_pane_shell_status =
+  registered_total_after_support_round_seven
+  + bottom_pane_shell_status_mapped_tests
+  - bottom_pane_shell_status_blocked_tests
+
+let residual_after_bottom_pane_shell_status =
+  upstream_denominator
+  - registered_total_after_bottom_pane_shell_status
+
+let bottom_pane_shell_status_registry_pin =
+  bottom_pane_shell_status_mapped_tests = 89
+  && List.length bottom_pane_shell_status_clusters = 3
+  && bottom_pane_shell_status_blocked_tests = 0
+  && bottom_pane_shell_status_semantic_pins = 65
+  && bottom_pane_shell_status_snapshot_frozen = 24
+  && bottom_pane_shell_status_semantic_pins
+     + bottom_pane_shell_status_snapshot_frozen
+     = bottom_pane_shell_status_mapped_tests
+  && bottom_pane_shell_status_live_wired = 0
+  && registered_total_after_bottom_pane_shell_status
+     = 5_528
+  && residual_after_bottom_pane_shell_status = 1_879
+
 (* Support round 8 line D: markdown_render_tests core
    cluster on the round-7 integrated base (registered
    5,439, residual 1,968): 86 gross, all net new,

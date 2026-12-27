@@ -5773,6 +5773,17 @@ let () =
   check "unit test verdicts transcript select reflow registry"
     Codex_unit_test_verdicts
     .transcript_select_reflow_registry_pin;
+  check "unit bottom pane shell status census registry"
+    Codex_unit_test_bottom_pane_shell_status_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit bottom pane shell status " ^ name) ok)
+    Codex_unit_test_bottom_pane_shell_status_checks
+    .all_pins;
+  check "unit test verdicts bottom pane shell status registry"
+    Codex_unit_test_verdicts
+    .bottom_pane_shell_status_registry_pin;
   check "unit markdown render text census registry"
     Codex_unit_test_markdown_render_text_census.census_pin;
   List.iter
