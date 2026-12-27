@@ -4616,6 +4616,38 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  List.iter
+    (fun (name, ok) ->
+      check
+        ("unit transcription round22 account response wire strict depth: "
+         ^ name)
+        ok)
+    Codex_protocol.Codex_account_response_wire_strict_unit_depth_probes
+    .checks;
+  check "unit transcription round22 transcribed case count"
+    (Codex_protocol.Codex_account_response_wire_strict_unit_depth_probes
+     .transcribed_case_count
+     = 0);
+  check "unit transcription round22 blocked case count"
+    (Codex_protocol.Codex_account_response_wire_strict_unit_depth_probes
+     .blocked_case_count
+     = 0);
+  check "unit transcription round22 check count"
+    (Codex_protocol.Codex_account_response_wire_strict_unit_depth_probes
+     .check_count
+     = 28);
+  check "binary entry account response gate declines forged login"
+    (match
+       Entry.account_response_wire_strict_depth_gate_entry "LoginAccount"
+         (Codex_protocol.Codex_app_server_common_envelope_codecs
+          .Integer_id 1)
+         (J.Object
+            [ ("type", J.String "chatgpt");
+              ("loginId", J.int 1);
+              ("authUrl", J.String "https://example.com/auth") ])
+     with
+     | Error _ -> true
+     | Ok _ -> false);
   check "binary entry mcp policy gate intercepts duplicate servers"
     (match
        Entry.mcp_policy_gate_entry

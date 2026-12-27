@@ -54,6 +54,16 @@
    goal status/counters, ThreadSettings approval/sandbox/
    reviewer/collaboration surfaces, safety-buffering flag,
    realtime version, audio chunk ranges).
+   Unit-test round 22: the tagged Account /
+   LoginAccountResponse shapes and the GetAccountResponse
+   wrapper delegate to
+   Codex_app_server_account_response_codecs for the same
+   present-field typing (planType serde(other) fold,
+   bedrock managed-credentials bool, login id / auth URL /
+   user code strings, workspace routing override), and
+   make_client_response validates the LoginAccount /
+   GetAccount responses instead of dropping them to an
+   empty object.
    Serialization scope reads the key field from normalized
    params, matching the macro field paths.
    ococ overlap (registered only, per standing rule): ococ has no
@@ -67,6 +77,7 @@ module Plugin = Codex_app_server_v2_item_plugin_codecs
 module Account_params = Codex_app_server_account_params_codecs
 module Notification_params =
   Codex_app_server_notification_params_codecs
+module Account_response = Codex_app_server_account_response_codecs
 
 let ( let* ) = Result.bind
 
@@ -240,25 +251,20 @@ let login_account_experimental_reasons =
     ( "amazonBedrockAccessKeys",
       "account/login/start.amazonBedrockAccessKeys" ) ]
 
-let account_variants =
-  [ ("apiKey", []);
-    ("chatgpt", [ opt "email"; req "planType"; opt "workspaceName" ]);
-    ("amazonBedrock", [ bool_def "usesCodexManagedCredentials" ]);
-    ("gcp", []) ]
+let account_to_json = Account_response.account_to_json
+let account_of_json = Account_response.account_of_json
 
-let account_to_json json = normalize_tagged "type" account_variants json
-let account_of_json json = normalize_tagged "type" account_variants json
+let login_account_response_of_json =
+  Account_response.login_account_response_of_json
 
-let login_account_response_variants =
-  [ ("apiKey", []);
-    ("chatgpt", [ req "loginId"; req "authUrl" ]);
-    ( "chatgptDeviceCode",
-      [ req "loginId"; req "verificationUrl"; req "userCode" ] );
-    ("chatgptAuthTokens", []);
-    ("amazonBedrock", []) ]
+let login_account_response_to_json =
+  Account_response.login_account_response_to_json
 
-let login_account_response_to_json json =
-  normalize_tagged "type" login_account_response_variants json
+let get_account_response_of_json =
+  Account_response.get_account_response_of_json
+
+let get_account_response_to_json =
+  Account_response.get_account_response_to_json
 
 let thread_specs =
   [ req "id";
@@ -1882,7 +1888,10 @@ let make_client_response variant id response =
   | None -> Error ("unknown variant `" ^ variant ^ "`")
   | Some _ ->
       let* normalized =
-        normalize_specs (client_response_specs variant) response
+        match variant with
+        | "LoginAccount" -> login_account_response_of_json response
+        | "GetAccount" -> get_account_response_of_json response
+        | _ -> normalize_specs (client_response_specs variant) response
       in
       Ok { cres_variant = variant; cres_id = id; cres_response = normalized }
 

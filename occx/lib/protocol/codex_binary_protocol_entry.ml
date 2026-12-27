@@ -2308,3 +2308,9 @@ let client_request_account_wire_strict_depth_gate_entry =
 let server_notification_wire_strict_depth_gate_entry =
   Codex_server_notification_wire_strict_unit_depth_probes
   .server_notification_wire_strict_depth_gate
+
+(* Account-response wire-strict unit-depth gate
+   (unit-test round 22 wiring). *)
+let account_response_wire_strict_depth_gate_entry =
+  Codex_account_response_wire_strict_unit_depth_probes
+  .account_response_wire_strict_depth_gate

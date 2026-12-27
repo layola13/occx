@@ -13093,3 +13093,61 @@ the exe under the same TMPDIR; full protocol selfcheck:
 1 binary-entry gate; first run 4,306 ok / 20 FAIL as
 above; runs CPU-starved by concurrent tracks).
 Remaining primary body occurrences 0 (unchanged).
+
+Unit-test surface round 22 (protocol line, denominator 399
+unchanged): account response wire strictness cluster, the
+residual registered in round 21 -- the tagged Account /
+LoginAccountResponse response shapes plus the
+GetAccountResponse wrapper carrying Account and
+WorkspaceRouting: 0 upstream cases transcribed (these
+response arms have none of their own), 28 checks in
+codex_account_response_wire_strict_unit_depth_probes.ml
+(lion four-way: pure semantics 28, mock IO 0, blocked 0 in
+this surface, implementation detail 0).  Fail-open probes:
+a numeric email / workspaceName / planType must never
+decode as an identified workspace account, an unrecognized
+planType string folds to unknown via serde(other) and never
+keeps the forged spelling (auth-side hc/education aliases
+do not apply), a numeric loginId / authUrl / verificationUrl
+/ userCode must never decode as a login flow, a string
+requiresOpenaiAuth or numeric userId must never decode, a
+near-miss accountRoutingOverride (noConstraint/no_constraint/
+US/us-cr) must never decode, and duplicate known fields must
+never first-win.  First run: 4,340 ok / 18 FAIL, all in the
+new surface, frozen as account, login-response, get-account/
+routing and envelope/gate clusters.  All were real
+production gaps fixed in production bodies only: new
+codex_app_server_account_response_codecs carries the strict
+decoders (present-field typing, PlanType lowercase spellings
+reused from Codex_auth_account_plan_types with the
+serde(other) fold, bedrock managed-credentials bool default,
+routing override closed enum, duplicate known fields error,
+unknown fields ignored, Option absent-or-null reads None)
+and the envelope delegates account/login/get-account to it;
+make_client_response now validates the LoginAccount /
+GetAccount responses instead of dropping every
+non-ThreadStart response to an empty object.  Wiring
+registry 4 points, every registered point has a caller, plus
+the account_response_wire_strict_depth_gate sub-path
+re-exported from the binary protocol entry.  ococ overlap
+registered only; nothing reused.  Remaining: depth tail 0
+named cases, plus the 1 macOS-blocked case from round 2
+awaiting a native host; no denominator change, no
+cross-track sum.  Registered residual: make_client_response
+still drops other defined variants' responses to an empty
+object (only ThreadStart / LoginAccount / GetAccount carry
+typed response shapes); the envelope still defines only 56
+of upstream's 200 client variants and 8 server-notification
+variants (the rest reject as unknown variants --
+fail-closed).
+
+Selftest (unit-test round 22): TMPDIR=
+~/workspace/.tmp-cache/ut22-protocol dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut22-protocol-build
+./occx/lib/protocol/codex_protocol_selfcheck.exe, then the
+exe under the same TMPDIR; full protocol selfcheck: 4,358
+ok, 0 FAIL, "all self-checks passed" (+32 over the 4,326
+pre-round total: 28 depth probes + 3 count pins + 1
+binary-entry gate; first run 4,340 ok / 18 FAIL as above;
+runs CPU-starved by concurrent tracks).  Remaining primary
+body occurrences 0 (unchanged).
