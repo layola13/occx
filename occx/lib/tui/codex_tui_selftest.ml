@@ -5408,4 +5408,13 @@ let () =
   check "unit test verdicts approval elicitation link registry"
     Codex_unit_test_verdicts
     .approval_elicitation_link_registry_pin;
+  check "unit app backend reconnect exit census registry"
+    Codex_unit_test_app_backend_reconnect_exit_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app backend reconnect exit " ^ name) ok)
+    Codex_unit_test_app_backend_reconnect_exit_checks.all_pins;
+  check "unit test verdicts app backend reconnect exit registry"
+    Codex_unit_test_verdicts
+    .app_backend_reconnect_exit_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

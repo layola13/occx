@@ -10646,3 +10646,70 @@ occx/lib/tui/ files changed; not pushed.
 selftest 2662 checks ok (2577 baseline + 83 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir).
+
+### Unit-test surface tui-support A-line expansion (2026-12-27)
+
+App backend cluster (only src/app/tests/**, no
+bottom_pane/chatwidget/history/transcript/analytics/
+sidebar/top-level clusters touched): active_reconnect
+9 + backend_banner_fallback 6 + backend_banner_
+recovery 9 + backend_banner_startup 1 + backend_event
+3 + backend_ownership 10 + backend_sessions 4 +
+disconnect 7 + background_reconnect 1 +
+navigation_reconnect 1 + background_exit 19 +
+background_task_defaults 9 + archived_thread 3 = 82
+of 7,407, classified in
+codex_unit_test_app_backend_reconnect_exit_census:
+pure semantic 5, mock IO 46 (app-server/cloud/daemon
+harness), snapshot golden 30, platform blocked 1
+(cfg(windows) disconnect editor arm, frozen and
+skip-counted; windows sandbox/shell arms are data
+branches, Linux arms run).  Dual caliber: A+B
+semantic pins 51 and D snapshot entries 30 reported
+separately, never mixed; snapshot entries pinned on
+state/wording only (lion D), golden format stays
+frozen, not fake-cleared.  Census alone does not
+reduce the residual.  Executable semantic pins this
+round: 81 + 1 visible skip pin in
+codex_unit_test_app_backend_reconnect_exit_checks,
+fail-open first: foreign backend never resumes,
+unarchives or emits requests (same-id collision not
+adopted, selected view reserves before registration,
+release frees only unclaimed subscriptions), lost
+mutation/initial replies never resubmit and queued/
+unconfirmed work is held offline, stale banner
+recovery is rejected by account/reset/rolling epoch
+and fallback is generation/current-task gated with
+permissions preserved, voice/editor retire before
+reconnect, parked requests never hide disconnect,
+background-exit menu never shows over draft, paste
+burst, MCP startup, queued follow-up or a running
+background side thread and detach never interrupts,
+new-task defaults read the actual destination, fail
+closed on read error and never widen to
+danger-full-access/never, archived view blocks input
+and retains the draft on recovery failure/writer
+conflict.  Registered executable 2,078 -> 2,159
+(mapped 82 incl. 1 blocked frozen), residual
+5,329 -> 5,248; no cross-track sums.  New production
+state machine codex_app_backend_reconnect_exit_state,
+reusing registry first-owner-wins observe/owner_of
+rather than duplicating it.  No true difference
+found in reused production code this round
+(assertions not weakened); the missing executable
+surface was the backend reconnect/ownership/banner/
+exit decision layer itself, now transcribed.
+Journey criteria: empty/error states via unknown
+initial thread, settings/read failure and archived
+recovery-failure pins; overlay gate via background-
+exit menu gating and disconnected command-center/
+config pins; spinner/PTY frame pins remain the
+first-expansion set, none re-counted.  ococ overlap
+registered only; no replacement.  First selftest
+run froze 1 failure (poll rotation selected a paused
+source; root fixed in the new state machine, pin
+unchanged), then green.  Only occx/lib/tui/
+files changed; not pushed.
+selftest 2746 checks ok (2662 baseline + 82 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir).

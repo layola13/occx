@@ -1964,3 +1964,123 @@ let approval_elicitation_link_registry_pin =
   && approval_elicitation_link_blocked_tests = 0
   && registered_total_after_approval_elicitation_link = 2_078
   && residual_after_approval_elicitation_link = 5_329
+
+(* ---- tui support A-line: app backend reconnect /
+   ownership / banner / disconnect / background exit
+   (2026-12-27) ----
+   Census chunk = app/tests active_reconnect 9 +
+   backend_banner_fallback 6 + backend_banner_
+   recovery 9 + backend_banner_startup 1 +
+   backend_event 3 + backend_ownership 10 +
+   backend_sessions 4 + disconnect 7 +
+   background_reconnect 1 + navigation_reconnect 1 +
+   background_exit 19 + background_task_defaults 9 +
+   archived_thread 3 = 82, classified in
+   codex_unit_test_app_backend_reconnect_exit_census:
+   pure semantic 5, mock IO 46, snapshot golden 30,
+   platform blocked 1 (cfg(windows) editor arm,
+   frozen skip-counted).  Dual caliber: A+B semantic
+   pins 51 and D snapshot entries 30 reported
+   separately, never mixed; snapshot golden format
+   stays frozen.  Census alone does not reduce the
+   residual.  Executable pins: 81 + 1 visible skip
+   in codex_unit_test_app_backend_reconnect_exit_
+   checks, fail-open first: foreign backend never
+   resumes/unarchives, lost replies never resubmit,
+   stale banner recovery rejected, detach never
+   interrupts, exit menu never shows over draft/
+   paste/MCP/queued work, defaults never widen.
+   Registered executable 2,078 -> 2,159 (mapped 82,
+   blocked 1), residual 5,329 -> 5,248; no
+   cross-track sums.  New production state machine
+   codex_app_backend_reconnect_exit_state, reusing
+   registry first-owner-wins observe/owner_of.  No
+   true difference found in reused production code
+   this round (assertions not weakened); the missing
+   executable surface was the backend reconnect/
+   ownership/exit decision layer itself, now
+   transcribed.  ococ overlap registered only. *)
+
+let app_backend_reconnect_exit_clusters =
+  [ { upstream_file = "src/app/tests/active_reconnect_tests.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "server-owned resume; 120s bound; dedupe" };
+    { upstream_file =
+        "src/app/tests/backend_banner_fallback_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "generation-gated fallback; notice kept" };
+    { upstream_file =
+        "src/app/tests/backend_banner_recovery_tests.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "epoch invalidation; coalesced reads" };
+    { upstream_file =
+        "src/app/tests/backend_banner_startup_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "fallback before startup prompts" };
+    { upstream_file = "src/app/tests/backend_event_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "owned rows only; foreign ignored" };
+    { upstream_file =
+        "src/app/tests/backend_ownership_tests.rs";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "foreign never resumes; unclaimed release" };
+    { upstream_file =
+        "src/app/tests/backend_sessions_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "fair poll; parked never hides disconnect" };
+    { upstream_file = "src/app/tests/disconnect_tests.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "no resubmit; voice retired first" };
+    { upstream_file =
+        "src/app/tests/background_reconnect_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "cloud draft kept during daemon reconnect" };
+    { upstream_file =
+        "src/app/tests/navigation_reconnect_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "socket replacement; no overrides carried" };
+    { upstream_file = "src/app/tests/background_exit_tests.rs";
+      upstream_tests = 19; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "menu gating; detach never interrupts" };
+    { upstream_file =
+        "src/app/tests/background_task_defaults_tests.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "destination defaults; never widen" };
+    { upstream_file = "src/app/tests/archived_thread_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit app backend reconnect exit";
+      note = "archived blocks input; draft retained" } ]
+
+let app_backend_reconnect_exit_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_backend_reconnect_exit_clusters
+
+let app_backend_reconnect_exit_blocked_tests = 1
+
+let registered_total_after_app_backend_reconnect_exit =
+  registered_total_after_approval_elicitation_link
+  + app_backend_reconnect_exit_mapped_tests
+  - app_backend_reconnect_exit_blocked_tests
+
+let residual_after_app_backend_reconnect_exit =
+  upstream_denominator
+  - registered_total_after_app_backend_reconnect_exit
+
+let app_backend_reconnect_exit_registry_pin =
+  app_backend_reconnect_exit_mapped_tests = 82
+  && List.length app_backend_reconnect_exit_clusters = 13
+  && app_backend_reconnect_exit_blocked_tests = 1
+  && registered_total_after_app_backend_reconnect_exit = 2_159
+  && residual_after_app_backend_reconnect_exit = 5_248
