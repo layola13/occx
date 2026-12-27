@@ -6198,3 +6198,37 @@ let support_round_nine_integration_registry_pin =
   && support_round_nine_wiring_debt = 509
   && registered_total_after_support_round_nine = 6_454
   && residual_after_support_round_nine = 953
+
+(* Unit-test surface tui support round 10 line A
+   (2026-12-28): app-domain remainder, every
+   still-unregistered upstream app test, 76 net new on
+   the round-9 base (registered 6,454, residual 953);
+   app domain exhausted.  Lion: A 17, B 46, D 13
+   snapshot frozen, C 0 blocked (skip count visible).
+   Dual caliber: A+B 63 versus D 13.  Pin/live: 76
+   pins, live-wired 0, wiring debt 76.  Standalone
+   registered 6,530, residual 877; parallel round-10
+   lines must not sum standalone figures. *)
+let app_remainder_net_new = 76
+let app_remainder_semantic_pins = 17 + 46
+let app_remainder_snapshot_frozen = 13
+let app_remainder_blocked = 0
+let app_remainder_live_wired = 0
+let app_remainder_wiring_debt = app_remainder_net_new
+let registered_total_after_app_remainder =
+  registered_total_after_support_round_nine
+  + app_remainder_net_new
+let residual_after_app_remainder =
+  upstream_denominator - registered_total_after_app_remainder
+let app_remainder_registry_pin =
+  app_remainder_net_new = 76
+  && app_remainder_semantic_pins = 63
+  && app_remainder_snapshot_frozen = 13
+  && app_remainder_semantic_pins
+     + app_remainder_snapshot_frozen
+     = app_remainder_net_new
+  && app_remainder_blocked = 0
+  && app_remainder_live_wired = 0
+  && app_remainder_wiring_debt = 76
+  && registered_total_after_app_remainder = 6_530
+  && residual_after_app_remainder = 877

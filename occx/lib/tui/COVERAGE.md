@@ -13476,3 +13476,59 @@ Pin/live double count: 509 pins, live-wired 0, wiring
 debt 509 registered. Registered 6,454/7,407, residual
 953. Integration pin
 support_round_nine_integration_registry_pin in verdicts.
+
+### Unit-test surface tui support round 10 line A (2026-12-28)
+
+App-domain remainder cluster on the round-9 integrated
+base (registered 6,454, residual 953 of 7,407): every
+still-unregistered upstream app test (src/app/** plus
+app_*.rs), checked by exact name against every prior
+census, checks module, the verdicts registry and this
+file = 76 gross, all net new; the app domain is
+exhausted by this cluster (76 is the true remainder,
+not padded to 85 from other domains).  Files:
+app_command 2, app_server_approval_conversions 2,
+cloud_environments 2, cloud_open 2, cloud_task_reads 1,
+connector_mentions 2, daemon_menu 4,
+experimental_features 3, input_ownership 2,
+platform_actions 1, plugin_mentions 2, remote_control
+4, retained_reply 3, right_click_paste 3,
+safety_buffering 2, user_verification_errors 2,
+user_verification 5, warnings 4, dots/automation 6,
+provider/editor 4, tests copy_mode 1,
+marketplace_upgrade 1, math_interruption 1,
+misalignment_policy 1, permission_shortcuts 2,
+plugin_catalog 1, security_setup 2,
+sidebar_chooser_hover 1, sidebar_file_path 7,
+streaming_interleave 1, voice_merge 1,
+worktree_background_terminals 1 = 76.  Lion four-way:
+A pure semantic 17, B mock IO 46, D snapshot golden 13
+(format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0 (skip count
+visible: 0).  Dual caliber, never mixed: A+B = 63
+versus D = 13.  Pin/live double count: 76 executable
+pins, live-wired 0, wiring debt 76 registered (live app
+loop does not yet delegate to
+codex_app_remainder_state).  Registered 6,530,
+residual 877 standalone; parallel round-10 lines must
+not sum standalone figures.
+
+Executable pins: 76 in
+codex_unit_test_app_remainder_checks over new
+production state codex_app_remainder_state.  Fail-open
+first: realtime offer credentials and speech redacted
+in diagnostics yet preserved for signaling, granted
+permissions never widen the request, cloud task reads
+require device selection plus retained message for the
+same account and caller (fork/replay grant nothing),
+managed policy removes daemon update actions, stale or
+in-progress safety retries rejected, typed verification
+reasons never leak raw provider diagnostics, late
+proofs after cancellation suppressed, permission
+shortcuts confirm without persisting and rejections
+leave state unchanged, security setup skips
+unavailable or mismatched notices, embedded deletions
+revoke off-page replies, closed reply origins consume
+without falling through.  Assertions not weakened.
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.

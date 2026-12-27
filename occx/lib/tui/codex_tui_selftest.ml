@@ -5893,4 +5893,11 @@ let () =
   check "unit test verdicts history markdown transcript render registry"
     Codex_unit_test_verdicts
     .history_markdown_transcript_render_registry_pin;
+  check "unit app remainder census registry"
+    Codex_unit_test_app_remainder_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit app remainder " ^ name) ok)
+    Codex_unit_test_app_remainder_checks.all_pins;
+  check "unit test verdicts app remainder registry"
+    Codex_unit_test_verdicts.app_remainder_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
