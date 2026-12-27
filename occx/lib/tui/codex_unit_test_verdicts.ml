@@ -5047,3 +5047,36 @@ let chatwidget_status_surface_registry_pin =
   && chatwidget_status_surface_live_wired = 0
   && registered_total_after_chatwidget_status_surface = 5_006
   && residual_after_chatwidget_status_surface = 2_401
+(* ---- tui support round 7 line F (2026-12-27):
+   top-level misc / terminal hyperlink / tooltip
+   cluster, 85 gross, 1 cfg(windows) arm blocked, 84
+   net.  Dual caliber, never mixed: A+B semantic pins
+   75 (A56 B19) versus D snapshot frozen 9; 75 + 9 =
+   84.  Pin/live dual count: executable pins 84,
+   live-loop delegation 0 (registered unwired gap).
+   Standalone registered 4,922 -> 5,006, residual
+   2,485 -> 2,401; parallel round-7 lines must not sum
+   standalone figures. *)
+let top_misc_terminal_theme_gross_mapped = 85
+let top_misc_terminal_theme_blocked_tests = 1
+let top_misc_terminal_theme_semantic_pins = 56 + 19
+let top_misc_terminal_theme_snapshot_frozen = 9
+let top_misc_terminal_theme_live_wired = 0
+let registered_total_after_top_misc_terminal_theme =
+  registered_total_after_support_round_six
+  + top_misc_terminal_theme_gross_mapped
+  - top_misc_terminal_theme_blocked_tests
+let residual_after_top_misc_terminal_theme =
+  upstream_denominator - registered_total_after_top_misc_terminal_theme
+let top_misc_terminal_theme_registry_pin =
+  top_misc_terminal_theme_gross_mapped = 85
+  && top_misc_terminal_theme_blocked_tests = 1
+  && top_misc_terminal_theme_semantic_pins = 75
+  && top_misc_terminal_theme_snapshot_frozen = 9
+  && top_misc_terminal_theme_semantic_pins
+     + top_misc_terminal_theme_snapshot_frozen
+     = top_misc_terminal_theme_gross_mapped
+       - top_misc_terminal_theme_blocked_tests
+  && top_misc_terminal_theme_live_wired = 0
+  && registered_total_after_top_misc_terminal_theme = 5_006
+  && residual_after_top_misc_terminal_theme = 2_401

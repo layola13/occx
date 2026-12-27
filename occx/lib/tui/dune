@@ -801,6 +801,9 @@
   codex_chatwidget_status_surface_state
   codex_unit_test_chatwidget_status_surface_census
   codex_unit_test_chatwidget_status_surface_checks))
+  codex_top_misc_terminal_theme_state
+  codex_unit_test_top_misc_terminal_theme_census
+  codex_unit_test_top_misc_terminal_theme_checks))
 
 (executable
  (name codex_tui_selftest)

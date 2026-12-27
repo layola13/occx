@@ -12703,3 +12703,56 @@ baseline = 5679; first pin runs froze failures in
 monthly-spend decimal rounding and alpha version
 comparison, root-fixed in production, assertions not
 weakened).
+### Unit-test surface tui support round 7 line F (2026-12-27)
+
+Top-level misc / terminal hyperlink / tooltip cluster
+on the round-6 integrated base (registered 4,922,
+residual 2,485 of 7,407; keymap/terminal/theme
+subdirectories already fully registered in earlier
+rounds, checked by name against every prior census
+and this file): terminal_hyperlinks 18 + debug_config
+14 + tooltips 14 + update_versions 11 +
+additional_dirs 6 + branch_summary 6 +
+git_action_directives 6 + exec_command 4 +
+external_editor 3 + npm_registry 3 = 85 gross, all
+net new, 1 blocked.  Lion four-way: A pure semantic
+56, B mock IO 19 (config-layer rendering, fake git/gh
+runner, env/fs editor harness, trusted-file fs
+checks), D snapshot golden 9 (format frozen,
+state/wording pinned, never auto-accepted), C
+platform blocked 1 (cfg(windows) device/pipe
+hyperlink arm, skip-counted, never fake-cleared).
+Dual caliber, never mixed: A+B semantic pins 75
+versus D snapshot entries 9; 75 + 9 = 84 net.
+Pin/live dual count: 84 executable pins, live-wired
+0 (registered unwired gap: live loops do not yet
+delegate to the new state module).  Registered
+4,922 -> 5,006, residual 2,485 -> 2,401 standalone;
+parallel round-7 lines must not sum standalone
+figures.
+
+Executable pins: 84 in
+codex_unit_test_top_misc_terminal_theme_checks over
+new production state codex_top_misc_terminal_theme_state.
+Fail-open first: only web destinations receive OSC 8
+and plain file links never promote, trusted workspace
+files require confined regular inert sources (escape,
+disguised-extension, hidden, missing and directory
+candidates rejected), malformed git directives hide
+without materializing actions, unknown or malformed
+versions never produce notices, stale npm dist-tags
+and missing root dist never read as ready, debug
+config rendering never surfaces secret-looking values
+or deny-read-blocked sandbox modes, add-dir warnings
+fire exactly when the profile cannot write the cwd.
+Assertions not weakened; first pin run froze 5
+failures (balanced-parenthesis punctuation, repeated
+label occurrence identity, scrolled-row viewport,
+linked-cell diff, trusted-file fs mock entries),
+root-fixed in the state/checks harness.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.  selftest 5679 checks ok
+(5593 baseline + 84 pins + census + verdicts
+registry; dune build -j 2, separate build dir,
+isolated worktree; first build hit disk quota under
+parallel contention, rerun green).

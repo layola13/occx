@@ -5742,4 +5742,12 @@ let () =
   check "unit test verdicts chatwidget status surface registry"
     Codex_unit_test_verdicts
     .chatwidget_status_surface_registry_pin;
+  check "unit top misc terminal theme census registry"
+    Codex_unit_test_top_misc_terminal_theme_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit top misc terminal theme " ^ name) ok)
+    Codex_unit_test_top_misc_terminal_theme_checks.all_pins;
+  check "unit test verdicts top misc terminal theme registry"
+    Codex_unit_test_verdicts.top_misc_terminal_theme_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
