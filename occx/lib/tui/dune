@@ -818,7 +818,10 @@
   codex_unit_test_markdown_render_text_checks
   codex_terminal_theme_statusline_remainder_state
   codex_unit_test_terminal_theme_statusline_remainder_census
-  codex_unit_test_terminal_theme_statusline_remainder_checks))
+  codex_unit_test_terminal_theme_statusline_remainder_checks
+  codex_app_startup_frame_transcript_state
+  codex_unit_test_app_startup_frame_transcript_census
+  codex_unit_test_app_startup_frame_transcript_checks))
 
 (executable
  (name codex_tui_selftest)

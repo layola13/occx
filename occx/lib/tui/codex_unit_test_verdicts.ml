@@ -5510,3 +5510,71 @@ let transcript_select_reflow_registry_pin =
   && transcript_select_reflow_live_wired = 0
   && registered_total_after_transcript_select_reflow = 5_515
   && residual_after_transcript_select_reflow = 1_892
+
+(* Support round 8 line A: app startup-frame/transcript
+   cluster on the round-7 integrated base (registered
+   5,439, residual 1,968 of 7,407), standalone figures;
+   parallel round-8 lines must not sum standalone
+   figures. *)
+let app_startup_frame_transcript_clusters =
+  [ { upstream_file =
+        "src/app/tests/fresh_sparkle_tests.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit app startup frame transcript";
+      note = "only confirmed empty untouched; input consumes" };
+    { upstream_file =
+        "src/app/tests/startup_frame_tests.rs + startup_prompts.rs + startup_warnings_tests.rs";
+      upstream_tests = 17; verdict = Consistent;
+      occx_check = "unit app startup frame transcript";
+      note = "getting-started gate; warnings dedup, recurrence kept" };
+    { upstream_file =
+        "src/app/model_welcome_tests.rs + empty_state_animation_tests.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit app startup frame transcript";
+      note = "offer family/effort gate; logo ordinary composer only" };
+    { upstream_file =
+        "src/app/tests/conversation_width_tests.rs + local_command_scroll_tests.rs";
+      upstream_tests = 17; verdict = Consistent;
+      occx_check = "unit app startup frame transcript";
+      note = "cap without move; keymap validates before save" };
+    { upstream_file =
+        "src/app/resize_reflow_tests.rs + transcript_export_tests.rs + tests/transcript_composer.rs";
+      upstream_tests = 23; verdict = Consistent;
+      occx_check = "unit app startup frame transcript";
+      note = "scrollback cap; export excludes hidden, replacement explicit" };
+    { upstream_file = "src/app/statusline_picker_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit app startup frame transcript";
+      note = "reader only on explicit selection; warning bounded" } ]
+
+let app_startup_frame_transcript_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_startup_frame_transcript_clusters
+
+let app_startup_frame_transcript_blocked_tests = 0
+let app_startup_frame_transcript_semantic_pins = 16 + 51
+let app_startup_frame_transcript_snapshot_frozen = 19
+let app_startup_frame_transcript_live_wired = 0
+
+let registered_total_after_app_startup_frame_transcript =
+  registered_total_after_support_round_seven
+  + app_startup_frame_transcript_mapped_tests
+  - app_startup_frame_transcript_blocked_tests
+
+let residual_after_app_startup_frame_transcript =
+  upstream_denominator
+  - registered_total_after_app_startup_frame_transcript
+
+let app_startup_frame_transcript_registry_pin =
+  app_startup_frame_transcript_mapped_tests = 86
+  && List.length app_startup_frame_transcript_clusters = 6
+  && app_startup_frame_transcript_blocked_tests = 0
+  && app_startup_frame_transcript_semantic_pins = 67
+  && app_startup_frame_transcript_snapshot_frozen = 19
+  && app_startup_frame_transcript_semantic_pins
+     + app_startup_frame_transcript_snapshot_frozen
+     = app_startup_frame_transcript_mapped_tests
+  && app_startup_frame_transcript_live_wired = 0
+  && registered_total_after_app_startup_frame_transcript
+     = 5_525
+  && residual_after_app_startup_frame_transcript = 1_882

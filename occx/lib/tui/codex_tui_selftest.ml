@@ -5803,4 +5803,15 @@ let () =
   check "unit test verdicts terminal theme statusline remainder registry"
     Codex_unit_test_verdicts
     .terminal_theme_statusline_remainder_registry_pin;
+  check "unit app startup frame transcript census registry"
+    Codex_unit_test_app_startup_frame_transcript_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit app startup frame transcript " ^ name) ok)
+    Codex_unit_test_app_startup_frame_transcript_checks
+    .all_pins;
+  check "unit test verdicts app startup frame transcript registry"
+    Codex_unit_test_verdicts
+    .app_startup_frame_transcript_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

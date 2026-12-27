@@ -13052,3 +13052,52 @@ full tui selftest blocked in shared tree by a
 warning-as-error in the parallel round-8 D line
 file codex_markdown_render_text_state.ml, not this
 line.
+
+### Unit-test surface tui support round 8 line A (2026-12-27)
+
+App startup-frame/transcript cluster on the round-7
+integrated base (registered 5,439, residual 1,968 of
+7,407): fresh_sparkle 11 + startup_frame 7 +
+startup_prompts 5 + startup_warnings 5 + model_welcome
+7 + empty_state_animation 5 + conversation_width 7 +
+local_command_scroll 10 + resize_reflow 9 +
+transcript_export 7 + transcript_composer 7 +
+statusline_picker 6 = 86 gross, all net new, checked
+by name against every prior census, checks module, the
+verdicts registry and this file (chatwidget remainder
+is only the two status_state tests already counted in
+the expansion round, not re-claimed); blocked 0. Lion
+four-way: A pure semantic 16, B mock IO 51, D snapshot
+golden 19 (format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0. Dual caliber,
+never mixed: A+B = 67 versus D = 19. Pin/live double
+count: 86 executable pins, live-wired 0, wiring debt
+registered (live app loop does not yet delegate to
+codex_app_startup_frame_transcript_state). Registered
+5,525, residual 1,882 standalone; parallel round-8
+lines must not sum standalone figures.
+
+Executable pins: 86 in
+codex_unit_test_app_startup_frame_transcript_checks
+over new production state
+codex_app_startup_frame_transcript_state. Fail-open
+first: sparkle/logo only on a confirmed empty
+untouched task and typed/inserted/paste/mention/real
+work or disconnected routed input consumes it, picker
+arming only on confirmed application, startup warnings
+deduplicate without swallowing recurrence after
+clearing, keymap validates before saving or applying,
+export excludes hidden review prompts and nested
+duplicates, transcript replacement needs explicit
+consent for the exact resolved path and rejects a
+redirected directory or changed file, discovery starts
+a reader only on explicit selection and its bounded
+warning never carries RPC details, dismissed setup
+never contacts the server. Assertions not weakened.
+Journey criteria: empty/error states via
+empty-resume/fork/replay, save-failure reveal and
+disconnected-feedback pins; overlay gate via
+overlay/chord-untouched and modal-anchor pins. ococ
+overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+selftest: 86 pins + census + registry ok standalone (ocamlc); full dune selftest blocked by parallel round-8 D warning 39 in codex_markdown_render_text_state.ml:846, not this partition.
