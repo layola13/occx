@@ -4404,3 +4404,94 @@ let app_session_catalog_registry_pin =
   && app_session_catalog_blocked_tests = 0
   && registered_total_after_app_session_catalog = 4_489
   && residual_after_app_session_catalog = 2_918
+
+(* ---- tui support round 6 line C (2026-12-27) ----
+   Chatwidget tail + adjacent unclaimed A/B clusters on
+   the round-5 integrated base (registered 4,400,
+   residual 3,007 of 7,407): chatwidget small tail 11,
+   inline visualization 20, external editor 15,
+   turn-end questions 11, temporary structured 7, task
+   mentions 6, local settings 8, tool output 8 = 86
+   gross, all net new (checked by name against every
+   prior census, this registry and COVERAGE.md), 1
+   cfg(windows) external-editor test platform blocked,
+   never fake-cleared, net 85.  Dual caliber, never
+   mixed: A+B semantic 74 (A 30 + B 44) versus D
+   snapshot frozen 11, plus C blocked 1.  Pin/live
+   dual count: executable pins 85, live-wired 0.
+   Standalone registered 4,485, residual 2,922;
+   parallel round-6 lines must not sum standalone
+   figures.  Fail-open first: parent/non-HTML/oversized
+   visualizations fall back, writable/symlinked editor
+   homes reject, malformed question batches stay inline
+   whole, oversized/failed structured turns error,
+   partial URLs invent no destination.  New production
+   state codex_chatwidget_tail_adjacent_state;
+   registered unwired gap: live TUI loops do not yet
+   delegate to it.  ococ overlap registered only. *)
+
+let chatwidget_tail_adjacent_clusters =
+  [ { upstream_file = "src/chatwidget small tail";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit chatwidget tail adjacent";
+      note = "collaboration clears prompt; flex recall only; draft preserved" };
+    { upstream_file = "src/inline_visualization_tests.rs";
+      upstream_tests = 20; verdict = Consistent;
+      occx_check = "unit chatwidget tail adjacent";
+      note = "sandbox allow-scripts only; fallback explicit" };
+    { upstream_file = "src/external_editor_tests.rs";
+      upstream_tests = 15; verdict = Consistent;
+      occx_check = "unit chatwidget tail adjacent";
+      note = "writable/symlink homes reject; windows blocked" };
+    { upstream_file = "src/turn_end_questions_tests.rs";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit chatwidget tail adjacent";
+      note = "malformed batch inline whole; no inferred recommend" };
+    { upstream_file =
+        "src/temporary_structured_request_tests.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit chatwidget tail adjacent";
+      note = "read-only enforced; 8192 byte cap" };
+    { upstream_file = "src/task_mentions_tests.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit chatwidget tail adjacent";
+      note = "title listing only; cloud query stays local" };
+    { upstream_file = "src/local_settings_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit chatwidget tail adjacent";
+      note = "launch screen survives reload; managed consent wins" };
+    { upstream_file = "src/tool_output_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit chatwidget tail adjacent";
+      note = "3 preview rows; partial logical counts hidden" } ]
+
+let chatwidget_tail_adjacent_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_tail_adjacent_clusters
+
+let chatwidget_tail_adjacent_blocked_tests = 1
+let chatwidget_tail_adjacent_semantic_pins = 74
+let chatwidget_tail_adjacent_snapshot_frozen = 11
+let chatwidget_tail_adjacent_live_wired = 0
+
+let registered_total_after_chatwidget_tail_adjacent =
+  registered_total_after_support_round_five
+  + chatwidget_tail_adjacent_mapped_tests
+  - chatwidget_tail_adjacent_blocked_tests
+
+let residual_after_chatwidget_tail_adjacent =
+  upstream_denominator
+  - registered_total_after_chatwidget_tail_adjacent
+
+let chatwidget_tail_adjacent_registry_pin =
+  chatwidget_tail_adjacent_mapped_tests = 86
+  && List.length chatwidget_tail_adjacent_clusters = 8
+  && chatwidget_tail_adjacent_blocked_tests = 1
+  && chatwidget_tail_adjacent_semantic_pins
+     + chatwidget_tail_adjacent_snapshot_frozen
+     + chatwidget_tail_adjacent_blocked_tests
+     = chatwidget_tail_adjacent_mapped_tests
+  && chatwidget_tail_adjacent_live_wired = 0
+  && registered_total_after_chatwidget_tail_adjacent = 4_485
+  && residual_after_chatwidget_tail_adjacent = 2_922
+

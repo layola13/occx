@@ -773,7 +773,10 @@
   codex_unit_test_keymap_terminal_theme_statusline_checks
   codex_app_session_catalog_state
   codex_unit_test_app_session_catalog_census
-  codex_unit_test_app_session_catalog_checks))
+  codex_unit_test_app_session_catalog_checks
+  codex_chatwidget_tail_adjacent_state
+  codex_unit_test_chatwidget_tail_adjacent_census
+  codex_unit_test_chatwidget_tail_adjacent_checks))
 
 (executable
  (name codex_tui_selftest)

@@ -5652,6 +5652,15 @@ let () =
   check "unit test verdicts support round five integration registry"
     Codex_unit_test_verdicts
     .support_round_five_integration_registry_pin;
+  check "unit chatwidget tail adjacent census registry"
+    Codex_unit_test_chatwidget_tail_adjacent_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget tail adjacent " ^ name) ok)
+    Codex_unit_test_chatwidget_tail_adjacent_checks.all_pins;
+  check "unit test verdicts chatwidget tail adjacent registry"
+    Codex_unit_test_verdicts
+    .chatwidget_tail_adjacent_registry_pin;
   check "unit app session catalog census registry"
     Codex_unit_test_app_session_catalog_census.census_pin;
   List.iter

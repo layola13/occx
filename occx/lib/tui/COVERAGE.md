@@ -12217,3 +12217,59 @@ census + verdicts registry; dune build -j 2,
 isolated worktree at this commit; shared-tree build
 was blocked by a concurrent line syntax error and a
 disk-quota failure, both outside this line).
+### Unit-test surface tui support round 6 line C (2026-12-27)
+
+Chatwidget tail + adjacent unclaimed A/B clusters on
+the round-5 integrated base (registered 4,400,
+residual 3,007 of 7,407): chatwidget small tail 11
+(statusline contract, collaboration catalog, config
+error, gateway notice, home cleanup, quick dials,
+review picker, skills summary) + inline visualization
+20 + external editor 15 + turn-end questions 11 +
+temporary structured request 7 + task mentions 6 +
+local settings 8 + tool output 8 = 86 gross, all net
+new (checked by name against every prior census, the
+verdicts registry and this file), 1 cfg(windows)
+external-editor test platform blocked, never
+fake-cleared, net 85. Lion four-way: A pure semantic
+30, B mock IO 44, D snapshot golden 11, C platform
+blocked 1. Dual caliber, never mixed: A+B = 74 versus
+D = 11 (golden frozen, state/wording pinned, never
+auto-accepted), plus C = 1. Pin/live dual count:
+executable pins 85, live-wired 0. Standalone
+registered 4,485, residual 2,922; parallel round-6
+lines must not sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_chatwidget_tail_adjacent_checks over
+new production state
+codex_chatwidget_tail_adjacent_state. Fail-open first:
+parent-path/non-HTML/missing/oversized (2 MiB cap)
+visualizations fall back explicitly and the viewer
+sandbox is allow-scripts without allow-same-origin,
+writable/symlinked/alias editor homes and read-only
+carveouts under writable parents reject, malformed
+turn-end question batches stay inline whole and never
+renumber, temporary structured threads enforce
+read-only and the 8,192-byte response cap, task search
+uses indexed title listing only (never thread/search)
+and the cloud title query stays local, managed
+analytics consent beats launch flags and project
+opt-in, tool preview keeps 3 rows with partially
+displayed logical lines counted hidden and partial
+URLs inventing no destination. Registered unwired
+gap: live TUI loops do not yet delegate to the new
+state module; pins cover decision surfaces, not PTY
+frames. Journey criteria: empty/error states via
+unavailable visualization, malformed question,
+failed/oversized structured turn and no-change skills
+summary pins; overlay gate via gateway notice,
+review picker parent/draft restoration and quick-dial
+menu pins. ococ overlap registered only. Only
+occx/lib/tui/ files changed; not pushed.
+selftest 5145 checks ok (5058 baseline + 85 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir, isolated worktree at bfd7481a; first pin
+run froze two failures, bullet display width and
+stream-preview label, root-fixed in production,
+assertions not weakened).
