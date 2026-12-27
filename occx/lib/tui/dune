@@ -747,7 +747,10 @@
   codex_unit_test_app_thread_event_lifecycle_checks
   codex_composer_history_search_state
   codex_unit_test_composer_history_search_census
-  codex_unit_test_composer_history_search_checks))
+  codex_unit_test_composer_history_search_checks
+  codex_chatwidget_status_rate_hook_state
+  codex_unit_test_chatwidget_status_rate_hook_census
+  codex_unit_test_chatwidget_status_rate_hook_checks))
 
 (executable
  (name codex_tui_selftest)

@@ -11775,3 +11775,49 @@ via find-footer focus and retained-suggestion pins.
 ococ overlap registered only; no replacement. Only
 occx/lib/tui/ files changed; not pushed.
 selftest 4358 checks ok (4270 baseline + 86 pins + census + verdicts registry; dune build -j 2, separate build dir, isolated sparse worktree).
+### Unit-test surface tui support round 4 line C chatwidget status/rate/hook (2026-12-27)
+
+Adjacent unclaimed segments of
+chatwidget/tests/status_and_layout.rs lines 17-2759
+(context/safety notices, git summary, raw output, stream
+flush, pets, rate-limit warnings/snapshots, usage-limit
+prompts, workspace nudges) plus hook segment 6098-6704
+= 85 gross, all net new, checked by name against every
+prior census and verdicts; claimed composer_submission /
+approval / app_server / session / startup / side /
+turn-session status-layout segment (2829-6058) avoided.
+Lion four-way: A pure semantic 39, B mock IO 21
+(channel/task/nudge-send/hook harness), D snapshot
+golden 25 (format frozen, state/wording pinned), C
+platform blocked 0. Dual caliber, never mixed: A+B = 60
+versus D = 25. Standalone registered 3,631 -> 3,716,
+residual 3,776 -> 3,691 of 7,407; parallel round-4 lines
+must not sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_chatwidget_status_rate_hook_checks over
+new production state codex_chatwidget_status_rate_hook_state,
+reusing Codex_usage_notice label/threshold surface.
+Fail-open first: stale git summaries and stale credit
+state never apply, sparse rolling snapshots never clear
+a workspace hard stop or spend control, authoritative
+snapshots clear stale credits, missing reached-type
+never prompts or refreshes, hidden notices still track
+monthly usage, default-No nudge dismisses without
+sending and in-flight nudges never double-send, blocked
+hook feedback retained, context-only hook output before
+reveal stays out of history, running hooks never
+displace exec or add transcript lines. Pin-freeze root
+fixes in production, assertions not weakened: context
+percent uses upstream BASELINE_TOKENS 12,000 (12,700 of
+13,000 = 30% left; 40,000 of 68,000 = 50% used), legacy
+limit items fall back to matching/non-weekly windows
+(monthly 65% left). Registered unwired gap: live
+chatwidget loop does not yet delegate to the new state
+module. Journey criteria: empty/error states via unknown
+token usage, no-changes git, missing reached-type and
+failed nudge pins; overlay gate via prompt
+pending/shown/recovering and hook activity pins. ococ
+overlap registered only. Only occx/lib/tui/ changed;
+not pushed.
+selftest 4357 checks ok (4270 baseline + 85 pins + census + verdicts registry; dune build -j 2, separate build dir, isolated sparse worktree).

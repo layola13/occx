@@ -5586,4 +5586,14 @@ let () =
   check "unit test verdicts composer history search registry"
     Codex_unit_test_verdicts
     .composer_history_search_registry_pin;
+  check "unit chatwidget status rate hook census registry"
+    Codex_unit_test_chatwidget_status_rate_hook_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget status rate hook " ^ name) ok)
+    Codex_unit_test_chatwidget_status_rate_hook_checks.all_pins;
+  check "unit test verdicts chatwidget status rate hook registry"
+    Codex_unit_test_verdicts
+    .chatwidget_status_rate_hook_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

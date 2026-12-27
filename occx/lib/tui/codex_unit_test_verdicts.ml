@@ -3841,3 +3841,45 @@ let composer_history_search_registry_pin =
   && composer_history_search_blocked_tests = 0
   && registered_total_after_composer_history_search = 3_717
   && residual_after_composer_history_search = 3_690
+(* ---- tui support round 4 line C (2026-12-27):
+   chatwidget adjacent unclaimed status/rate-limit/hook
+   segments of status_and_layout.rs (lines 17-2759 plus
+   6098-6704) = 85 gross, 0 blocked, net new 85, checked
+   by name against every prior census and verdicts.
+   Dual caliber: A+B semantic 60 (A 39 + B 21) versus
+   D snapshot 25, never mixed.  Standalone from the
+   round-3 integrated base 3,631: registered 3,716,
+   residual 3,776 -> 3,691 of 7,407; parallel round-4
+   lines must not sum standalone figures. *)
+
+let registered_total_after_support_round_three = 3_631
+
+let chatwidget_status_rate_hook_clusters =
+  [ { upstream_file =
+        "src/chatwidget/tests/status_and_layout.rs (status/rate/hook segments)";
+      upstream_tests = 85; verdict = Consistent;
+      occx_check = "unit chatwidget status rate hook";
+      note =
+        "stale git/credit state rejected; workspace hard stop preserved; missing reached-type never prompts; blocked hook feedback retained" } ]
+
+let chatwidget_status_rate_hook_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_status_rate_hook_clusters
+
+let chatwidget_status_rate_hook_blocked_tests = 0
+
+let registered_total_after_chatwidget_status_rate_hook =
+  registered_total_after_support_round_three
+  + chatwidget_status_rate_hook_mapped_tests
+  - chatwidget_status_rate_hook_blocked_tests
+
+let residual_after_chatwidget_status_rate_hook =
+  upstream_denominator
+  - registered_total_after_chatwidget_status_rate_hook
+
+let chatwidget_status_rate_hook_registry_pin =
+  chatwidget_status_rate_hook_mapped_tests = 85
+  && chatwidget_status_rate_hook_blocked_tests = 0
+  && registered_total_after_chatwidget_status_rate_hook
+     = 3_716
+  && residual_after_chatwidget_status_rate_hook = 3_691
