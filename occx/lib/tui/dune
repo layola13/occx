@@ -863,6 +863,7 @@
   codex_unit_test_chatwidget_dot_ide_streaming_census
   codex_unit_test_chatwidget_dot_ide_streaming_checks
   codex_unit_test_chatwidget_exhaustion_census))
+  codex_unit_test_keymap_terminal_theme_statusline_exhaustion_census))
 
 (executable
  (name codex_tui_selftest)

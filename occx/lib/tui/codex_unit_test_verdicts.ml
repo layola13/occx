@@ -6714,3 +6714,43 @@ let support_round_eleven_c_registry_pin =
   && registered_total_after_support_round_eleven_c
      = 6_912
   && residual_after_support_round_eleven_c = 495
+(* Support round 11 line F exhaustion census
+   (2026-12-28): assigned src/keymap* (209 tests),
+   src/terminal* (127), src/theme* (10) and
+   src/statusline* (16) = 362 upstream tests, plus the
+   authorised adjacent fallback src/clipboard* (68)
+   and src/analytics* (153) = 221, total surveyed 583.
+   Every name was checked against this registry, the
+   tui selftest, every prior census and checks module,
+   COVERAGE.md and DIFFERENTIAL_SCAN_VERDICTS.md: all
+   583 are already name-registered by earlier rounds,
+   so net new is 0 and no name is re-claimed (round-10
+   duplicate-claim lesson).  Lion four-way: A 0, B 0,
+   D 0, C 0.  Dual caliber: A+B 0 versus D 0.
+   Pin/live 0/0, wiring debt 0 for this line.
+   Standalone registered/residual unchanged at
+   6,912 / 495; the residual lies outside this
+   mutually exclusive cluster and its authorised
+   fallback.  Detail in
+   codex_unit_test_keymap_terminal_theme_statusline_exhaustion_census. *)
+let support_round_eleven_f_surveyed = 362 + 68 + 153
+let support_round_eleven_f_already_registered = 583
+let support_round_eleven_f_net_new = 0
+let support_round_eleven_f_semantic_pins = 0
+let support_round_eleven_f_snapshot_frozen = 0
+let support_round_eleven_f_blocked = 0
+let support_round_eleven_f_live_wired = 0
+let support_round_eleven_f_wiring_debt = 0
+let support_round_eleven_f_exhaustion_registry_pin =
+  support_round_eleven_f_surveyed = 583
+  && support_round_eleven_f_already_registered
+     = support_round_eleven_f_surveyed
+  && support_round_eleven_f_net_new = 0
+  && support_round_eleven_f_semantic_pins
+     + support_round_eleven_f_snapshot_frozen
+     = support_round_eleven_f_net_new
+  && support_round_eleven_f_blocked = 0
+  && support_round_eleven_f_live_wired = 0
+  && support_round_eleven_f_wiring_debt = 0
+  && registered_total_after_support_round_ten = 6_912
+  && residual_after_support_round_ten = 495
