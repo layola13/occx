@@ -5764,6 +5764,15 @@ let () =
   check "unit test verdicts app dots provider defaults registry"
     Codex_unit_test_verdicts
     .app_dots_provider_defaults_registry_pin;
+  check "unit transcript select reflow census registry"
+    Codex_unit_test_transcript_select_reflow_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcript select reflow " ^ name) ok)
+    Codex_unit_test_transcript_select_reflow_checks.all_pins;
+  check "unit test verdicts transcript select reflow registry"
+    Codex_unit_test_verdicts
+    .transcript_select_reflow_registry_pin;
   check "unit markdown render text census registry"
     Codex_unit_test_markdown_render_text_census.census_pin;
   List.iter

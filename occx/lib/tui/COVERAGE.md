@@ -12959,3 +12959,53 @@ selftest: 87 pins + census ok standalone (ocamlc);
 full dune selftest blocked by parallel line D
 codex_markdown_render_text_state.ml:846 warning-39
 error in shared tree, not this partition.
+### Unit-test surface tui support round 8 line C (2026-12-27)
+
+History/transcript remaining unclaimed clusters on the
+round-7 integrated base (registered 5,439, residual
+1,968 of 7,407; history_cell/* already fully
+registered in earlier rounds, checked by file against
+every prior verdicts cluster and by name against prior
+census modules): select_mode 48 + transcript_reflow 13
++ markdown_element_copy 7 + source_cell 7 +
+turn_details 1 = 76 gross, all net new, blocked 0.
+transcript_view_tests.rs (47) remains unclaimed for a
+later line; prompt_style already sits inside the
+earlier follow/footer/layout/header 39. Lion four-way:
+A pure semantic 49, B mock IO 15 (link open, configured
+bindings, find/history paging, mouse, stream revision,
+debounce clock), D snapshot golden 12 (format frozen,
+state/wording pinned, never auto-accepted), C platform
+blocked 0. Dual caliber, never mixed: A+B semantic
+pins 64 versus D snapshot entries 12; 64 + 12 = 76
+net. Pin/live dual count: 76 executable pins,
+live-wired 0 (registered unwired gap: live transcript
+loop does not yet delegate to
+codex_transcript_select_reflow_state; wiring debt).
+Standalone registered 5,515, residual 1,892; parallel
+round-8 lines must not sum standalone figures.
+
+Executable pins: 76 in
+codex_unit_test_transcript_select_reflow_checks over
+new production state codex_transcript_select_reflow_state
+(grapheme document, caret/mark motions with counts,
+yank operator over logical lines, find accept/cancel/
+repeat, history paging, mouse units, table rectangle
+and in-cell text marks, markdown block/section/list
+marks, exact transcript_reflow scheduling port, copy
+reconstruction for quote/table/task/link/image/math,
+source-cell text builders, turn-details label).
+Fail-open first: secret answers mask, hidden task
+prompts never copy, empty yank preserves the caret,
+passive mouse never re-anchors, delayed copy
+confirmation never cancels a count, stale reflow width
+never reads as repaired, mermaid copies as plain code
+without the flowchart source. Assertions not weakened.
+ococ overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+selftest: 76 pins + census ok standalone (ocamlc
+runner, dune -j 2 build of the three modules ok);
+full tui selftest blocked in shared tree by a
+warning-as-error in the parallel round-8 D line
+file codex_markdown_render_text_state.ml, not this
+line.

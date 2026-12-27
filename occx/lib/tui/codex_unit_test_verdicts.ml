@@ -5348,3 +5348,84 @@ let terminal_theme_statusline_remainder_registry_pin =
      = 5_526
   && residual_after_terminal_theme_statusline_remainder = 1_881
 
+(* ---- tui support round 8 line C: history/transcript
+   remaining (2026-12-27) ----
+   On the round-7 integrated base (registered 5,439,
+   residual 1,968 of 7,407): history_cell/* already
+   fully registered; claimed select_mode 48 +
+   transcript_reflow 13 + markdown_element_copy 7 +
+   source_cell 7 + turn_details 1 = 76 gross, all net
+   new, blocked 0; transcript_view_tests.rs 47 remains
+   unclaimed for a later line.  Lion four-way: A pure
+   semantic 49, B mock IO 15 (link open, configured
+   bindings, find/history paging, mouse, stream
+   revision, debounce clock), D snapshot golden 12
+   (format frozen, state/wording pinned, never
+   auto-accepted), C platform blocked 0.  Dual caliber,
+   never mixed: A+B semantic pins 64 versus D snapshot
+   entries 12; 64 + 12 = 76 net.  Pin/live dual count:
+   76 executable pins, live-wired 0 (registered unwired
+   gap: live transcript loop does not yet delegate to
+   codex_transcript_select_reflow_state).  Standalone
+   registered 5,515, residual 1,892; parallel round-8
+   lines must not sum standalone figures.  Fail-open
+   first: secret answers mask, hidden task prompts
+   never copy, empty yank preserves the caret, passive
+   mouse never re-anchors, delayed copy confirmation
+   never cancels a count, stale reflow width never
+   reads as repaired.  Assertions not weakened.  ococ
+   overlap registered only; no replacement. *)
+
+let transcript_select_reflow_clusters =
+  [ { upstream_file = "src/transcript_view/select_mode_tests.rs";
+      upstream_tests = 48; verdict = Consistent;
+      occx_check = "unit transcript select reflow";
+      note = "caret/mark/yank/find/table/markdown marks" };
+    { upstream_file = "src/transcript_reflow.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit transcript select reflow";
+      note = "debounce width pending stream flags" };
+    { upstream_file =
+        "src/transcript_view/markdown_element_copy_tests.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit transcript select reflow";
+      note = "quote/table/task copy reconstruction" };
+    { upstream_file = "src/transcript_view/source_cell_tests.rs";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit transcript select reflow";
+      note = "reasoning/plan/question secret mask/recap" };
+    { upstream_file = "src/transcript_view/turn_details_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit transcript select reflow";
+      note = "tool group last label only" } ]
+
+let transcript_select_reflow_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    transcript_select_reflow_clusters
+
+let transcript_select_reflow_blocked_tests = 0
+let transcript_select_reflow_semantic_pins = 49 + 15
+let transcript_select_reflow_snapshot_frozen = 12
+let transcript_select_reflow_live_wired = 0
+
+let registered_total_after_transcript_select_reflow =
+  registered_total_after_support_round_seven
+  + transcript_select_reflow_mapped_tests
+  - transcript_select_reflow_blocked_tests
+
+let residual_after_transcript_select_reflow =
+  upstream_denominator
+  - registered_total_after_transcript_select_reflow
+
+let transcript_select_reflow_registry_pin =
+  transcript_select_reflow_mapped_tests = 76
+  && List.length transcript_select_reflow_clusters = 5
+  && transcript_select_reflow_blocked_tests = 0
+  && transcript_select_reflow_semantic_pins = 64
+  && transcript_select_reflow_snapshot_frozen = 12
+  && transcript_select_reflow_semantic_pins
+     + transcript_select_reflow_snapshot_frozen
+     = transcript_select_reflow_mapped_tests
+  && transcript_select_reflow_live_wired = 0
+  && registered_total_after_transcript_select_reflow = 5_515
+  && residual_after_transcript_select_reflow = 1_892
