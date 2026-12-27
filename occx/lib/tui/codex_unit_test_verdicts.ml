@@ -3132,3 +3132,78 @@ let top_level_misc_registry_pin =
   && top_level_misc_blocked_tests = 2
   && registered_total_after_top_level_misc = 2_691
   && residual_after_top_level_misc = 4_716
+(* ---- tui support round 2 F-line: terminal/theme/
+   statusline render foundations (2026-12-27) ----
+   Census chunk = custom_terminal 15 + cursor 8 +
+   shading 4 + terminal_capabilities 7 + identity 4 +
+   tmux 6 + tmux_clipboard 4 + hyperlinks 5 + title 6 +
+   palette 2 + theme_picker 9 + model themes 1 +
+   statusline_reader 16 + width 5 + clock_format 4
+   = 96 gross, classified in
+   codex_unit_test_terminal_theme_statusline_census:
+   pure semantic 44, mock IO 34, snapshot golden 17,
+   platform blocked 1 (cfg macos pty size, skip-counted).
+   Dual caliber: A+B semantic pins 78 and D snapshot
+   entries 17 reported separately, never mixed; golden
+   format frozen.  Census alone does not reduce the
+   residual.  Executable pins: 96 in
+   codex_unit_test_terminal_theme_statusline_checks,
+   fail-open first: oversized hyperlink destinations
+   plain text, title controls/bidi stripped, unknown
+   tmux mouse never disables capture, clipboard fails
+   closed without Ms, stale statusline replies discarded,
+   private provider errors hidden.  Registered
+   executable 2,605 -> 2,700 (gross mapped 96, blocked
+   1, net new 95), residual 4,802 -> 4,707; no
+   cross-track sums.  New production state machine
+   codex_terminal_theme_statusline_render_state, reusing
+   terminal_title/width/palette production surfaces.
+   ococ overlap registered only. *)
+
+let terminal_theme_statusline_clusters =
+  [ { upstream_file = "src/custom_terminal.rs + tests";
+      upstream_tests = 27; verdict = Consistent;
+      occx_check = "unit terminal theme statusline";
+      note = "diff/cursor/shading; macos pty blocked" };
+    { upstream_file = "src/terminal_capabilities* + tmux*";
+      upstream_tests = 21; verdict = Consistent;
+      occx_check = "unit terminal theme statusline";
+      note = "identity/pane/clipboard fail closed" };
+    { upstream_file = "src/terminal_hyperlinks/title/palette";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit terminal theme statusline";
+      note = "oversized plain; title sanitized" };
+    { upstream_file = "src/theme_picker*";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit terminal theme statusline";
+      note = "preview/subtitle/model restore" };
+    { upstream_file = "src/chatwidget/statusline_reader_tests.rs";
+      upstream_tests = 16; verdict = Consistent;
+      occx_check = "unit terminal theme statusline";
+      note = "stale discarded; errors hidden" };
+    { upstream_file = "src/width.rs + clock_format_tests.rs";
+      upstream_tests = 9; verdict = Consistent;
+      occx_check = "unit terminal theme statusline";
+      note = "width guards; clock patterns" } ]
+
+let terminal_theme_statusline_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    terminal_theme_statusline_clusters
+
+let terminal_theme_statusline_blocked_tests = 1
+
+let registered_total_after_terminal_theme_statusline =
+  registered_total_after_support_integration
+  + terminal_theme_statusline_mapped_tests
+  - terminal_theme_statusline_blocked_tests
+
+let residual_after_terminal_theme_statusline =
+  upstream_denominator
+  - registered_total_after_terminal_theme_statusline
+
+let terminal_theme_statusline_registry_pin =
+  terminal_theme_statusline_mapped_tests = 96
+  && List.length terminal_theme_statusline_clusters = 6
+  && terminal_theme_statusline_blocked_tests = 1
+  && registered_total_after_terminal_theme_statusline = 2_700
+  && residual_after_terminal_theme_statusline = 4_707

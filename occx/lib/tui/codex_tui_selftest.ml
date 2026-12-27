@@ -5502,4 +5502,13 @@ let () =
     Codex_unit_test_top_level_misc_checks.all_pins;
   check "unit test verdicts top level misc registry"
     Codex_unit_test_verdicts.top_level_misc_registry_pin;
+  check "unit terminal theme statusline census registry"
+    Codex_unit_test_terminal_theme_statusline_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit terminal theme statusline " ^ name) ok)
+    Codex_unit_test_terminal_theme_statusline_checks.all_pins;
+  check "unit test verdicts terminal theme statusline registry"
+    Codex_unit_test_verdicts
+    .terminal_theme_statusline_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

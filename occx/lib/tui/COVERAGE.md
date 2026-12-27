@@ -11289,3 +11289,56 @@ files changed; not pushed.
 selftest 3305 checks ok (3217 baseline + 86 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir).
+### Unit-test surface tui support round 2 F-line (2026-12-27)
+
+Terminal/theme/statusline render-foundation cluster:
+custom_terminal 15 + cursor 8 + shading 4 +
+terminal_capabilities 7 + terminal_identity 4 + tmux 6
++ tmux_clipboard 4 + terminal_hyperlinks 5 +
+terminal_title 6 + terminal_palette 2 + theme_picker 9
++ model themes 1 + statusline_reader 16 + width 5 +
+clock_format 4 = 96 gross of 7,407, classified in
+codex_unit_test_terminal_theme_statusline_census: pure
+semantic 44, mock IO 34 (capture backend/env/probe/
+channel/clock harness), snapshot golden 17, platform
+blocked 1 (cfg macos pty size, skip-counted, not
+fake-cleared).  Checked by name against every prior
+unit-test census and verdicts at 122098bc: none of the
+96 was mapped before; keymap_setup_chords and
+resume_picker_startup_draft excluded, no overlap with
+D-line history/exec/diff/markdown.  Dual caliber: A+B
+semantic pins 78 and D snapshot entries 17 reported
+separately, never mixed; snapshot entries pinned on
+state/wording only, golden format frozen, no
+auto-accept, normalization list unchanged.  Census
+alone does not reduce the residual.  Executable pins:
+96 in codex_unit_test_terminal_theme_statusline_checks,
+fail-open first: oversized hyperlink destinations stay
+plain text, title controls/bidi stripped and Screen
+titles stay ASCII, unknown tmux mouse policy never
+disables capture, clipboard forwarding fails closed
+without Ms capability or attached client, stale
+statusline replies discarded and private provider
+errors never reach the footer.  Registered executable
+2,605 -> 2,700 (gross 96, blocked 1, net new 95),
+residual 4,802 -> 4,707; no cross-track sums.  New
+production state machine
+codex_terminal_theme_statusline_render_state, reusing
+terminal_title/width/palette production surfaces.
+Pin-freeze failures root-fixed in production, assertions
+not weakened: tmux virtual image id is the base itself
+(8388864), diff never paints inside the next glyph
+continuation, invalid-UTF8 tmux probe output falls back
+to keyboard query preserving mouse policy.  Registered
+unwired gaps: real pty/VT100 frame painting, live
+env/clock/channel wiring of the reader and capability
+probes, and syntax-highlight preview styling remain
+surface/state only.  Journey criteria: empty/error
+states via empty footer, failed/timed-out statusline
+wording and no-client clipboard error; overlay gate
+via image removal for overlays and cursor-hide frames.
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+selftest 3315 checks ok (3217 baseline + 96 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir, isolated worktree).
