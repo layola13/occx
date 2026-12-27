@@ -6022,6 +6022,7 @@ let () =
   List.iter
     (fun (name, ok) -> check ("live wiring " ^ name) ok)
     Codex_approval_composer_live_wiring_checks.all_pins;
+  List.iter
     (fun (name, ok) ->
       check ("bottom pane live dispatch " ^ name) ok)
     Codex_bottom_pane_live_dispatch_checks.all_pins;
@@ -6152,10 +6153,12 @@ let () =
           (Codex_chatwidget.stream_repaint_due w ~elapsed:1.0
              ~interval:0.1));
 
+  List.iter
     (fun (name, ok) ->
       check ("close f wiring " ^ name) ok)
     Codex_keymap_terminal_theme_statusline_wiring_checks
     .all_pins;
+  List.iter
     (fun (name, ok) ->
       check ("live paint wiring " ^ name) ok)
     Codex_live_paint_wiring_ledger.all_pins;

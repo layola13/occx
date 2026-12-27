@@ -834,14 +834,21 @@ let paint session =
                              session.app.chat))
                  in
                  let working =
-                   (* motion.rs animated_activity_indicator:
-                      600ms blink phases, \xe2\x80\xa2 on / \xe2\x97\xa6 dim off *)
                    let glyph =
                      let phase =
                        int_of_float
                          ((Unix.gettimeofday () -. started) *. 1000.0)
                        / 600
                      in
+                     if phase mod 2 = 0 then "\xe2\x80\xa2"
+                     else "\xe2\x97\xa6"
+                   in
+                   let line =
+                     working_line ~width:session.width ~animations
+                       ~elapsed_s:elapsed ~glyph
+                   in
+                   if working_label = "Working" then line
+                   else if animations then
                      Printf.sprintf
                        "%s %s (%ds \xe2\x80\xa2 esc to interrupt)"
                        glyph working_label elapsed
@@ -849,11 +856,6 @@ let paint session =
                      Printf.sprintf
                        "%s (%ds \xe2\x80\xa2 esc to interrupt)"
                        working_label elapsed
-                     if phase mod 2 = 0 then "\xe2\x80\xa2"
-                     else "\xe2\x97\xa6"
-                   in
-                   working_line ~width:session.width ~animations
-                     ~elapsed_s:elapsed ~glyph
                  in
                  let queued =
                    match session.queued_messages with

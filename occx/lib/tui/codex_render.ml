@@ -540,23 +540,15 @@ let status_override_parts ~model_label ~cwd_display
          |> List.filter (fun v -> v <> ""))
 
 let status_screen_line ~model_label ~cwd_display (app : Codex_app.t) =
-  let parts =
-    match status_override_parts ~model_label ~cwd_display app with
-    | Some parts -> parts
-    | None ->
-        List.filter
-          (fun s -> s <> "")
-          [ model_label; cwd_display;
-            (match app.chat.thread_name with
-             | Some n -> n
-             | None -> "") ]
-  in
-  if parts = [] then ""
-  else "  " ^ String.concat " \xc2\xb7 " parts
-  "  "
-  ^ Codex_keymap_terminal_theme_statusline_wiring
-    .statusline_line ~model_label ~cwd_display
-      ~thread_name:app.chat.thread_name
+  match status_override_parts ~model_label ~cwd_display app with
+  | Some parts ->
+      if parts = [] then ""
+      else "  " ^ String.concat " \xc2\xb7 " parts
+  | None ->
+      "  "
+      ^ Codex_keymap_terminal_theme_statusline_wiring
+        .statusline_line ~model_label ~cwd_display
+          ~thread_name:app.chat.thread_name
 
 let status_styled_line ~model_label ~cwd_display (app : Codex_app.t)
     : styled_line =
@@ -583,6 +575,11 @@ let status_styled_line ~model_label ~cwd_display (app : Codex_app.t)
                | Some n -> n
                | None -> ""),
               default_style ) ]
+  in
+  let segments =
+    match status_override_parts ~model_label ~cwd_display app with
+    | Some _ -> segments
+    | None ->
   let style_of_id = function
     | "model-with-reasoning" -> status_model_style
     | "current-dir" -> status_path_style
@@ -594,6 +591,8 @@ let status_styled_line ~model_label ~cwd_display (app : Codex_app.t)
       (Codex_keymap_terminal_theme_statusline_wiring
        .statusline_segments ~model_label ~cwd_display
          ~thread_name:app.chat.thread_name)
+  in
+  segments
   in
   if segments = [] then pair_of_plain ""
   else
