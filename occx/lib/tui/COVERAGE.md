@@ -13313,3 +13313,55 @@ not weakened.  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
 
+
+### Unit-test surface tui support round 9 line C (2026-12-27)
+
+Chatwidget status/usage/permission/goal/model/activity
+remaining cluster on the round-8 integrated base
+(registered 5,945, residual 1,462 of 7,407):
+multi_agents 7 + model_migration 6 + model catalog 6 +
+permission_discovery 2 + footer_hint 3 + oss_selection 5
++ update_action 3 + local_chatgpt_auth 5 + recap 8 +
+provider_selection 3 + reasoning_defaults 2 + analytics
+account/connection/consumer 6 + dot live 3 +
+stream_animation 2 + warning_notice 2 + tui_mode picker
+3 + user_verification_requests 5 + analytics 14 = 85
+gross, all net new, checked name by name against this
+file, DIFFERENTIAL_SCAN_VERDICTS.md, every prior census,
+checks module and the verdicts registry (update_prompt 7
+excluded as already unit-pinned; prompt_snapshot is a
+distinct occurrence); blocked 0.  Lion four-way: A pure
+semantic 27, B mock IO 38 (server/fs/channel/clock
+harness), D snapshot golden 20 (format frozen,
+state/wording pinned, never auto-accepted), C platform
+blocked 0.  Dual caliber, never mixed: A+B semantic pins
+65 versus D snapshot entries 20; 65 + 20 = 85 net.
+Pin/live dual count: 85 executable pins, live-wired 0,
+wiring debt 85 (registered unwired gap: live loops do
+not yet delegate to
+codex_chatwidget_status_usage_model_activity_state).
+Standalone registered 6,030, residual 1,377; parallel
+round-9 lines must not sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_chatwidget_status_usage_checks over new
+production state
+codex_chatwidget_status_usage_model_activity_state.
+Fail-open first: interacted activity never changes
+liveness, cloud permission discovery sends nothing and
+reports server-selected permissions, background model
+discovery never falls back to the default provider,
+scoped-discovery version gate rejects old/unknown hosts,
+api-key and missing local auth rejected with verbatim
+wording, cancelled/discarded/reconnected user
+verification never accepts a proof, failed tui-mode save
+preserves the preference, hidden analytics rows never
+leak, signed small credits keep exact precision.
+Assertions not weakened.  ococ overlap registered only;
+no replacement.  Only occx/lib/tui/ files changed; not
+pushed.  selftest: 85 pins + census ok standalone
+(ocamlc runner); dune build -j 2 of the full selftest
+exe ok in a separate build dir, full run blocked by a
+parallel round-9 D pin failure
+(code_block_inside_unordered_list_item_is_indented),
+not this line.

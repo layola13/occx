@@ -833,7 +833,10 @@
   codex_unit_test_widgets_clipboard_analytics_sidebar_checks
   codex_picker_popup_backtrack_pets_state
   codex_unit_test_picker_popup_backtrack_pets_census
-  codex_unit_test_picker_popup_backtrack_pets_checks))
+  codex_unit_test_picker_popup_backtrack_pets_checks
+  codex_chatwidget_status_usage_model_activity_state
+  codex_unit_test_chatwidget_status_usage_census
+  codex_unit_test_chatwidget_status_usage_checks))
 
 (executable
  (name codex_tui_selftest)

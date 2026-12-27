@@ -5909,3 +5909,104 @@ let picker_popup_backtrack_pets_registry_pin =
      = 6_029
   && residual_after_picker_popup_backtrack_pets = 1_378
 
+
+(* ---- tui support round 9 line C (2026-12-27):
+   chatwidget status/usage/permission/goal/model/
+   activity remaining cluster on the round-8 integrated
+   base (registered 5,945, residual 1,462 of 7,407):
+   multi_agents 7 + model_migration 6 + model catalog 6
+   + permission_discovery 2 + footer_hint 3 +
+   oss_selection 5 + update_action 3 + local_chatgpt_auth
+   5 + recap 8 + provider_selection 3 + reasoning_defaults
+   2 + analytics account/connection/consumer 6 + dot live
+   3 + stream_animation 2 + warning_notice 2 + tui_mode
+   picker 3 + user_verification_requests 5 + analytics 14
+   = 85 gross, all net new, checked name by name against
+   COVERAGE.md, DIFFERENTIAL_SCAN_VERDICTS.md, every prior
+   census, checks module and this registry (update_prompt
+   7 excluded as already unit-pinned), blocked 0.  Lion
+   four-way: A pure semantic 27, B mock IO 38, D snapshot
+   golden 20 (format frozen, state/wording pinned, never
+   auto-accepted), C platform blocked 0.  Dual caliber,
+   never mixed: A+B = 65 versus D = 20.  Pin/live dual
+   count: 85 executable pins, live-wired 0, wiring debt
+   85 (live loops do not yet delegate to
+   codex_chatwidget_status_usage_model_activity_state).
+   Standalone registered 6,030, residual 1,377; parallel
+   round-9 lines must not sum standalone figures.
+   Fail-open first: interacted activity never changes
+   liveness, cloud permission discovery sends nothing,
+   background discovery never falls back to the default
+   provider, api-key/missing local auth rejected,
+   cancelled/discarded/reconnected verification never
+   accepts a proof, failed tui-mode save preserves the
+   preference, hidden analytics rows never leak.
+   Assertions not weakened.  ococ overlap registered
+   only; no replacement.  Only occx/lib/tui/ files
+   changed; not pushed. *)
+let chatwidget_status_usage_clusters =
+  [ { upstream_file = "src/multi_agents.rs + src/model_migration.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit chatwidget status usage";
+      note = "interacted no liveness; escape/existing reject" };
+    { upstream_file =
+        "src/app_server_session/models_tests.rs + provider/reasoning";
+      upstream_tests = 11; verdict = Consistent;
+      occx_check = "unit chatwidget status usage";
+      note = "no default fallback; scoped discovery gate" };
+    { upstream_file =
+        "src/permission_discovery_tests.rs + footer/oss/update";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit chatwidget status usage";
+      note = "cloud sends nothing; bounded discovery" };
+    { upstream_file = "src/local_chatgpt_auth.rs + src/recap/recap_tests.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit chatwidget status usage";
+      note = "api-key rejected; recap window and counts" };
+    { upstream_file =
+        "src/analytics account/connection/consumer + dot/stream/warning";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit chatwidget status usage";
+      note = "server plan wins; hidden rows never leak" };
+    { upstream_file =
+        "src/app/tui_mode_picker_tests.rs + user_verification_requests";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit chatwidget status usage";
+      note = "failed save preserves; cancelled proof rejected" };
+    { upstream_file = "src/analytics_tests.rs";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit chatwidget status usage";
+      note = "signed credits exact; empty disables details" } ]
+
+let chatwidget_status_usage_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_status_usage_clusters
+
+let chatwidget_status_usage_blocked_tests = 0
+let chatwidget_status_usage_semantic_pins = 27 + 38
+let chatwidget_status_usage_snapshot_frozen = 20
+let chatwidget_status_usage_live_wired = 0
+let chatwidget_status_usage_wiring_debt = 85
+
+let registered_total_after_chatwidget_status_usage =
+  registered_total_after_support_round_eight
+  + chatwidget_status_usage_mapped_tests
+  - chatwidget_status_usage_blocked_tests
+
+let residual_after_chatwidget_status_usage =
+  upstream_denominator
+  - registered_total_after_chatwidget_status_usage
+
+let chatwidget_status_usage_registry_pin =
+  chatwidget_status_usage_mapped_tests = 85
+  && List.length chatwidget_status_usage_clusters = 7
+  && chatwidget_status_usage_blocked_tests = 0
+  && chatwidget_status_usage_semantic_pins = 65
+  && chatwidget_status_usage_snapshot_frozen = 20
+  && chatwidget_status_usage_semantic_pins
+     + chatwidget_status_usage_snapshot_frozen
+     = chatwidget_status_usage_mapped_tests
+  && chatwidget_status_usage_live_wired = 0
+  && chatwidget_status_usage_wiring_debt = 85
+  && registered_total_after_chatwidget_status_usage = 6_030
+  && residual_after_chatwidget_status_usage = 1_377

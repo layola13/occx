@@ -5859,4 +5859,13 @@ let () =
   check "unit test verdicts picker popup backtrack pets registry"
     Codex_unit_test_verdicts
     .picker_popup_backtrack_pets_registry_pin;
+  check "unit chatwidget status usage census registry"
+    Codex_unit_test_chatwidget_status_usage_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget status usage " ^ name) ok)
+    Codex_unit_test_chatwidget_status_usage_checks.all_pins;
+  check "unit test verdicts chatwidget status usage registry"
+    Codex_unit_test_verdicts
+    .chatwidget_status_usage_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
