@@ -6010,3 +6010,86 @@ let chatwidget_status_usage_registry_pin =
   && chatwidget_status_usage_wiring_debt = 85
   && registered_total_after_chatwidget_status_usage = 6_030
   && residual_after_chatwidget_status_usage = 1_377
+
+(* ---- tui support round 9 line A: app thread/session/
+   event/lifecycle remainder (2026-12-27).  Standalone
+   on the round-8 integrated base (registered 5,945,
+   residual 1,462 of 7,407); parallel round-9 lines must
+   not sum standalone figures.  Lion four-way: A 12 +
+   B 49 + D 24 + C 0; dual caliber A+B 61 versus D 24.
+   Pin/live: 85 pins, live-wired 0, wiring debt
+   registered. ---- *)
+
+let app_thread_session_lifecycle_clusters =
+  [ { upstream_file =
+        "src/app/tests/turn_submission.rs + pagination_completion_tests.rs + browsing_pagination_tests.rs";
+      upstream_tests = 17; verdict = Consistent;
+      occx_check = "unit app thread session lifecycle";
+      note =
+        "untrusted/running worktree rejects pre-allocation; \
+         misalignment stops queued/goal/fork/side; stale \
+         pages preserve current request" };
+    { upstream_file =
+        "src/app/tests/external_writer_fork_tests.rs + fork_workspace_roots_tests.rs + reasoning_resume_tests.rs + projectless_tests.rs + home_cleanup_tests.rs + transcript_selection.rs";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit app thread session lifecycle";
+      note =
+        "fork never takes source lease; roots preserved; \
+         projectless without trust; selection restores \
+         backtrack" };
+    { upstream_file =
+        "src/app/tests/cloud_rows_tests.rs + cloud_feedback_tests.rs + realtime_start.rs + realtime_handoff_e2e.rs";
+      upstream_tests = 20; verdict = Consistent;
+      occx_check = "unit app thread session lifecycle";
+      note =
+        "cloud history only after login recheck; archived \
+         read-only; rejected voice leaves no capture; \
+         private delegated output hidden" };
+    { upstream_file =
+        "src/app/tests/luna_reserve_recovery_tests.rs + advanced_reasoning_tests.rs + config_toggles_tests.rs + connector_policy.rs";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit app thread session lifecycle";
+      note =
+        "luna needs permission and no blocker, never \
+         overrides manual/account; stale connector and \
+         toggle completions dropped" };
+    { upstream_file =
+        "src/app/tests/unavailable_commands_tests.rs + user_verification_routes_tests.rs + command_auth_daybreak_tests.rs + approvals_reviewer_error_tests.rs + mcp_login_tests.rs + quick_dials_tests.rs";
+      upstream_tests = 20; verdict = Consistent;
+      occx_check = "unit app thread session lifecycle";
+      note =
+        "cloud shell unavailable without request; \
+         discarded-side proof ignored; overlapping login \
+         keeps first; failed dial write changes nothing" } ]
+
+let app_thread_session_lifecycle_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_thread_session_lifecycle_clusters
+
+let app_thread_session_lifecycle_blocked_tests = 0
+let app_thread_session_lifecycle_semantic_pins = 12 + 49
+let app_thread_session_lifecycle_snapshot_frozen = 24
+let app_thread_session_lifecycle_live_wired = 0
+
+let registered_total_after_app_thread_session_lifecycle =
+  registered_total_after_support_round_eight
+  + app_thread_session_lifecycle_mapped_tests
+  - app_thread_session_lifecycle_blocked_tests
+
+let residual_after_app_thread_session_lifecycle =
+  upstream_denominator
+  - registered_total_after_app_thread_session_lifecycle
+
+let app_thread_session_lifecycle_registry_pin =
+  app_thread_session_lifecycle_mapped_tests = 85
+  && List.length app_thread_session_lifecycle_clusters = 5
+  && app_thread_session_lifecycle_blocked_tests = 0
+  && app_thread_session_lifecycle_semantic_pins = 61
+  && app_thread_session_lifecycle_snapshot_frozen = 24
+  && app_thread_session_lifecycle_semantic_pins
+     + app_thread_session_lifecycle_snapshot_frozen
+     = app_thread_session_lifecycle_mapped_tests
+  && app_thread_session_lifecycle_live_wired = 0
+  && registered_total_after_app_thread_session_lifecycle
+     = 6_030
+  && residual_after_app_thread_session_lifecycle = 1_377

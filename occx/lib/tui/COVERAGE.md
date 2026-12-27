@@ -13365,3 +13365,59 @@ exe ok in a separate build dir, full run blocked by a
 parallel round-9 D pin failure
 (code_block_inside_unordered_list_item_is_indented),
 not this line.
+
+### Unit-test surface tui support round 9 line A (2026-12-27)
+
+App thread/session/event/lifecycle remainder cluster
+on the round-8 integrated base (registered 5,945,
+residual 1,462 of 7,407): the still-unregistered
+src/app/tests files turn_submission 9 +
+pagination_completion 7 + browsing_pagination 1 +
+external_writer_fork 3 + fork_workspace_roots 2 +
+reasoning_resume 2 + projectless 3 + home_cleanup 1 +
+transcript_selection 3 + cloud_rows 9 + cloud_feedback
+2 + realtime_start 8 + realtime_handoff 1 +
+luna_reserve_recovery 5 + advanced_reasoning 3 +
+config_toggles 3 + connector_policy 3 +
+unavailable_commands 4 + user_verification_routes 5 +
+command_auth_daybreak 2 + approvals_reviewer_error 1 +
+mcp_login 5 + quick_dials 3 = 85 gross, all net new,
+checked by name against every prior census, checks
+module, the verdicts registry and this file
+(src/app/tests.rs itself already fully claimed
+85 + 70 = 155, not re-claimed); blocked 0. Lion
+four-way: A pure semantic 12, B mock IO 49, D snapshot
+golden 24 (format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0. Dual caliber,
+never mixed: A+B = 61 versus D = 24. Pin/live double
+count: 85 executable pins, live-wired 0, wiring debt
+registered (live app loop does not yet delegate to
+codex_app_thread_session_lifecycle_state). Registered
+6,030, residual 1,377 standalone; parallel round-9
+lines must not sum standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_app_thread_session_lifecycle_checks
+over new production state
+codex_app_thread_session_lifecycle_state. Fail-open
+first: untrusted worktree source or running
+agent/terminal rejects before allocation,
+misalignment stops queued turns/goals/forks and the
+active side conversation, server-owned constrained
+permissions never widened by launch overrides, stale
+pagination/connector/login completions never displace
+current state, external-writer fork never takes the
+source lease and failure keeps the locked view/draft,
+cloud history installs only after login recheck and
+archived cloud tasks open read-only, rejected voice
+start leaves no local capture and lifecycle actions
+stop parked voice before removing its owner, private
+delegated output stays hidden, luna recovery requires
+permission and no remaining blocker and never
+overrides manual choice or account change, feedback
+shares only the consented thread, discarded-side
+verification proofs ignored, failed quick-dial write
+leaves file and memory unchanged. Assertions not
+weakened. ococ overlap registered only; no
+replacement. Only occx/lib/tui/ files changed; not
+pushed.
