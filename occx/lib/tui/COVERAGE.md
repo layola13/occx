@@ -10821,3 +10821,71 @@ occx/lib/tui/ files changed; not pushed.
 selftest 2758 checks ok (2662 baseline + 94 pins +
 census + verdicts registry; dune build -j 2,
 separate build dir).
+
+### Unit-test surface support round C (tools line supporting tui, 2026-12-27)
+
+Chatwidget goal/model/permission/usage cluster:
+goal_menu 10 + goal_status 8 + goal_validation 6 +
+model_picker 10 + session_model_selection 8 +
+reasoning_shortcuts 6 + model_display_name 3 +
+luna_reserve_usage 4 + permission_shortcuts 4 +
+permission_picker 2 + rate_limit_recovery 2 +
+usage_notice 12 + backend_banners 12 = 87 of 7,407,
+classified in
+codex_unit_test_chatwidget_goal_model_usage_census:
+pure semantic 21, mock IO 40 (channel/key/catalog
+harness), snapshot golden 26, platform blocked 0
+(windows arms inside permission tests are data
+branches; the Linux arm runs, nothing
+skip-counted, nothing fake-cleared).  Dual caliber:
+A+B semantic pins 61 and D snapshot entries 26
+reported separately, never mixed; snapshot entries
+pinned on state/wording only, golden format stays
+frozen, not fake-cleared.  Census alone does not
+reduce the residual.  Executable semantic pins this
+round: 87 in
+codex_unit_test_chatwidget_goal_model_usage_checks,
+fail-open first: permission cancellation and
+ambiguous non-ASCII control bindings never select
+a mode, managed requirements submit nothing,
+full-access cancel applies nothing and clipped
+confirmation discloses hidden warning text,
+unconfirmed provider switch blocks cached model
+choices in old and new chats, rate-limit recovery
+holds submissions until a model change, banner CTA
+never implies recovery and owner-notification
+completion cannot cross an account change, stale
+catalog replies are ignored and never release
+queued input, terminal goal edit restarts while
+resumable stopped statuses are preserved, and
+leave-paused emits nothing.  Registered executable
+2,078 -> 2,165 (mapped 87, blocked 0), residual
+5,329 -> 5,242; no cross-track sums.  New
+production state machine
+codex_chatwidget_goal_model_permission_usage_state,
+reusing goal token/elapsed formatting and
+usage-notice sparse-update state rather than
+duplicating them.  Difference caught against the
+older usage line builder: it always rendered
+12-hour reset times and accepted overflowing reset
+timestamps; the new state omits invalid, past and
+present resets and pins the 24-hour wording;
+assertions not weakened.  Journey criteria:
+empty/error states via empty catalog, oversized
+goal objective, invalid banner content and
+no-alternative permission notice pins; overlay gate
+via luna selector Esc, permission picker cancel
+and unconfirmed-switch blocking pins; PTY frame
+pins remain the first-expansion set, none
+re-counted.  ococ overlap registered only; no
+replacement.  Only occx/lib/tui/ files changed; not
+pushed.
+Build green (dune build -j 2, separate build dir)
+and the 87 pins plus census verified green in
+isolation; the full tui selftest binary does not
+terminate in the shared tree because the already
+committed top-level-text checks loop at module
+initialisation (support round F, outside this
+cluster), so no full-selftest count is claimed
+here.
+

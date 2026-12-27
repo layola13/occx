@@ -693,6 +693,9 @@
   codex_list_picker_selection_state
   codex_unit_test_list_picker_selection_census
   codex_unit_test_list_picker_selection_checks
+  codex_chatwidget_goal_model_permission_usage_state
+  codex_unit_test_chatwidget_goal_model_usage_census
+  codex_unit_test_chatwidget_goal_model_usage_checks
   codex_top_level_text_state
   codex_unit_test_top_level_text_census
   codex_unit_test_top_level_text_checks))

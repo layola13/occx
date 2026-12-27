@@ -2283,3 +2283,131 @@ let top_level_text_registry_pin =
   && top_level_text_blocked_tests = 0
   && registered_total_after_top_level_text = 2_172
   && residual_after_top_level_text = 5_235
+
+(* ---- tui support round C: chatwidget goal/model/
+   permission/usage (tools line supporting tui,
+   2026-12-27) ----
+   Census chunk = goal_menu 10 + goal_status 8 +
+   goal_validation 6 + model_picker 10 +
+   session_model_selection 8 + reasoning_shortcuts 6 +
+   model_display_name 3 + luna_reserve_usage 4 +
+   permission_shortcuts 4 + permission_picker 2 +
+   rate_limit_recovery 2 + usage_notice 12 +
+   backend_banners 12 = 87, classified in
+   codex_unit_test_chatwidget_goal_model_usage_census:
+   pure semantic 21, mock IO 40 (channel/key/catalog
+   harness), snapshot golden 26, platform blocked 0
+   (windows arms are data branches; Linux arm runs).
+   Dual caliber: A+B semantic pins 61 and D snapshot
+   entries 26 reported separately, never mixed;
+   snapshot golden format stays frozen.  Census
+   alone does not reduce the residual.  Executable
+   pins: 87 in
+   codex_unit_test_chatwidget_goal_model_usage_checks,
+   fail-open first: permission cancellation and
+   ambiguous control bindings never select a mode,
+   managed requirements submit nothing, full-access
+   cancel applies nothing, unconfirmed provider
+   switch blocks cached choices, rate-limit recovery
+   holds submissions, banner CTA never implies
+   recovery, stale catalog replies ignored.
+   Registered executable 2,078 -> 2,165 (mapped 87,
+   blocked 0), residual 5,329 -> 5,242; no
+   cross-track sums.  New production state machine
+   codex_chatwidget_goal_model_permission_usage_state,
+   reusing goal token/elapsed formatting and
+   usage-notice sparse-update state.  Difference
+   caught against the older usage line builder: it
+   always rendered 12-hour reset times and accepted
+   overflowing reset timestamps; the new state
+   omits invalid/past/present resets and pins the
+   24-hour wording, assertions not weakened.
+   ococ overlap registered only. *)
+
+let chatwidget_goal_model_usage_clusters =
+  [ { upstream_file = "src/chatwidget/tests/goal_menu.rs";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "terminal edit restarts; leave-paused emits none" };
+    { upstream_file = "src/chatwidget/goal_status.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "idle time before turn never counts" };
+    { upstream_file =
+        "src/chatwidget/tests/goal_validation.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "oversized objective emitted whole" };
+    { upstream_file =
+        "src/chatwidget/tests/model_picker_tests.rs";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "stale catalog replies ignored" };
+    { upstream_file =
+        "src/chatwidget/tests/session_model_selection_tests.rs";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "unconfirmed switch blocks cached choices" };
+    { upstream_file =
+        "src/chatwidget/reasoning_shortcuts.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "advertised order; unsupported no infer" };
+    { upstream_file =
+        "src/chatwidget/tests/model_display_name_tests.rs";
+      upstream_tests = 3; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "display name only; slug persists" };
+    { upstream_file =
+        "src/chatwidget/tests/luna_reserve_usage_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "esc opens nothing; draft preserved" };
+    { upstream_file =
+        "src/chatwidget/tests/permission_shortcuts_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "cancellation never selects a mode" };
+    { upstream_file =
+        "src/chatwidget/tests/permission_picker_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "clipped warning disclosed; cancel applies none" };
+    { upstream_file =
+        "src/chatwidget/tests/rate_limit_recovery_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "submissions held until model change" };
+    { upstream_file = "src/chatwidget/usage_notice_tests.rs";
+      upstream_tests = 12; verdict = True_diff_fixed;
+      occx_check = "unit chatwidget goal model usage";
+      note = "invalid reset omitted; 24h wording" };
+    { upstream_file =
+        "src/chatwidget/tests/backend_banners_tests.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit chatwidget goal model usage";
+      note = "CTA never implies recovery" } ]
+
+let chatwidget_goal_model_usage_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    chatwidget_goal_model_usage_clusters
+
+let chatwidget_goal_model_usage_blocked_tests = 0
+
+let registered_total_after_chatwidget_goal_model_usage =
+  registered_total_after_approval_elicitation_link
+  + chatwidget_goal_model_usage_mapped_tests
+  - chatwidget_goal_model_usage_blocked_tests
+
+let residual_after_chatwidget_goal_model_usage =
+  upstream_denominator
+  - registered_total_after_chatwidget_goal_model_usage
+
+let chatwidget_goal_model_usage_registry_pin =
+  chatwidget_goal_model_usage_mapped_tests = 87
+  && List.length chatwidget_goal_model_usage_clusters = 13
+  && chatwidget_goal_model_usage_blocked_tests = 0
+  && registered_total_after_chatwidget_goal_model_usage
+     = 2_165
+  && residual_after_chatwidget_goal_model_usage = 5_242
+

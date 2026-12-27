@@ -5425,6 +5425,17 @@ let () =
     Codex_unit_test_list_picker_selection_checks.all_pins;
   check "unit test verdicts list picker selection registry"
     Codex_unit_test_verdicts.list_picker_selection_registry_pin;
+  check "unit chatwidget goal model usage census registry"
+    Codex_unit_test_chatwidget_goal_model_usage_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit chatwidget goal model usage " ^ name) ok)
+    Codex_unit_test_chatwidget_goal_model_usage_checks
+    .all_pins;
+  check "unit test verdicts chatwidget goal model usage registry"
+    Codex_unit_test_verdicts
+    .chatwidget_goal_model_usage_registry_pin;
   check "unit top level text census registry"
     Codex_unit_test_top_level_text_census.census_pin;
   List.iter
