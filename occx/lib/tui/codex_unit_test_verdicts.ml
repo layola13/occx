@@ -5172,3 +5172,55 @@ let support_round_seven_integration_registry_pin =
   && support_round_seven_live_wired = 0
   && registered_total_after_support_round_seven = 5_439
   && residual_after_support_round_seven = 1_968
+
+(* Support round 8 line D: markdown_render_tests core
+   cluster on the round-7 integrated base (registered
+   5,439, residual 1,968): 86 gross, all net new,
+   blocked 0.  Lion four-way A 68, B 6 (reply-color
+   palette/stream harness), D 12 snapshot frozen,
+   C 0.  Dual caliber A+B 74 versus D 12; pin/live
+   86/0, wiring debt registered (live markdown/reply
+   loops do not yet delegate to the new state module).
+   Standalone registered 5,525, residual 1,882;
+   parallel round-8 lines must not sum standalone
+   figures.  Fail-open first: complete tilde/entity
+   destinations, file destinations visible beside
+   unrelated labels, invalid percent escapes literal,
+   unknown-language code plain, unreadable code colors
+   fall back with a non-color cue. *)
+
+let markdown_render_text_clusters =
+  [ { upstream_file = "src/markdown_render_tests.rs";
+      upstream_tests = 86; verdict = Consistent;
+      occx_check = "unit markdown render text";
+      note = "links quote list inline colors file code hr" } ]
+
+let markdown_render_text_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    markdown_render_text_clusters
+
+let markdown_render_text_blocked_tests = 0
+let markdown_render_text_semantic_pins = 68 + 6
+let markdown_render_text_snapshot_frozen = 12
+let markdown_render_text_live_wired = 0
+
+let registered_total_after_markdown_render_text =
+  registered_total_after_support_round_seven
+  + markdown_render_text_mapped_tests
+  - markdown_render_text_blocked_tests
+
+let residual_after_markdown_render_text =
+  upstream_denominator - registered_total_after_markdown_render_text
+
+let markdown_render_text_registry_pin =
+  markdown_render_text_mapped_tests = 86
+  && List.length markdown_render_text_clusters = 1
+  && markdown_render_text_blocked_tests = 0
+  && markdown_render_text_semantic_pins = 74
+  && markdown_render_text_snapshot_frozen = 12
+  && markdown_render_text_semantic_pins
+     + markdown_render_text_snapshot_frozen
+     = markdown_render_text_mapped_tests
+  && markdown_render_text_live_wired = 0
+  && registered_total_after_markdown_render_text = 5_525
+  && residual_after_markdown_render_text = 1_882

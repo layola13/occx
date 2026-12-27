@@ -5764,4 +5764,12 @@ let () =
   check "unit test verdicts app dots provider defaults registry"
     Codex_unit_test_verdicts
     .app_dots_provider_defaults_registry_pin;
+  check "unit markdown render text census registry"
+    Codex_unit_test_markdown_render_text_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit markdown render text " ^ name) ok)
+    Codex_unit_test_markdown_render_text_checks.all_pins;
+  check "unit test verdicts markdown render text registry"
+    Codex_unit_test_verdicts.markdown_render_text_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

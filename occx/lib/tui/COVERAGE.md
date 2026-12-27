@@ -12804,3 +12804,95 @@ Support round 7 integration: A-F unified registry 5439/1968
 (517 net, A+B semantic 424 vs D snapshot frozen 93, pin/live
 517/0, wiring debt registered per cluster; provider residual
 66, appserver blocked 14 pure native arms).
+### Unit-test surface tui support round 8 line D (2026-12-27)
+
+Widgets/markdown/text remaining cluster on the round-7
+integrated base (registered 5,439, residual 1,968 of
+7,407): markdown_render_tests.rs first 86 tests (bare/
+table links, paragraphs, headings, blockquotes, lists,
+inline code, reply colors, web/file links, code blocks,
+horizontal rule) = 86 gross, all net new, checked by
+file and name against COVERAGE, every prior census and
+the verdicts registry; remaining 37 markdown_render_
+tests (complex/html/table tail) stay residual, blocked
+0. Lion four-way: A pure semantic 68, B mock IO 6
+(reply-color palette/stream harness), D snapshot golden
+12 (format frozen, state/wording pinned, never
+auto-accepted), C platform blocked 0. Dual caliber,
+never mixed: A+B = 74 versus D = 12. Pin/live double
+count: 86 executable pins, live-wired 0. Registered
+5,525, residual 1,882 standalone; parallel round-8
+lines must not sum standalone figures.
+
+Executable pins: 86 in
+codex_unit_test_markdown_render_text_checks over new
+production state codex_markdown_render_text_state.
+Fail-open first: tilde/entity URLs keep complete
+destinations and link columns survive styled fragments,
+file destinations stay visible beside unrelated labels
+while label-identical destinations suppress, invalid
+percent escapes stay literal and percent decoding never
+lossy-decodes, malformed file:// destinations stay
+literal, unknown/no-language code stays plain, code
+colors meeting no contrast fall back with a non-color
+cue and never match the quote foreground silently.
+First pin run froze 5 failures (quote foreground on
+gray, windows-drive file URL slash, malformed file
+destination, table row separator, snapshot label
+percent form), root-fixed in production/pin harness,
+assertions not weakened. Registered unwired gap: live
+markdown/reply loops do not yet delegate to the new
+state module (live-wired 0); pins cover decision
+surfaces, not PTY frames. Journey criteria: empty/
+error states via empty document, empty list items,
+invalid percent and malformed destination pins; overlay
+gate via wrapped reply emphasis and list file-link wrap
+pins. ococ overlap registered only; no replacement.
+Only occx/lib/tui/ files changed; not pushed.
+selftest: 86 pins + census ok standalone (ocamlc);
+full dune selftest to be rerun at integration under
+parallel lines.
+### Unit-test surface tui support round 8 line C (2026-12-27)
+
+History/transcript remaining unclaimed clusters on the
+round-7 integrated base (registered 5,439, residual
+1,968 of 7,407; history_cell/* already fully
+registered in earlier rounds, checked by file against
+every prior verdicts cluster and by name against prior
+census modules): select_mode 48 + transcript_reflow 13
++ markdown_element_copy 7 + source_cell 7 +
+turn_details 1 = 76 gross, all net new, blocked 0.
+transcript_view_tests.rs (47) remains unclaimed for a
+later line; prompt_style already sits inside the
+earlier follow/footer/layout/header 39. Lion four-way:
+A pure semantic 49, B mock IO 15 (link open, configured
+bindings, find/history paging, mouse, stream revision,
+debounce clock), D snapshot golden 12 (format frozen,
+state/wording pinned, never auto-accepted), C platform
+blocked 0. Dual caliber, never mixed: A+B semantic
+pins 64 versus D snapshot entries 12; 64 + 12 = 76
+net. Pin/live dual count: 76 executable pins,
+live-wired 0 (registered unwired gap: live transcript
+loop does not yet delegate to
+codex_transcript_select_reflow_state; wiring debt).
+Standalone registered 5,515, residual 1,892; parallel
+round-8 lines must not sum standalone figures.
+
+Executable pins: 76 in
+codex_unit_test_transcript_select_reflow_checks over
+new production state codex_transcript_select_reflow_state
+(grapheme document, caret/mark motions with counts,
+yank operator over logical lines, find accept/cancel/
+repeat, history paging, mouse units, table rectangle
+and in-cell text marks, markdown block/section/list
+marks, exact transcript_reflow scheduling port, copy
+reconstruction for quote/table/task/link/image/math,
+source-cell text builders, turn-details label).
+Fail-open first: secret answers mask, hidden task
+prompts never copy, empty yank preserves the caret,
+passive mouse never re-anchors, delayed copy
+confirmation never cancels a count, stale reflow width
+never reads as repaired, mermaid copies as plain code
+without the flowchart source. Assertions not weakened.
+ococ overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
