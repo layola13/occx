@@ -5716,4 +5716,12 @@ let () =
   check "unit test verdicts markdown highlight live wrap registry"
     Codex_unit_test_verdicts
     .markdown_highlight_live_wrap_registry_pin;
+  check "unit transcript search copy census registry"
+    Codex_unit_test_transcript_search_copy_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcript search copy " ^ name) ok)
+    Codex_unit_test_transcript_search_copy_checks.all_pins;
+  check "unit test verdicts transcript search copy registry"
+    Codex_unit_test_verdicts.transcript_search_copy_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

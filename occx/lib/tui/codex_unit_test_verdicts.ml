@@ -4825,3 +4825,68 @@ let markdown_highlight_live_wrap_registry_pin =
   && registered_total_after_markdown_highlight_live_wrap = 5_007
   && residual_after_markdown_highlight_live_wrap = 2_400
 
+(* ---- tui support round 7 line D (2026-12-27):
+   transcript search/copy cluster on the round-6
+   integrated base (registered 4,922, residual 2,485 of
+   7,407): transcript_view search_tests 46 +
+   markdown_copy_tests 29 + table_copy_tests 13 = 88
+   gross, all net new (history_cell already fully
+   census-registered; checked by name against every
+   prior census and this registry), blocked 0.  Lion
+   four-way: A pure semantic 35, B mock IO 35, D
+   snapshot golden 18, C platform blocked 0.  Dual
+   caliber, never mixed: A+B semantic 70 versus D
+   snapshot frozen 18.  Pin/live double count: 88
+   executable pins, live-wired 0 (registered unwired
+   gap: live transcript loop does not yet delegate to
+   codex_transcript_search_copy_state).  Standalone
+   registered 5,010, residual 2,397; parallel round-7
+   lines must not sum standalone figures.
+   ococ overlap registered only. *)
+
+let transcript_search_copy_clusters =
+  [ { upstream_file = "src/transcript_view/search_tests.rs";
+      upstream_tests = 46; verdict = Consistent;
+      occx_check = "unit transcript search copy";
+      note = "literal no-wrap; history continuation; restore" };
+    { upstream_file =
+        "src/transcript_view/markdown_copy_tests.rs";
+      upstream_tests = 29; verdict = Consistent;
+      occx_check = "unit transcript search copy";
+      note = "balanced partial markup; breaks; entities once" };
+    { upstream_file = "src/transcript_view/table_copy_tests.rs";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit transcript search copy";
+      note = "rectangular pipes escaped; partial never adds" } ]
+
+let transcript_search_copy_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    transcript_search_copy_clusters
+
+let transcript_search_copy_blocked_tests = 0
+let transcript_search_copy_semantic_pins = 35 + 35
+let transcript_search_copy_snapshot_frozen = 18
+let transcript_search_copy_live_wired = 0
+
+let registered_total_after_transcript_search_copy =
+  registered_total_after_support_round_six
+  + transcript_search_copy_mapped_tests
+  - transcript_search_copy_blocked_tests
+
+let residual_after_transcript_search_copy =
+  upstream_denominator
+  - registered_total_after_transcript_search_copy
+
+let transcript_search_copy_registry_pin =
+  transcript_search_copy_mapped_tests = 88
+  && List.length transcript_search_copy_clusters = 3
+  && transcript_search_copy_blocked_tests = 0
+  && transcript_search_copy_semantic_pins = 70
+  && transcript_search_copy_snapshot_frozen = 18
+  && transcript_search_copy_semantic_pins
+     + transcript_search_copy_snapshot_frozen
+     = transcript_search_copy_mapped_tests
+  && transcript_search_copy_live_wired = 0
+  && registered_total_after_transcript_search_copy = 5_010
+  && residual_after_transcript_search_copy = 2_397
+

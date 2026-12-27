@@ -12554,3 +12554,53 @@ full tui selftest build blocked by disk quota and
 the central build lock under parallel lines,
 integrator to rerun (expected 5593 + 87 = 5680
 standalone).
+
+### Unit-test surface tui support round 7 line D (2026-12-27)
+
+Transcript search/copy cluster on the round-6 integrated
+base (registered 4,922, residual 2,485 of 7,407):
+history_cell tests checked first and already fully
+census-registered, so this line claims the remaining
+transcript A/B semantic cluster transcript_view
+search_tests 46 + markdown_copy_tests 29 +
+table_copy_tests 13 = 88 gross, all net new, checked by
+name against every prior census and the verdicts
+registry (earlier scenario transcriptions of these files
+were never census-registered), blocked 0. Lion four-way:
+A pure semantic 35, B mock IO 35 (transcript/clipboard/
+mouse harness), D snapshot golden 18 (format frozen,
+state/wording pinned, never auto-accepted), C platform
+blocked 0. Dual caliber, never mixed: A+B = 70 versus
+D = 18. Pin/live double count: 88 executable pins,
+live-wired 0. Standalone registered 5,010, residual
+2,397; parallel round-7 lines must not sum standalone
+figures.
+
+Executable pins: 88 in
+codex_unit_test_transcript_search_copy_checks over new
+production state codex_transcript_search_copy_state.
+Fail-open first: literal search never wraps past either
+end and never fabricates a match in unloaded or failed
+history (failed waits for explicit retry, empty query
+cancels loading), jump-to-beginning waits for the oldest
+page and skips the room header, partial copy never adds
+unselected text (table cells, hidden destinations,
+markup balanced around exactly the selection), whole
+copy strips terminal controls while raw mode exposes
+markdown, hard breaks survive only when selected,
+entities never decode twice, leaving a match restores
+presentation positions and collapses hidden expansion
+while manual disclosures persist. Assertions not
+weakened. Registered unwired gap: live transcript loop
+does not yet delegate to the new state module
+(live-wired 0); pins cover decision surfaces, not PTY
+frames. Journey criteria: empty/error states via empty
+query, failed history, whitespace answer and empty-cell
+pins; overlay gate via selection-keys-precede-find and
+dot footer/link-hint pins. ococ overlap registered only;
+no replacement. Only occx/lib/tui/ files changed; not
+pushed.
+selftest: 88 pins + census ok standalone (ocamlc);
+full dune selftest blocked in shared tree by disk quota
+and a parallel line E compile error outside this line,
+not weakened, not hidden; integration must rerun.

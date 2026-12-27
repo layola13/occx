@@ -791,7 +791,10 @@
   codex_unit_test_app_history_owned_checks
   codex_markdown_highlight_live_wrap_state
   codex_unit_test_markdown_highlight_live_wrap_census
-  codex_unit_test_markdown_highlight_live_wrap_checks))
+  codex_unit_test_markdown_highlight_live_wrap_checks
+  codex_transcript_search_copy_state
+  codex_unit_test_transcript_search_copy_census
+  codex_unit_test_transcript_search_copy_checks))
 
 (executable
  (name codex_tui_selftest)
