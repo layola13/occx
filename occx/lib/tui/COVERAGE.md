@@ -11862,3 +11862,28 @@ separate build dir, isolated worktree).  First pin
 run froze one failure (unclosed reasoning header
 lost its literal bold markers), root-fixed in
 production, assertion not weakened.
+
+### Unit-test surface tui support round 4 integration summary (2026-12-27)
+
+Four of six support lines integrated on the round-3
+base (registered 3,631, residual 3,776, denominator
+7,407): A app thread/event/lifecycle 85, B composer
+history/search 86, C chatwidget status/rate/hook 85,
+D history/transcript adjacent 85. Gross/net 341,
+blocked 0. Dual caliber, never mixed: A+B semantic
+269 versus D snapshot-golden frozen 72 (state/wording
+pinned, no auto-accept); 269 + 72 = 341. Registered
+total 3,972, residual 3,435. Each line standalone
+figure is from the shared 3,631 base and must not be
+summed; this summary is the integrated total, pinned
+by support_round_four_integration_registry_pin.
+
+Lines E (widgets/markdown/text-render) and F
+(keymap/terminal/theme/statusline) were stopped
+before any code change by an execution-risk check on
+their worktree checkouts; they need explicit user
+approval to continue in those worktrees and are not
+counted or fake-cleared. Provider round 26 (+36,
+remaining 138) and appserver round 26 (attachment
+strict decode, blocked 14 unchanged) integrated in
+the same stack. Not pushed.

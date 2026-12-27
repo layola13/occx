@@ -3942,3 +3942,30 @@ let history_transcript_adjacent_registry_pin =
   && history_transcript_adjacent_blocked_tests = 0
   && registered_total_after_history_transcript_adjacent = 3_716
   && residual_after_history_transcript_adjacent = 3_691
+
+(* ---- tui support round 4 integration (2026-12-27) ----
+   Lines A-D integrated on round-3 base 3,631: A 85,
+   B 86, C 85, D 85 = 341 gross/net, blocked 0.
+   Dual caliber: A+B semantic 269 versus D snapshot
+   frozen 72; 269 + 72 = 341.  Lines E and F were
+   stopped before any code change by an execution-risk
+   check on their worktree checkouts and need explicit
+   user approval to continue; not fake-cleared.
+   Registered 3,972, residual 3,435 of 7,407. *)
+
+let support_round_four_gross_mapped = 85 + 86 + 85 + 85
+let support_round_four_semantic_pins = 71 + 56 + 60 + 82
+let support_round_four_snapshot_frozen = 14 + 30 + 25 + 3
+let registered_total_after_support_round_four =
+  3_631 + support_round_four_gross_mapped
+let residual_after_support_round_four =
+  upstream_denominator - registered_total_after_support_round_four
+let support_round_four_integration_registry_pin =
+  support_round_four_gross_mapped = 341
+  && support_round_four_semantic_pins = 269
+  && support_round_four_snapshot_frozen = 72
+  && support_round_four_semantic_pins
+     + support_round_four_snapshot_frozen
+     = support_round_four_gross_mapped
+  && registered_total_after_support_round_four = 3_972
+  && residual_after_support_round_four = 3_435
