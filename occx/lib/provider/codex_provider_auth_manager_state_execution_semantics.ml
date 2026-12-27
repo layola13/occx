@@ -280,23 +280,22 @@ let set_cached_auth_locked manager new_auth =
 
 let set_cached_auth manager new_auth =
   Mutex.lock manager.mgr_mutex;
-  let changed = set_cached_auth_locked manager new_auth in
-  Mutex.unlock manager.mgr_mutex;
-  changed
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock manager.mgr_mutex)
+    (fun () -> set_cached_auth_locked manager new_auth)
 
 let publish_reloaded_auth manager generation auth =
   Mutex.lock manager.mgr_mutex;
-  let result =
-    if !(manager.mgr_change_state).generation <> generation then None
-    else
-      let changed_for_refresh =
-        not (auths_equal_for_refresh manager.mgr_inner.cached auth)
-      in
-      let changed = set_cached_auth_locked manager auth in
-      Some (changed, changed_for_refresh)
-  in
-  Mutex.unlock manager.mgr_mutex;
-  result
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock manager.mgr_mutex)
+    (fun () ->
+      if !(manager.mgr_change_state).generation <> generation then None
+      else
+        let changed_for_refresh =
+          not (auths_equal_for_refresh manager.mgr_inner.cached auth)
+        in
+        let changed = set_cached_auth_locked manager auth in
+        Some (changed, changed_for_refresh))
 
 let invalidate_pending_auth_reads manager =
   Mutex.lock manager.mgr_mutex;
@@ -602,17 +601,24 @@ let refresh_token_from_authority_impl manager reason =
       | _ -> ());
       result
 
+(* A cancelled exchange (the send seam raising, the synchronous
+   form of a dropped refresh future) must release the refresh
+   lock like upstream cancellation does; the started exchange
+   stays marked unsettled in refresh_and_persist_chatgpt_token. *)
 let refresh_token_from_authority_with_reason manager reason =
   Mutex.lock manager.mgr_refresh_mutex;
-  let result = refresh_token_from_authority_impl manager reason in
-  Mutex.unlock manager.mgr_refresh_mutex;
-  result
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock manager.mgr_refresh_mutex)
+    (fun () -> refresh_token_from_authority_impl manager reason)
 
 let refresh_token_from_authority manager =
   refresh_token_from_authority_with_reason manager A.Refresh_forced
 
 let refresh_token_with_reason manager reason expected_auth =
   Mutex.lock manager.mgr_refresh_mutex;
+  Fun.protect
+    ~finally:(fun () -> Mutex.unlock manager.mgr_refresh_mutex)
+    (fun () ->
   let result =
     let auth_before = auth_cached manager in
     if
@@ -650,8 +656,7 @@ let refresh_token_with_reason manager reason expected_auth =
                     Please sign in again.";
                }))
   in
-  Mutex.unlock manager.mgr_refresh_mutex;
-  result
+  result)
 
 let refresh_token manager =
   refresh_token_with_reason manager A.Refresh_forced None
@@ -731,7 +736,7 @@ let manager_logout_with_inactive manager inactive =
   in
   match result with
   | Error e ->
-      revoke_removed_grants ~send:manager.mgr_send !grants;
+      revoke_removed_grants ~send:manager.mgr_send ~getenv:manager.mgr_getenv !grants;
       Error e
   | Ok removed ->
       List.iter
@@ -748,7 +753,7 @@ let manager_logout_with_inactive manager inactive =
       invalidate_pending_auth_reads manager;
       clear_external_auth manager;
       ignore (reload manager);
-      revoke_removed_grants ~send:manager.mgr_send !grants;
+      revoke_removed_grants ~send:manager.mgr_send ~getenv:manager.mgr_getenv !grants;
       Ok removed
 
 let manager_logout_with_revoke manager =

@@ -58,10 +58,26 @@ let api_key_login_disabled_message =
 let access_token_login_disabled_message =
   "Access token login is disabled. Use API key login instead."
 
-let oauth_client_id () =
-  match Sys.getenv_opt client_id_override_env_var with
+let oauth_client_id ?(getenv = Sys.getenv_opt) () =
+  match getenv client_id_override_env_var with
   | Some v when U.trim v <> "" -> v
   | _ -> client_id
+
+(* Managed residency requirement (model-provider-info
+   read/set_managed_residency_requirement, re-exported by
+   default_client.rs as the default-client residency): one
+   process global; default_headers carries it on every
+   default-client request when set. *)
+let residency_header_name = "x-openai-internal-codex-residency"
+
+type residency_requirement = Us
+
+let residency_requirement_to_string = function Us -> "us"
+
+let managed_residency : residency_requirement option ref = ref None
+
+let set_managed_residency_requirement v = managed_residency := v
+let read_managed_residency_requirement () = !managed_residency
 
 (* Process originator (default_client.rs ORIGINATOR): set once
    by the entry point (exec sets "codex_exec", TUI "codex-tui");
@@ -469,12 +485,19 @@ let get_codex_user_agent () =
   sanitize_user_agent (prefix ^ suffix) prefix
 
 (* default_headers (default_client.rs): originator +
-   User-Agent on every default-client request; the residency
-   header is added by the managed-policy layer. Without these
-   the sqrequest engine's own User-Agent (Bun) leaks onto the
-   wire. *)
+   User-Agent on every default-client request, plus the
+   residency header when a managed residency requirement is
+   set. Without these the sqrequest engine's own User-Agent
+   (Bun) leaks onto the wire. *)
 let default_headers () =
-  [ ("originator", originator ()); ("user-agent", get_codex_user_agent ()) ]
+  let headers =
+    [ ("originator", originator ()); ("user-agent", get_codex_user_agent ()) ]
+  in
+  match read_managed_residency_requirement () with
+  | Some requirement ->
+      headers
+      @ [ (residency_header_name, residency_requirement_to_string requirement) ]
+  | None -> headers
 
 (* resolve_installation_id (runtime-agent-instance): persisted
    UUID in $CODEX_HOME/installation_id, mode 0644, regenerated

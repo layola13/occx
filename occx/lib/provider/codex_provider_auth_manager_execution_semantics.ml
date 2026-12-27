@@ -962,7 +962,7 @@ let revoke_token_endpoint ?(getenv = Sys.getenv_opt) () =
           | None -> A.revoke_token_url)
       | None -> A.revoke_token_url)
 
-let revoke_oauth_token ~send ~endpoint ~token ~kind =
+let revoke_oauth_token ~send ?(getenv = Sys.getenv_opt) ~endpoint ~token ~kind () =
   let fields =
     [
       ("token", J.str token);
@@ -972,7 +972,10 @@ let revoke_oauth_token ~send ~endpoint ~token ~kind =
   let fields =
     match kind with
     | ST.Revoke_refresh ->
-        fields @ [ ("client_id", J.str (A.oauth_client_id ())) ]
+        fields
+        @ [
+            ("client_id", J.str (A.oauth_client_id ~getenv ()));
+          ]
     | ST.Revoke_access -> fields
   in
   match
@@ -995,38 +998,34 @@ let revoke_oauth_token ~send ~endpoint ~token ~kind =
                 (U.http_status_display resp.T.status)
                 (M.try_parse_error_message resp.T.body)))
 
-let revoke_auth_tokens ?(send = default_send) ?getenv auth =
+let revoke_auth_tokens ?(send = default_send) ?(getenv = Sys.getenv_opt) auth =
   match auth with
   | None -> Ok ()
   | Some auth -> (
       match ST.revocable_token auth with
       | None -> Ok ()
       | Some (token, kind) ->
-          let endpoint =
-            match getenv with
-            | Some getenv -> revoke_token_endpoint ~getenv ()
-            | None -> revoke_token_endpoint ()
-          in
-          revoke_oauth_token ~send ~endpoint ~token ~kind)
+          let endpoint = revoke_token_endpoint ~getenv () in
+          revoke_oauth_token ~send ~getenv ~endpoint ~token ~kind ())
 
-let revoke_removed_grants ?(send = default_send) grants =
+let revoke_removed_grants ?(send = default_send) ?(getenv = Sys.getenv_opt) grants =
   List.iter
     (fun grant ->
-      match revoke_auth_tokens ~send (Some grant) with
+      match revoke_auth_tokens ~send ~getenv (Some grant) with
       | Ok () -> ()
       | Error e ->
           ST.record_telemetry
             ("warn:failed to revoke auth tokens during logout: " ^ e.message))
     grants
 
-let logout_with_revoke ?(send = default_send) ~codex_home ~store_mode
+let logout_with_revoke ?(send = default_send) ?(getenv = Sys.getenv_opt) ~codex_home ~store_mode
     ~keyring_kind () =
   let grants = ref [] in
   let result =
     logout_all_stores ~codex_home ~store_mode ~keyring_kind
       ~grants:(Some grants)
   in
-  revoke_removed_grants ~send !grants;
+  revoke_removed_grants ~send ~getenv !grants;
   result
 
 let login_with_api_key ~codex_home ~api_key ~store_mode ~keyring_kind =

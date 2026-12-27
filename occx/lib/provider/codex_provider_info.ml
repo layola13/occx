@@ -13,20 +13,22 @@
 
 (* ---------- constants, verbatim ---------- *)
 
-let residency_header_name = "x-openai-internal-codex-residency"
+let residency_header_name = Codex_auth.residency_header_name
 
-type residency_requirement = Us
+type residency_requirement = Codex_auth.residency_requirement = Us
 
-let residency_requirement_to_string = function Us -> "us"
+let residency_requirement_to_string =
+  Codex_auth.residency_requirement_to_string
 
 let residency_requirement_of_string = function
   | "us" -> Some Us
   | _ -> None
 
-let managed_residency : residency_requirement option ref = ref None
+let set_managed_residency_requirement =
+  Codex_auth.set_managed_residency_requirement
 
-let set_managed_residency_requirement v = managed_residency := v
-let read_managed_residency_requirement () = !managed_residency
+let read_managed_residency_requirement =
+  Codex_auth.read_managed_residency_requirement
 
 let default_stream_idle_timeout_ms = 300_000L
 let default_stream_max_retries = 5L

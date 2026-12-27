@@ -2110,3 +2110,95 @@ Selftest: dune build -j 2 green; full provider selftest
 765 ok checks, all self-checks passed, including the new
 unit surface round twenty-two registry check; no previously
 passing check flipped.
+
+## Round twenty-three expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 964 -> 1,004 (+40 new
+cases pinned in codex_provider_login_misc_unit_surface.ml,
+registry_count 40, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 250, same
+exclusion classes as round twenty-two, including the 2 blocked
+cases below. No cross-track sums.
+
+Cluster: the login misc remainder (default_client_tests.rs 13,
+success_page_tests.rs 4, device_code_auth_tests.rs 1,
+auth_env_telemetry.rs 1, auth/util.rs 2, auth/revoke.rs 2,
+personal_access_token_tests.rs 2, server.rs error page 2, the
+auth_tests.rs remainder 2, tests/suite/logout.rs 4,
+auth/agent_identity.rs 4, the change_state_tests.rs
+captured-credentials remainder 1, the storage_policy_tests.rs
+metrics remainder 1, the windows storage DACL case 1). Lion
+four-class split: pure semantic 19 (originator tables and
+header insertion, user-agent sanitization, success URL
+composition, device prompt, env telemetry bucketing, error
+message parsing, revoke URL derivation, error page escaping
+and entitlement copy), mock IO 18 (capturing send seam in the
+wiremock role, temp homes, injected env, scripted
+refresh/revoke/agent-registration handlers, an
+openssl-generated RS256 signing key whose private half never
+enters the tree, in-memory keyring stores, injected
+network-policy controller), blocked 2 (test_macos is
+cfg(target_os = "macos") and the storage DACL case is
+windows-only; registered blocked, not fake-green),
+implementation detail 5 arms (OS discovery subprocess call
+counts pinned at the cache/override seam, raw-auth log capture
+pinned at the request-logging pool seam, the revoke deadline
+pinned at the send seam, the storage metric tag matrix pinned
+at the telemetry-sink distinction seam, Arc identity pinned at
+the shared record seam).
+
+True-difference roots found and fixed in production
+(fail-open first: residency enforcement, refresh cancellation,
+revoke wiring):
+
+- R83 default_headers dropped the managed residency header:
+  the residency requirement lived in codex_provider_info while
+  codex_auth.default_headers never read it, so default-client
+  requests (revoke, responses, transport) went out without
+  x-openai-internal-codex-residency even when a US residency
+  requirement was set. The process global is now canonical in
+  codex_auth, codex_provider_info delegates to it, and
+  default_headers carries the header when set (and omits it
+  when unset, extra probe).
+- R84 a cancelled refresh exchange wedged the refresh lock:
+  the refresh and cached-auth mutex wrappers unlocked only on
+  the success path, so a send seam raising (the synchronous
+  form of a dropped refresh future) left mgr_refresh_mutex
+  locked forever and every later refresh deadlocked, even
+  though the started exchange correctly stayed unsettled. The
+  wrappers now unlock via Fun.protect; the unsettled marking
+  itself is unchanged, so a later known failure still cannot
+  resolve the cancelled exchange and a completed refresh
+  settles its own generation.
+- R85 revoke ignored the injected environment: logout revoke
+  read the endpoint override and client id only from the
+  process environment, so a manager constructed with an
+  injected env revoked against the production endpoint with
+  the production client id. oauth_client_id, revoke_oauth_token,
+  revoke_auth_tokens, revoke_removed_grants and
+  logout_with_revoke now take the injected getenv, and manager
+  logout passes mgr_getenv through.
+
+Negative probes permanent in the same checks: default headers
+omit residency when unset (extra), access-token revoke omits
+client_id and api-key auth is not revocable (extra), an invalid
+originator never reaches headers, a provider originator is
+never replaced by the default, dynamic error-page fields never
+reach HTML unescaped, the entitlement description never
+renders, a stale refresh commit never overwrites newer tokens,
+captured credentials are revoked when the account changes
+before client construction, logout still removes auth when
+revoke fails, and storage telemetry never carries credential
+values. Wiring: every probe drives production entries
+(default_headers, add_originator_header, compose_success_url,
+hydrate_personal_access_token, render_login_error_page,
+refresh_token_from_authority, persist_tokens,
+logout_with_revoke, manager_logout_with_revoke,
+agent_identity_auth_of_record, from_agent_identity_jwt,
+http_client_factory_policy, committed_save), not local models.
+Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+766 ok checks, all self-checks passed, including the new
+unit surface round twenty-three registry check; no previously
+passing check flipped.
