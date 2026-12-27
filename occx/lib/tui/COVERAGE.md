@@ -12501,3 +12501,56 @@ selftest all self-checks passed; appserver selftest
 1878 checks 0 failures on rerun (first run one timing
 flake in attachment/list, not weakened, not hidden).
 Not pushed.
+
+### Unit-test surface tui support round 7 line E (2026-12-27)
+
+Widgets/markdown/text remaining cluster on the
+round-6 integrated base (registered 4,922, residual
+2,485 of 7,407): markdown_render core 35 (wrap/list/
+quote/code, table metrics/floors/bulk shrink,
+spillover, web-link annotation) + render highlight
+44 (guards, style conversion, syntax lookup, theme
+registry, diff scopes) + live_wrap 6 = 85 gross, all
+net new, checked by name against COVERAGE, every
+prior census and the verdicts registry; blocked 0.
+Lion four-way: A pure semantic 66, B mock IO 17
+(theme fs/thread harness, link-annotation render
+harness), D snapshot golden 2 (blank table
+continuations, ANSI palette; format frozen, state
+pinned, never auto-accepted), C platform blocked 0.
+Dual caliber, never mixed: A+B = 83 versus D = 2.
+Pin/live double count: 85 executable pins,
+live-wired 0. Registered 5,007, residual 2,400
+standalone; parallel round-7 lines must not sum
+standalone figures.
+
+Executable pins: 85 in
+codex_unit_test_markdown_highlight_live_wrap_checks
+over new production state
+codex_markdown_highlight_live_wrap_state. Fail-open
+first: code blocks and long URL-like tokens never
+split, code-contained and non-web links never gain
+web annotations while wrapped fragments keep the
+complete destination, oversized/unknown-language
+highlight input falls back to plain text (line-count
+guard counts actual lines, not newline bytes),
+invalid custom themes are excluded and warned about
+with the upstream wording, spillover keeps sparse
+pipe-syntax rows and non-HTML labels in the table,
+bulk column shrink equals one-cell-at-a-time over
+the full 64-case sweep. Registered unwired gap:
+live render/highlight/live-wrap loops do not yet
+delegate to the new state module (live-wired 0);
+pins cover decision surfaces, not PTY frames.
+Journey criteria: empty/error states via empty
+highlight, unknown language/theme and missing custom
+theme pins. ococ overlap registered only; no
+replacement. Only occx/lib/tui/ files changed; not
+pushed. Pins/census/registry verified standalone
+(85 pins all ok; first run froze one failure, bash
+long-token plain fallback, root-fixed with the
+256-byte shell-token guard, assertion not weakened);
+full tui selftest build blocked by disk quota and
+the central build lock under parallel lines,
+integrator to rerun (expected 5593 + 87 = 5680
+standalone).

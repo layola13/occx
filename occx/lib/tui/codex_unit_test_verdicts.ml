@@ -4763,3 +4763,65 @@ let support_round_six_integration_registry_pin =
   && support_round_six_live_wired = 0
   && registered_total_after_support_round_six = 4_922
   && residual_after_support_round_six = 2_485
+
+(* ---- tui support round 7 line E (2026-12-27):
+   Widgets/markdown/text remaining cluster on the
+   round-6 integrated base (registered 4,922,
+   residual 2,485 of 7,407): markdown_render core 35
+   + render highlight 44 + live_wrap 6 = 85 gross,
+   all net new, blocked 0.  Dual caliber, never
+   mixed: A+B semantic 83 (A66 B17) versus D snapshot
+   frozen 2.  Pin/live dual count: 85 executable
+   pins, live-wired 0.  Standalone registered 5,007,
+   residual 2,400; parallel round-7 lines must not
+   sum standalone figures.  New production state
+   codex_markdown_highlight_live_wrap_state;
+   registered unwired gap: live render/highlight/
+   live-wrap loops do not yet delegate to it.  ococ
+   overlap registered only. *)
+
+let markdown_highlight_live_wrap_clusters =
+  [ { upstream_file = "src/markdown_render.rs";
+      upstream_tests = 35; verdict = Consistent;
+      occx_check = "unit markdown highlight live wrap";
+      note = "code/url never split; spillover and shrink priority pinned" };
+    { upstream_file = "src/render/highlight.rs";
+      upstream_tests = 44; verdict = Consistent;
+      occx_check = "unit markdown highlight live wrap";
+      note = "oversized/unknown falls back plain; invalid themes excluded" };
+    { upstream_file = "src/live_wrap.rs";
+      upstream_tests = 6; verdict = Consistent;
+      occx_check = "unit markdown highlight live wrap";
+      note = "rows bounded; sound marks stay with grapheme" } ]
+
+let markdown_highlight_live_wrap_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    markdown_highlight_live_wrap_clusters
+
+let markdown_highlight_live_wrap_blocked_tests = 0
+let markdown_highlight_live_wrap_semantic_pins = 66 + 17
+let markdown_highlight_live_wrap_snapshot_frozen = 2
+let markdown_highlight_live_wrap_live_wired = 0
+
+let registered_total_after_markdown_highlight_live_wrap =
+  registered_total_after_support_round_six
+  + markdown_highlight_live_wrap_mapped_tests
+  - markdown_highlight_live_wrap_blocked_tests
+
+let residual_after_markdown_highlight_live_wrap =
+  upstream_denominator
+  - registered_total_after_markdown_highlight_live_wrap
+
+let markdown_highlight_live_wrap_registry_pin =
+  markdown_highlight_live_wrap_mapped_tests = 85
+  && List.length markdown_highlight_live_wrap_clusters = 3
+  && markdown_highlight_live_wrap_blocked_tests = 0
+  && markdown_highlight_live_wrap_semantic_pins = 83
+  && markdown_highlight_live_wrap_snapshot_frozen = 2
+  && markdown_highlight_live_wrap_semantic_pins
+     + markdown_highlight_live_wrap_snapshot_frozen
+     = markdown_highlight_live_wrap_mapped_tests
+  && markdown_highlight_live_wrap_live_wired = 0
+  && registered_total_after_markdown_highlight_live_wrap = 5_007
+  && residual_after_markdown_highlight_live_wrap = 2_400
+

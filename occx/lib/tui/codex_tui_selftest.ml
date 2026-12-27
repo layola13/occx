@@ -5707,4 +5707,13 @@ let () =
   check "unit test verdicts support round six integration registry"
     Codex_unit_test_verdicts
     .support_round_six_integration_registry_pin;
+  check "unit markdown highlight live wrap census registry"
+    Codex_unit_test_markdown_highlight_live_wrap_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit markdown highlight live wrap " ^ name) ok)
+    Codex_unit_test_markdown_highlight_live_wrap_checks.all_pins;
+  check "unit test verdicts markdown highlight live wrap registry"
+    Codex_unit_test_verdicts
+    .markdown_highlight_live_wrap_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)
