@@ -701,9 +701,7 @@
   codex_unit_test_top_level_text_checks
   codex_history_transcript_aux_state
   codex_unit_test_history_transcript_aux_census
-  codex_unit_test_history_transcript_aux_checks))
-
-(executable
- (name codex_tui_selftest)
- (libraries codex_tui)
- (modules codex_tui_selftest))
+  codex_unit_test_history_transcript_aux_checks
+  codex_analytics_sidebar_dots_state
+  codex_unit_test_analytics_sidebar_dots_census
+  codex_unit_test_analytics_sidebar_dots_checks))

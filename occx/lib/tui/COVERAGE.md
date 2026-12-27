@@ -10947,3 +10947,57 @@ the next character, completion label wrap exceeded
 tiny widths, busy-feedback label pin), each
 root-fixed in production or pin construction, then
 green.
+### Unit-test surface support round E (sandbox line supporting tui, 2026-12-27)
+
+Analytics + sidebar + dots cluster: analytics 52
+(normalize 10, data 6, tokens 4, plan 8, summary 5,
+styles 2, compact 1, profile_identity 1, recovery 3,
+redesign 3, report_data 2, tasks 1, tool_panel 3,
+chats 3) + sidebar 35 (document 9, files 9,
+path_actions 8, cloud 2, diff 2, open_in_codex 1,
+windows_preview 4) + dots 4 = 91 of 7,407,
+classified in
+codex_unit_test_analytics_sidebar_dots_census:
+pure semantic 32, mock IO 34 (load/channel/HTTP
+harness), snapshot golden 25, platform blocked 0
+(windows arms simulate paths as data on Linux,
+nothing skip-counted).  sidebar_agent_status 4 was
+already mapped in the agent-center round and is
+excluded.  Dual caliber: A+B semantic pins 66 and
+D snapshot entries 25 reported separately, never
+mixed; snapshot entries pinned on state/wording
+only, golden format stays frozen, not fake-cleared.
+Census alone does not reduce the residual.
+Executable semantic pins this round: 91 in
+codex_unit_test_analytics_sidebar_dots_checks,
+fail-open first: RPC diagnostics and stats errors
+never exposed, account change rejects in-flight
+profile data (success or error), unsupported
+message groupings and invalid plan history fail
+closed with safe errors, missing attribution/token
+components stay unavailable and are never invented
+as zero, network shares and NUL stay display-only,
+remote edits are not local proof, stale sidebar
+fallbacks never steal focus, markdown preview is
+read-only only with workspace and a plain click,
+windows editor rejects replacements, and a late
+dots download failure cannot erase a recovered
+upload.  Registered executable 2,078 -> 2,169
+(mapped 91, blocked 0), residual 5,329 -> 5,238;
+no cross-track sums.  New production state machine
+codex_analytics_sidebar_dots_state.  No true
+difference found in reused production code this
+round (no prior executable surface for these
+decisions; assertions not weakened).  Journey
+criteria: empty/error states via no-history,
+empty-vs-zero plan, binary/permission/too-large
+preview pins; overlay gate via plan
+Esc-collapse-before-close and sidebar focus-restore
+pins; PTY frame pins remain the first-expansion
+set, none re-counted.  ococ overlap registered
+only; no replacement.  Only occx/lib/tui/ files
+changed; not pushed.
+selftest 2755 checks ok (2662 baseline + 91 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir).
+

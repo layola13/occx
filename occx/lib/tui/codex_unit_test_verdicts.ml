@@ -2532,3 +2532,67 @@ let history_transcript_aux_registry_pin =
   && history_transcript_aux_blocked_tests = 0
   && registered_total_after_history_transcript_aux = 2_164
   && residual_after_history_transcript_aux = 5_243
+(* ---- tui support round E: analytics/sidebar/dots
+   (sandbox line supporting tui, 2026-12-27) ----
+   Census chunk = analytics 52 + sidebar 35 + dots 4
+   = 91, classified in
+   codex_unit_test_analytics_sidebar_dots_census:
+   pure semantic 32, mock IO 34 (load/channel/HTTP
+   harness), snapshot golden 25, platform blocked 0
+   (windows arms simulate paths as data on Linux).
+   Dual caliber: A+B semantic pins 66 and D snapshot
+   entries 25 reported separately, never mixed;
+   snapshot golden format stays frozen.  Census alone
+   does not reduce the residual.  Executable pins: 91
+   in codex_unit_test_analytics_sidebar_dots_checks,
+   fail-open first: RPC diagnostics/stats errors never
+   exposed, account change rejects in-flight profile,
+   unsupported groupings/invalid plan fail closed,
+   missing attribution/components never invented zero,
+   network shares/NUL display-only, remote edits not
+   local proof, stale fallbacks never steal focus.
+   Registered executable 2,078 -> 2,169 (mapped 91,
+   blocked 0), residual 5,329 -> 5,238; no
+   cross-track sums.  New production state machine
+   codex_analytics_sidebar_dots_state.  No true
+   difference found in reused production code this
+   round (no prior executable surface for these
+   decisions; assertions not weakened).  ococ overlap
+   registered only. *)
+
+let analytics_sidebar_dots_clusters =
+  [ { upstream_file = "src/analytics/*_tests.rs";
+      upstream_tests = 52; verdict = Consistent;
+      occx_check = "unit analytics sidebar dots";
+      note = "missing vs zero; diagnostics hidden" };
+    { upstream_file = "src/app/sidebar*_tests.rs";
+      upstream_tests = 35; verdict = Consistent;
+      occx_check = "unit analytics sidebar dots";
+      note = "shares/NUL display-only; stale ignored" };
+    { upstream_file = "src/app/dots/*_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit analytics sidebar dots";
+      note = "receipt latest only; per-room FIFO" } ]
+
+let analytics_sidebar_dots_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    analytics_sidebar_dots_clusters
+
+let analytics_sidebar_dots_blocked_tests = 0
+
+let registered_total_after_analytics_sidebar_dots =
+  registered_total_after_approval_elicitation_link
+  + analytics_sidebar_dots_mapped_tests
+  - analytics_sidebar_dots_blocked_tests
+
+let residual_after_analytics_sidebar_dots =
+  upstream_denominator
+  - registered_total_after_analytics_sidebar_dots
+
+let analytics_sidebar_dots_registry_pin =
+  analytics_sidebar_dots_mapped_tests = 91
+  && List.length analytics_sidebar_dots_clusters = 3
+  && analytics_sidebar_dots_blocked_tests = 0
+  && registered_total_after_analytics_sidebar_dots = 2_169
+  && residual_after_analytics_sidebar_dots = 5_238
+
