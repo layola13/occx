@@ -729,7 +729,10 @@
   codex_unit_test_widgets_markdown_text_checks
   codex_app_thread_session_routing_state
   codex_unit_test_app_thread_session_routing_census
-  codex_unit_test_app_thread_session_routing_checks))
+  codex_unit_test_app_thread_session_routing_checks
+  codex_keymap_config_resolution_state
+  codex_unit_test_keymap_config_resolution_census
+  codex_unit_test_keymap_config_resolution_checks))
 
 (executable
  (name codex_tui_selftest)

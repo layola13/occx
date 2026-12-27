@@ -74,7 +74,7 @@ let defaults : entry list =
   { context = "chat"; action = "next_permission_mode"; bindings = [] };
   { context = "chat"; action = "edit_queued_message"; bindings = [{ modifiers = "shift"; key = "Left" }; { modifiers = "alt"; key = "Up" }] };
   { context = "chat"; action = "prompt_stack_back"; bindings = [{ modifiers = "shift"; key = "Right" }; { modifiers = "alt"; key = "Down" }] };
-  { context = "chat"; action = "skip_question"; bindings = [] };
+  { context = "chat"; action = "skip_question"; bindings = [{ modifiers = "ctrl"; key = "]" }] };
   { context = "composer"; action = "submit"; bindings = [{ modifiers = "plain"; key = "Enter" }] };
   { context = "composer"; action = "queue"; bindings = [{ modifiers = "plain"; key = "Tab" }] };
   { context = "composer"; action = "toggle_shortcuts"; bindings = [{ modifiers = "plain"; key = "?" }; { modifiers = "shift"; key = "?" }] };
@@ -123,6 +123,7 @@ let defaults : entry list =
   { context = "vim_normal"; action = "jump_bottom"; bindings = [{ modifiers = "shift"; key = "g" }; { modifiers = "plain"; key = "G" }] };
   { context = "vim_normal"; action = "delete_char"; bindings = [{ modifiers = "plain"; key = "x" }] };
   { context = "vim_normal"; action = "replace_char"; bindings = [{ modifiers = "plain"; key = "r" }] };
+  { context = "vim_normal"; action = "toggle_case"; bindings = [{ modifiers = "plain"; key = "~" }; { modifiers = "shift"; key = "~" }] };
   { context = "vim_normal"; action = "repeat_last_change"; bindings = [{ modifiers = "plain"; key = "." }] };
   { context = "vim_normal"; action = "substitute_char"; bindings = [{ modifiers = "plain"; key = "s" }] };
   { context = "vim_normal"; action = "delete_to_line_end"; bindings = [{ modifiers = "shift"; key = "d" }; { modifiers = "plain"; key = "D" }] };
@@ -215,12 +216,16 @@ let defaults : entry list =
   { context = "approval"; action = "decline"; bindings = [{ modifiers = "plain"; key = "Esc" }; { modifiers = "plain"; key = "n" }] };
   { context = "approval"; action = "cancel"; bindings = [{ modifiers = "plain"; key = "c" }] };
   { context = "approval"; action = "chord_hints"; bindings = [] };
+  { context = "vim_search"; action = "forward"; bindings = [{ modifiers = "plain"; key = "/" }] };
+  { context = "vim_search"; action = "backward"; bindings = [{ modifiers = "plain"; key = "?" }; { modifiers = "shift"; key = "?" }] };
+  { context = "vim_search"; action = "next"; bindings = [{ modifiers = "plain"; key = "n" }] };
+  { context = "vim_search"; action = "previous"; bindings = [{ modifiers = "plain"; key = "N" }; { modifiers = "shift"; key = "n" }] };
   ]
 
 let contexts =
   [ "app"; "chat"; "composer"; "editor"; "vim_normal";
-    "vim_operator"; "vim_text_object"; "pager"; "list";
-    "agents"; "approval" ]
+    "vim_operator"; "vim_text_object"; "vim_search"; "pager";
+    "list"; "agents"; "approval" ]
 
 let bindings_for context action =
   match

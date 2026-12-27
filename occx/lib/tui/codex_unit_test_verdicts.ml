@@ -3449,3 +3449,55 @@ let app_thread_session_routing_registry_pin =
   && app_thread_session_routing_blocked_tests = 0
   && registered_total_after_app_thread_session_routing = 3_202
   && residual_after_app_thread_session_routing = 4_205
+
+(* ---- tui support round 3 F-line (2026-12-27):
+   top-level keymap.rs cluster = 83 gross, 0 blocked,
+   net new 83 (onboarding and keymap_setup/chords
+   already claimed; every name checked against prior
+   censuses/verdicts, 0 already mapped).  Dual
+   caliber: A+B semantic 83 (A 76 + B 7 config/session
+   harness) versus D snapshot 0, never mixed;
+   cfg(windows) sub-arms skip-counted, cfg(unix)
+   suspend arms run on Linux.  Standalone figure from
+   the round-2 integrated base 3,117: registered
+   3,200, residual 4,207; parallel round-3 lines must
+   not sum standalone figures.  Fail-open first:
+   ambiguous keys error naming both actions, printable
+   permission keys and Vim count digits reserved,
+   fixed interrupt/paste/backtrack keys unshadowable.
+   True differences fixed in codex_keymap defaults:
+   chat.skip_question was unbound (upstream ctrl-]),
+   vim_normal.toggle_case and the vim_search context
+   were missing entirely. *)
+
+let keymap_config_resolution_clusters =
+  [ { upstream_file = "src/keymap.rs";
+      upstream_tests = 83; verdict = Consistent;
+      occx_check = "unit keymap config resolution";
+      note =
+        "shadowing errors name both actions; legacy \
+         bindings prune new defaults, explicit new \
+         bindings conflict; reserved keys fail closed" } ]
+
+let keymap_config_resolution_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    keymap_config_resolution_clusters
+
+let keymap_config_resolution_blocked_tests = 0
+
+let registered_total_after_keymap_config_resolution =
+  registered_total_after_support_round_two
+  + keymap_config_resolution_mapped_tests
+  - keymap_config_resolution_blocked_tests
+
+let residual_after_keymap_config_resolution =
+  upstream_denominator
+  - registered_total_after_keymap_config_resolution
+
+let keymap_config_resolution_registry_pin =
+  keymap_config_resolution_mapped_tests = 83
+  && List.length keymap_config_resolution_clusters = 1
+  && keymap_config_resolution_blocked_tests = 0
+  && registered_total_after_keymap_config_resolution = 3_200
+  && residual_after_keymap_config_resolution = 4_207
+

@@ -5532,4 +5532,13 @@ let () =
   check "unit test verdicts app thread session routing registry"
     Codex_unit_test_verdicts
     .app_thread_session_routing_registry_pin;
+  check "unit keymap config resolution census registry"
+    Codex_unit_test_keymap_config_resolution_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit keymap config resolution " ^ name) ok)
+    Codex_unit_test_keymap_config_resolution_checks.all_pins;
+  check "unit test verdicts keymap config resolution registry"
+    Codex_unit_test_verdicts
+    .keymap_config_resolution_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

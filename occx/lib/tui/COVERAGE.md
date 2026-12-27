@@ -11491,3 +11491,47 @@ occx/lib/tui/ files changed; not pushed.
 selftest 3831 checks ok (3744 baseline + 85 pins + census
 + verdicts registry; dune build -j 2, separate build dir,
 isolated worktree).
+
+### Unit-test surface tui support round 3 F-line keymap config resolution (2026-12-27)
+
+Top-level keymap cluster: every test in src/keymap.rs
+= 83 gross of 7,407. Onboarding (49) and
+keymap_setup/chords (81) were already claimed by
+earlier unit-test censuses, so F-line claims the
+adjacent unclaimed top-level keymap.rs semantic
+cluster; each name checked against every prior
+codex_unit_test_*census*.ml and the verdicts registry:
+0 already mapped, gross = net new 83. Lion four-way:
+A pure semantic 76, B mock IO 7 (TOML/JSON config and
+workspace-session harness mocked), D snapshot golden
+0, C platform blocked 0 whole tests (cfg(windows)
+AltGr and ctrl-alt permission sub-arms skip-counted,
+never fake-cleared; cfg(unix) suspend arms run on
+Linux). Dual caliber, never mixed: A+B semantic pins
+83 versus D 0. Standalone registered 3,117 -> 3,200,
+residual 4,290 -> 4,207 from the round-2 integrated
+base; parallel round-3 lines must not sum standalone
+figures. New production state machine
+codex_keymap_config_resolution_state (context ->
+global fallback -> defaults, canonical parsing,
+explicit unbinding, new-default yield/pruning,
+shadowing validation, reserved-key guards), 83
+executable pins, fail-open first: ambiguous keys
+error naming both actions, printable permission keys
+and Vim count digits reserved, fixed
+interrupt/paste/backtrack keys unshadowable, agents
+backspace reserved for task input. True differences
+found in reused production code and fixed in
+codex_keymap defaults (assertions not weakened):
+chat.skip_question was unbound (upstream ctrl-]),
+vim_normal.toggle_case and the whole vim_search
+context (forward/backward/next/previous) were
+missing. Registered unwired gap: live TUI dispatch
+does not yet delegate to the new resolution state;
+pins cover the decision surface, not PTY frames.
+Journey criteria: empty/error states via explicit
+unbinding, invalid-spec paths and conflict errors;
+overlay gate via approval/list shadowing pins. ococ
+overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+
