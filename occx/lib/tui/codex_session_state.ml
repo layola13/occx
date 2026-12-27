@@ -292,12 +292,63 @@ let spinner_frames =
      "\xe2\xa0\xb4"; "\xe2\xa0\xa6"; "\xe2\xa0\xa7"; "\xe2\xa0\x87";
      "\xe2\xa0\x8f"; "\xe2\xa0\x8b" |]
 (* braille spinner, oracle title frames ⠙ ⠹ ... *)
+(* Terminal title delegation (close round E): an inline
+   /title override projects exactly its items; a pending
+   approval shows Action Required through the activity
+   module (only while animations/spinner are enabled);
+   otherwise the spinner + project base is unchanged. *)
+let title_override session =
+  match session.app.chat.status_surface.title with
+  | None -> None
+  | Some items ->
+      let chat = session.app.chat in
+      let value = function
+        | "project-name" | "current-dir" -> title_base session
+        | "thread-name" -> (
+            match chat.thread_name with Some n -> n | None -> "")
+        | "thread-title" -> (
+            match (chat.thread_name, chat.thread_id) with
+            | Some n, _ -> n
+            | None, Some id -> id
+            | None, None -> "")
+        | "thread-id" -> (
+            match chat.thread_id with Some id -> id | None -> "")
+        | "model" | "model-with-reasoning" ->
+            Option.value session.model_override
+              ~default:session.options.model_label
+        | "run-state" ->
+            if chat.status_turn.running then "Working" else "Ready"
+        | _ -> ""
+      in
+      Some
+        (items
+         |> Codex_chatwidget_status_surface_state.project_items
+         |> List.map value
+         |> List.filter (fun v -> v <> "")
+         |> String.concat " \xc2\xb7 ")
+
 let set_title session working =
+  let animations =
+    Codex_dispatch_surfaces.toggle_of session.dispatch "animations"
+  in
+  let approval_title, _, _ =
+    Codex_chatwidget_activity_rendering_aux_state.terminal_title
+      ~project:(title_base session)
+      ~approval_pending:session.approval_active
+      ~spinner_setting:animations ~animations
+  in
+  let base =
+    match title_override session with
+    | Some title -> title
+    | None -> title_base session
+  in
   let title =
-    if working then
+    if session.approval_active && approval_title <> title_base session
+    then approval_title
+    else if working && base <> "" then
       spinner_frames.(session.spinner_frame mod Array.length spinner_frames)
-      ^ " " ^ title_base session
-    else title_base session
+      ^ " " ^ base
+    else base
   in
   if title <> session.last_title then (
     session.last_title <- title;
@@ -596,6 +647,28 @@ let remove_turn_tip session =
                              { text })
                       chat.transcript.committed } } }
 
+(* Activity-row registration for completed tool supply
+   (close round E): the root turn runner supplies only
+   completed exec/patch/mcp results, so the row is
+   started and completed in the same callback; pending
+   paint is reachable through on_activity_started when a
+   tool-start supply lands (registered gap, not faked). *)
+let register_completed_activity session ~label ~result =
+  let chat = session.app.chat in
+  let id =
+    label ^ "#" ^ string_of_int (List.length chat.activity_rows)
+  in
+  let turn =
+    match chat.thread_id with Some id -> id | None -> ""
+  in
+  session.app <-
+    { session.app with
+      chat =
+        Codex_chatwidget.on_activity_completed
+          (Codex_chatwidget.on_activity_started chat ~id ~turn
+             ~label)
+          ~id ~result }
+
 let paint session =
   match session.surface with
   | Some (Keymap_surface { tab; filter; selected }) ->
@@ -729,6 +802,15 @@ let paint session =
                      int_of_float (Unix.gettimeofday () -. started)
                    else 0
                  in
+                 let working_label, _, _ =
+                   Codex_chatwidget_activity_rendering_aux_state
+                   .session_status ~running:true
+                     ~background_terminals:0
+                     ~foreground:
+                       (List.length
+                          (Codex_chatwidget.pending_activity_ids
+                             session.app.chat))
+                 in
                  let working =
                    if animations then
                      (* motion.rs animated_activity_indicator:
@@ -743,12 +825,12 @@ let paint session =
                        else "\xe2\x97\xa6"
                      in
                      Printf.sprintf
-                       "%s Working (%ds \xe2\x80\xa2 esc to interrupt)"
-                       glyph elapsed
+                       "%s %s (%ds \xe2\x80\xa2 esc to interrupt)"
+                       glyph working_label elapsed
                    else
                      Printf.sprintf
-                       "Working (%ds \xe2\x80\xa2 esc to interrupt)"
-                       elapsed
+                       "%s (%ds \xe2\x80\xa2 esc to interrupt)"
+                       working_label elapsed
                  in
                  let queued =
                    match session.queued_messages with

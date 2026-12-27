@@ -364,9 +364,9 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
              session.app <-
                { session.app with
                  chat =
-                   { chat with
-                     turn = Codex_chatwidget.Running;
-                     transcript =
+                   Codex_chatwidget.begin_turn
+                     { chat with
+                       transcript =
                        Codex_history_cell.commit chat.transcript
                          (Codex_history_cell.User
                             { message = prompt; image_count = 0 }) } };

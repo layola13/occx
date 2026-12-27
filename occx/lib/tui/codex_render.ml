@@ -502,29 +502,86 @@ let hint_styled_line ~width ?warning_label (app : Codex_app.t)
        @ [ span (String.make pad ' ') ]
        @ warning_label_spans label)
 
+(* Status-surface override (close round E): when the
+   user set inline /statusline items, the painted status
+   line projects exactly those items (status -> run-state
+   via the decision module); items whose value is
+   unavailable here are omitted, never invented.  No
+   override keeps the default model/cwd/thread line. *)
+let status_item_value ~model_label ~cwd_display
+    (app : Codex_app.t) item =
+  let chat = app.chat in
+  match item with
+  | "model" | "model-with-reasoning" -> model_label
+  | "current-dir" | "project-name" -> cwd_display
+  | "thread-name" -> (
+      match chat.thread_name with Some n -> n | None -> "")
+  | "thread-title" -> (
+      match (chat.thread_name, chat.thread_id) with
+      | Some n, _ -> n
+      | None, Some id -> id
+      | None, None -> "")
+  | "thread-id" -> (
+      match chat.thread_id with Some id -> id | None -> "")
+  | "run-state" ->
+      if chat.status_turn.running then "Working" else "Ready"
+  | "raw-output" -> if chat.raw_output_mode then "raw" else ""
+  | _ -> ""
+
+let status_override_parts ~model_label ~cwd_display
+    (app : Codex_app.t) =
+  match app.chat.status_surface.status_line with
+  | None -> None
+  | Some items ->
+      Some
+        (items
+         |> Codex_chatwidget_status_surface_state.project_items
+         |> List.map (status_item_value ~model_label ~cwd_display app)
+         |> List.filter (fun v -> v <> ""))
+
 let status_screen_line ~model_label ~cwd_display (app : Codex_app.t) =
   let parts =
-    List.filter
-      (fun s -> s <> "")
-      [ model_label; cwd_display;
-        (match app.chat.thread_name with Some n -> n | None -> "") ]
+    match status_override_parts ~model_label ~cwd_display app with
+    | Some parts -> parts
+    | None ->
+        List.filter
+          (fun s -> s <> "")
+          [ model_label; cwd_display;
+            (match app.chat.thread_name with
+             | Some n -> n
+             | None -> "") ]
   in
-  "  " ^ String.concat " \xc2\xb7 " parts
+  if parts = [] then ""
+  else "  " ^ String.concat " \xc2\xb7 " parts
 
 let status_styled_line ~model_label ~cwd_display (app : Codex_app.t)
     : styled_line =
   let sep = span " \xc2\xb7 " in
+  let use_colors = app.chat.status_surface.use_colors in
   let segments =
-    List.filter_map
-      (fun (text, style) ->
-        if text = "" then None else Some (span ~style text))
-      [ (model_label, status_model_style);
-        (cwd_display, status_path_style);
-        ( (match app.chat.thread_name with
-           | Some n -> n
-           | None -> ""),
-          default_style ) ]
+    match status_override_parts ~model_label ~cwd_display app with
+    | Some parts ->
+        List.map
+          (fun text ->
+            span
+              ~style:
+                (if use_colors then status_model_style
+                 else default_style)
+              text)
+          parts
+    | None ->
+        List.filter_map
+          (fun (text, style) ->
+            if text = "" then None else Some (span ~style text))
+          [ (model_label, status_model_style);
+            (cwd_display, status_path_style);
+            ( (match app.chat.thread_name with
+               | Some n -> n
+               | None -> ""),
+              default_style ) ]
   in
+  if segments = [] then pair_of_plain ""
+  else
   let rec join = function
     | [] -> []
     | [ s ] -> [ s ]
@@ -1274,8 +1331,13 @@ let bottom_block_lines ~width ~model_label ~cwd_display
           else []
         in
         let mention_lines = mention_panel_lines ~width chat.composer in
+        let activity_lines =
+          Codex_chatwidget.pending_activity_lines chat ~width
+        in
         let above =
           above_composer
+          @ (if activity_lines = [] then []
+             else activity_lines @ [ "" ])
           @ (if shortcut_lines = [] then []
              else shortcut_lines @ [ "" ])
           @ (if mention_lines <> [] then mention_lines @ [ "" ]
@@ -1384,8 +1446,15 @@ let bottom_styled_lines ~width ~model_label ~cwd_display
         let mention_styled =
           mention_styled_lines ~width chat.composer
         in
+        let activity_styled =
+          Codex_chatwidget.pending_activity_lines chat ~width
+          |> List.map (fun line ->
+                 pair_of_spans [ span ~style:dim_style line ])
+        in
         let above =
           style_override_lines above_composer
+          @ (if activity_styled = [] then []
+             else activity_styled @ [ pair_of_plain "" ])
           @ (if shortcut_styled = [] then []
              else shortcut_styled @ [ pair_of_plain "" ])
           @ (if mention_styled <> [] then

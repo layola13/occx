@@ -6025,4 +6025,131 @@ let () =
     (fun (name, ok) ->
       check ("bottom pane live dispatch " ^ name) ok)
     Codex_bottom_pane_live_dispatch_checks.all_pins;
+  (* close round E live wiring: status/streaming/activity
+     representative transitions through the real dispatch
+     (handle_input_result / on_agent_delta / activity API)
+     and paint (bottom_block_lines / frame_of_app) entries *)
+  let close_e_contains hay needle =
+    let n = String.length hay and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub hay i m = needle || go (i + 1))
+    in
+    m = 0 || go 0
+  in
+  let close_e_app chat =
+    { (Codex_app.create ~width:80 ~height:24) with chat }
+  in
+  let close_e_bottom chat =
+    let lines, _, _ =
+      Codex_render.bottom_block_lines ~width:80
+        ~model_label:"gpt-mock default" ~cwd_display:"~/work"
+        (close_e_app chat)
+    in
+    lines
+  in
+  let statusline_cmd =
+    Option.get (Codex_slash.of_string "statusline")
+  in
+  let w = Codex_chatwidget.create () in
+  let w, eff =
+    Codex_chatwidget.handle_input_result w
+      (Codex_composer.Command_with_args
+         (statusline_cmd, "model run-state --no-colors"))
+  in
+  check "close-e statusline inline dispatch redraws"
+    (eff = [ Codex_chatwidget.Redraw ]
+     && w.status_surface.status_line = Some [ "model"; "run-state" ]
+     && not w.status_surface.use_colors
+     && w.status_line_items = [ "model"; "run-state" ]);
+  check "close-e statusline override paints ready"
+    (List.mem "  gpt-mock default \xc2\xb7 Ready"
+       (close_e_bottom w));
+  let w, eff =
+    Codex_chatwidget.handle_input_result w
+      (Codex_composer.Command_with_args
+         (statusline_cmd, "--colors --no-colors"))
+  in
+  check "close-e statusline conflict fail-closed notice"
+    (eff = [ Codex_chatwidget.Redraw ]
+     && w.status_surface.status_line = Some [ "model"; "run-state" ]
+     && List.exists
+          (function
+            | Codex_history_cell.Notice { text } ->
+                close_e_contains text "only one of --colors"
+            | _ -> false)
+          w.transcript.committed);
+  let title_cmd = Option.get (Codex_slash.of_string "title") in
+  let w, _ =
+    Codex_chatwidget.handle_input_result w
+      (Codex_composer.Command_with_args (title_cmd, "project-name"))
+  in
+  check "close-e title inline dispatch"
+    (w.status_surface.title = Some [ "project-name" ]);
+  let w, eff =
+    Codex_chatwidget.handle_input_result w
+      (Codex_composer.Submitted "do it")
+  in
+  check "close-e submit arms status turn"
+    (eff = [ Codex_chatwidget.Start_turn "do it" ]
+     && w.status_turn.running && w.status_turn.sleep_inhibited);
+  check "close-e statusline override paints working"
+    (List.mem "  gpt-mock default \xc2\xb7 Working"
+       (close_e_bottom w));
+  let w = Codex_chatwidget.on_agent_delta w "```rust\nlet x = 1;\n" in
+  check "close-e streaming fence held"
+    (w.streaming_fence = Some ('`', 3, "rust"));
+  check "close-e streaming tail paints while fence held"
+    (List.exists
+       (fun line -> close_e_contains line "let x = 1;")
+       (Codex_render.frame_of_app ~width:80 (close_e_app w))
+         .streaming_lines);
+  check "close-e stream repaint due only running+elapsed"
+    (Codex_chatwidget.stream_repaint_due w ~elapsed:0.2
+       ~interval:0.1
+     && not
+          (Codex_chatwidget.stream_repaint_due w ~elapsed:0.05
+             ~interval:0.1));
+  let w = Codex_chatwidget.on_agent_delta w "```\n" in
+  check "close-e streaming fence released on close"
+    (w.streaming_fence = None);
+  let w =
+    Codex_chatwidget.on_activity_started w ~id:"call-1"
+      ~turn:"" ~label:"Ran tests"
+  in
+  let w =
+    Codex_chatwidget.on_activity_progress w ~id:"call-1"
+      ~message:"compiling"
+  in
+  let w =
+    Codex_chatwidget.on_activity_progress w ~id:"missing"
+      ~message:"bogus"
+  in
+  check "close-e activity pending paints progress"
+    (Codex_chatwidget.pending_activity_ids w = [ "call-1" ]
+     && List.mem "  Ran tests: compiling" (close_e_bottom w));
+  let w =
+    Codex_chatwidget.on_activity_completed w ~id:"call-1"
+      ~result:"ok"
+  in
+  check "close-e activity completion clears pending paint"
+    (Codex_chatwidget.pending_activity_ids w = []
+     && not (List.mem "  Ran tests: compiling" (close_e_bottom w)));
+  let w =
+    Codex_chatwidget.on_activity_started w ~id:"call-2"
+      ~turn:"" ~label:"Long tool"
+  in
+  let w, _ = Codex_chatwidget.request_interrupt w in
+  let w, _ = Codex_chatwidget.on_turn_interrupted w in
+  check "close-e interrupt finishes status+activity+fence"
+    (not w.status_turn.running && w.streaming_fence = None
+     && Codex_chatwidget.pending_activity_ids w = []
+     && List.exists
+          (fun r ->
+            r.Codex_chatwidget_activity_rendering_aux_state.result
+            = "Interrupted before this tool returned a result.")
+          w.activity_rows
+     && not
+          (Codex_chatwidget.stream_repaint_due w ~elapsed:1.0
+             ~interval:0.1));
+
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

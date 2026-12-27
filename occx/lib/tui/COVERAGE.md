@@ -13802,3 +13802,67 @@ Pin/live double count: 458 pins, live-wired 0, wiring
 debt 458 registered.  Registered 6,912/7,407, residual
 495.  Integration pin
 support_round_ten_integration_registry_pin in verdicts.
+
+### Close round E wiring debt: chatwidget status/streaming/activity live (2026-12-28)
+
+Base d4c11a43 (registered 7,024/7,407, residual 383,
+tui selftest 7,974).  Audit: the chatwidget status
+(codex_chatwidget_status_surface_state), streaming
+(codex_chatwidget_dot_ide_streaming_state +
+stream_tick_due) and activity
+(codex_chatwidget_activity_rendering_aux_state) decision
+modules were referenced only by their checks/selftest
+registry; live dispatch (codex_chatwidget /
+codex_interactive_session) and paint (codex_render /
+codex_session_state) did not delegate to them.
+Main-path clusters now live-wired (pin/live double
+count: existing pins unchanged, live clusters 3,
+representative live checks +13, selftest 7,987):
+(1) status: inline /title and /statusline arguments
+apply session-only via apply_inline in
+handle_input_result and queued-slash drain (conflict
+fail-closed with a notice cell, surface unchanged;
+bare command still opens the setup picker);
+status_line_items syncs; turn start/finish/interrupt
+delegate to turn_start/turn_finish (begin_turn also
+used by interactive queued-next and session-entry
+initial prompt); paint projects the override items in
+status_screen_line/status_styled_line (project_items,
+run-state Working/Ready, use_colors honoured,
+unavailable items omitted, --clear blanks the line);
+terminal title projects the /title override and
+approval Action Required via terminal_title, set on
+approval entry/exit in blocking prompts.
+(2) streaming: on_agent_delta tracks the unclosed
+fence via fence_detect/possible_closing_line in
+streaming_fence (tail text verbatim, cleared on close
+and turn finish); the interactive repaint tick gates
+on stream_repaint_due/stream_tick_due (stopped stream
+never repaints).
+(3) activity: on_activity_started/progress/completed/
+recovered delegate to mk_row/apply_progress/
+complete_row/recover_row (owning id/turn only);
+pending rows paint above the composer in both
+bottom_block_lines and bottom_styled_lines
+(truncate_status, plain projection identical);
+emit_exec/emit_patch/emit_mcp_tool_call register
+started+completed rows; turn finish interrupts
+still-pending rows; Working label delegates to
+session_status.
+Registered not-connected remainder (not fake-wired):
+the root turn runner supplies only completed tool
+results, so no live tool-start/progress supply exists
+yet -- pending activity paint is reachable through
+on_activity_started but not yet driven by a root
+event; monthly-limit ambiguity is not supplied to
+apply_inline (ambiguous_monthly:false, no live
+rate-limit snapshot in chatwidget); status items
+without a live value source (limits, tokens, branch,
+provider, etc.) are omitted from the override paint,
+not invented; all other functions in the three
+modules remain pin-only wiring debt.  Assertions not
+weakened; no new files; touched production files
+under 2,000 lines except pre-existing
+codex_interactive_session (2,172 -> 2,181) and the
+selftest.  dune build -j 2 selftest exe ok, selftest
+7,987 checks ok (TMPDIR inside worktree).  Not pushed.

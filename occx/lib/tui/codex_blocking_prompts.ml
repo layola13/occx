@@ -20,6 +20,7 @@ let request_approval session req =
   set_program_status session
     (Codex_terminal_title_status.Blocked
        Codex_terminal_title_status.Permission);
+  set_title session true;
   notify_user session "Approval requested";
   let rec loop () =
     paint session;
@@ -56,6 +57,7 @@ let request_approval session req =
        session.interrupt_requested <- true
    | _ -> ());
   set_program_status session Codex_terminal_title_status.Working;
+  set_title session true;
   paint session;
   decision
 

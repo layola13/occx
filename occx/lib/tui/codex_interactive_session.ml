@@ -145,6 +145,8 @@ let turn_context session =
             Codex_history_cell.Completed exit_code
           else Codex_history_cell.Failed exit_code
         in
+        register_completed_activity session ~label:command
+          ~result:(Printf.sprintf "exit %d" exit_code);
         (match Codex_exec_cell.parsed_label command with
          | Some (label, value) -> (
              let chat = session.app.chat in
@@ -175,11 +177,15 @@ let turn_context session =
         paint session);
     emit_patch =
       (fun ~summary ->
+        register_completed_activity session ~label:summary
+          ~result:"Edited file";
         commit_cell session
           (Codex_history_cell.Patch { summary });
         paint session);
     emit_mcp_tool_call =
       (fun ~server ~tool ~output ->
+        register_completed_activity session
+          ~label:(server ^ "." ^ tool) ~result:output;
         commit_cell session
           (Codex_history_cell.Mcp_tool_call
              { server; tool; output });
@@ -487,7 +493,10 @@ let rec run_turn session prompt =
       then (
         poll_input session;
         let now = Unix.gettimeofday () in
-        if now -. !last_paint > 0.1 then (
+        if
+          Codex_chatwidget.stream_repaint_due session.app.chat
+            ~elapsed:(now -. !last_paint) ~interval:0.1
+        then (
           last_paint := now;
           session.spinner_frame <- session.spinner_frame + 1;
           paint session));
@@ -561,9 +570,9 @@ let rec run_turn session prompt =
       session.app <-
         { session.app with
           chat =
-            { chat with
-              turn = Codex_chatwidget.Running;
-              transcript =
+            Codex_chatwidget.begin_turn
+              { chat with
+                transcript =
                 Codex_history_cell.commit chat.transcript
                   (Codex_history_cell.User
                      { message = next; image_count = 0 }) } };

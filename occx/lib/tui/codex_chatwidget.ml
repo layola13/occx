@@ -48,6 +48,16 @@ type t = {
   quit_armed : bool;
   esc_armed : bool;
   status_line_items : string list;
+  (* Live-wired decision state (close round E): the
+     status-surface override, status turn lifecycle,
+     tool-activity rows and streaming fence holdback
+     modules are delegated to from the real dispatch /
+     paint paths below, not only pinned in checks. *)
+  status_surface : Codex_chatwidget_status_surface_state.surface;
+  status_turn : Codex_chatwidget_status_surface_state.turn;
+  activity_rows :
+    Codex_chatwidget_activity_rendering_aux_state.row list;
+  streaming_fence : (char * int * string) option;
 }
 
 let create () =
@@ -68,9 +78,12 @@ let create () =
     quit_armed = false;
     esc_armed = false;
     status_line_items = Codex_status_items.default_ids;
+    status_surface =
+      Codex_chatwidget_status_surface_state.empty_surface;
+    status_turn = Codex_chatwidget_status_surface_state.turn_idle;
+    activity_rows = [];
+    streaming_fence = None;
   }
-
-let is_task_running t = t.turn = Running
 
 (* Effects the app layer must perform (Op/AppEvent upstream). *)
 type effect =
@@ -83,6 +96,144 @@ type effect =
   | Quit
   | Approval_decided of Codex_approval.request * Codex_approval.decision
   | Redraw
+
+(* Turn lifecycle delegation: starting a turn arms the
+   status-surface turn state and drops finished activity
+   rows from the previous turn (pending rows are kept:
+   they belong to a still-live call); finishing a turn
+   disarms it, interrupts any still-pending activity row
+   (finalize semantics: queued completions have already
+   landed via on_activity_completed, the remainder never
+   returned) and clears the streaming fence. *)
+let begin_turn t =
+  {
+    t with
+    turn = Running;
+    status_turn =
+      Codex_chatwidget_status_surface_state.turn_start t.status_turn;
+    activity_rows =
+      List.filter
+        (fun r ->
+          r.Codex_chatwidget_activity_rendering_aux_state.pending)
+        t.activity_rows;
+  }
+
+let finish_turn t =
+  {
+    t with
+    status_turn =
+      Codex_chatwidget_status_surface_state.turn_finish t.status_turn;
+    activity_rows =
+      Codex_chatwidget_activity_rendering_aux_state.interrupt_rows
+        t.activity_rows;
+    streaming_fence = None;
+  }
+
+(* Inline /title and /statusline arguments are applied
+   session-only through the status-surface decision
+   module; an ambiguous/conflicting command changes
+   nothing and surfaces its error as a notice cell
+   (fail-closed, never a silent picker fallback).  The
+   bare command still dispatches to the setup picker. *)
+let apply_status_surface_command t kind args =
+  let surface, result =
+    Codex_chatwidget_status_surface_state.apply_inline
+      ~ambiguous_monthly:false t.status_surface kind args
+  in
+  match result with
+  | Ok _ ->
+      let status_line_items =
+        match surface.status_line with
+        | Some items -> items
+        | None -> t.status_line_items
+      in
+      ({ t with status_surface = surface; status_line_items },
+       [ Redraw ])
+  | Error message ->
+      ( {
+          t with
+          transcript =
+            Codex_history_cell.commit t.transcript
+              (Codex_history_cell.Notice { text = message });
+        },
+        [ Redraw ] )
+
+let status_surface_kind (c : Codex_slash.command) =
+  match c.variant with
+  | "Title" -> Some `Title
+  | "Statusline" -> Some `Statusline
+  | _ -> None
+
+(* Tool-activity rows: progress/completion touch only the
+   owning call id (and owning turn for recovery); unknown
+   or finished ids change nothing.  Pending rows are
+   painted above the composer by Codex_render. *)
+let on_activity_started t ~id ~turn ~label =
+  {
+    t with
+    activity_rows =
+      t.activity_rows
+      @ [
+          Codex_chatwidget_activity_rendering_aux_state.mk_row ~id
+            ~turn ~label;
+        ];
+  }
+
+let on_activity_progress t ~id ~message =
+  {
+    t with
+    activity_rows =
+      Codex_chatwidget_activity_rendering_aux_state.apply_progress
+        t.activity_rows ~id ~message;
+  }
+
+let on_activity_completed t ~id ~result =
+  {
+    t with
+    activity_rows =
+      Codex_chatwidget_activity_rendering_aux_state.complete_row
+        t.activity_rows ~id ~result;
+  }
+
+let on_activity_recovered t ~id ~turn ~result =
+  {
+    t with
+    activity_rows =
+      Codex_chatwidget_activity_rendering_aux_state.recover_row
+        t.activity_rows ~id ~turn ~result;
+  }
+
+let pending_activity_ids t =
+  Codex_chatwidget_activity_rendering_aux_state.pending_ids
+    t.activity_rows
+
+(* One painted line per pending row: label plus its
+   latest progress, truncated to the pane width with an
+   ellipsis (never overflowing). *)
+let pending_activity_lines t ~width =
+  t.activity_rows
+  |> List.filter
+       (fun r ->
+         r.Codex_chatwidget_activity_rendering_aux_state.pending)
+  |> List.map (fun r ->
+         let open Codex_chatwidget_activity_rendering_aux_state in
+         let text =
+           if r.progress = "" then r.label
+           else r.label ^ ": " ^ r.progress
+         in
+         "  "
+         ^ truncate_status ~limit:(max 4 (width - 2)) text)
+
+(* Streaming repaint cadence: ticks are due only while a
+   turn is running (a stopped stream never repaints) and
+   the interval has elapsed. *)
+let stream_repaint_due t ~elapsed ~interval =
+  Codex_chatwidget_status_usage_model_activity_state
+  .stream_tick_due
+    ~stopped:(not (t.turn = Running))
+    ~elapsed ~interval
+
+let is_task_running t = t.turn = Running
 
 let sync_composer t =
   {
@@ -150,13 +301,14 @@ let handle_input_result t result =
         let q = { text; action = Codex_composer.Plain } in
         ({ t with input_queue = t.input_queue @ [ q ] }, [ Queue_message q ])
       else
-        ( {
-            t with
-            turn = Running;
-            transcript =
-              Codex_history_cell.commit t.transcript
-                (Codex_history_cell.User { message = text; image_count = 0 });
-          }
+        ( begin_turn
+            {
+              t with
+              transcript =
+                Codex_history_cell.commit t.transcript
+                  (Codex_history_cell.User
+                     { message = text; image_count = 0 });
+            }
           |> sync_composer,
           [ Start_turn text ] )
   | Codex_composer.Unknown_command name ->
@@ -175,29 +327,34 @@ let handle_input_result t result =
            [ Queue_message q ])
       | _ -> (t, [ Dispatch_slash (c, "") ]))
   | Codex_composer.Command_with_args (c, args) -> (
-      match (is_task_running t, c.Codex_slash.during_task) with
-      | true, Codex_slash.Disable -> (t, [ Redraw ])
-      | true, Codex_slash.Queue ->
-          let q =
-            {
-              text = "/" ^ c.command ^ " " ^ args;
-              action = Codex_composer.Parse_slash;
-            }
-          in
-          ({ t with input_queue = t.input_queue @ [ q ] },
-           [ Queue_message q ])
-      | _ -> (t, [ Dispatch_slash (c, args) ]))
+      match status_surface_kind c with
+      | Some kind when args <> "" ->
+          apply_status_surface_command t kind args
+      | _ -> (
+          match (is_task_running t, c.Codex_slash.during_task) with
+          | true, Codex_slash.Disable -> (t, [ Redraw ])
+          | true, Codex_slash.Queue ->
+              let q =
+                {
+                  text = "/" ^ c.command ^ " " ^ args;
+                  action = Codex_composer.Parse_slash;
+                }
+              in
+              ({ t with input_queue = t.input_queue @ [ q ] },
+               [ Queue_message q ])
+          | _ -> (t, [ Dispatch_slash (c, args) ])))
 
 (* Turn completion: finalize streaming cell, drain one queued
    message into the next turn. *)
 let on_turn_complete t =
   let t =
-    {
-      t with
-      turn = Idle;
-      transcript = Codex_history_cell.finalize_stream t.transcript;
-      reasoning_buffer = "";
-    }
+    finish_turn
+      {
+        t with
+        turn = Idle;
+        transcript = Codex_history_cell.finalize_stream t.transcript;
+        reasoning_buffer = "";
+      }
   in
   let rec drain t =
     match t.input_queue with
@@ -222,30 +379,56 @@ let on_turn_complete t =
             match Codex_slash.parse_input q.text with
             | Codex_slash.Bare c ->
                 (sync_composer t, [ Dispatch_slash (c, "") ])
-            | Codex_slash.With_args (c, args) ->
-                (sync_composer t, [ Dispatch_slash (c, args) ])
+            | Codex_slash.With_args (c, args) -> (
+                match status_surface_kind c with
+                | Some kind ->
+                    let t, effects =
+                      apply_status_surface_command t kind args
+                    in
+                    (sync_composer t, effects)
+                | None ->
+                    (sync_composer t, [ Dispatch_slash (c, args) ]))
             | Codex_slash.Unknown _ | Codex_slash.Not_a_command ->
                 (sync_composer t, [ Redraw ]))
         | Codex_composer.Plain | Codex_composer.Literal
         | Codex_composer.Persistent_command ->
-            ( {
-                t with
-                turn = Running;
-                transcript =
-                  Codex_history_cell.commit t.transcript
-                    (Codex_history_cell.User
-                       { message = q.text; image_count = 0 });
-              }
+            ( begin_turn
+                {
+                  t with
+                  transcript =
+                    Codex_history_cell.commit t.transcript
+                      (Codex_history_cell.User
+                         { message = q.text; image_count = 0 });
+                }
               |> sync_composer,
               [ Start_turn q.text ] ))
   in
   drain t
 
+(* Streaming fence holdback tracking: each delta
+   re-evaluates the tail; an unclosed fence with an info
+   string is held in streaming_fence, a possible closing
+   line releases it, and turn finish clears it.  The
+   tail text itself is preserved verbatim either way. *)
 let on_agent_delta t delta =
-  {
-    t with
-    transcript = Codex_history_cell.stream_delta t.transcript delta;
-  }
+  let transcript = Codex_history_cell.stream_delta t.transcript delta in
+  let streaming_fence =
+    match transcript.streaming with
+    | Some (Codex_history_cell.Agent_streaming_tail { text }) -> (
+        match t.streaming_fence with
+        | Some (marker, marker_len, _)
+          when List.exists
+                 (fun line ->
+                   Codex_chatwidget_dot_ide_streaming_state
+                   .possible_closing_line line ~marker ~marker_len)
+                 (String.split_on_char '\n' delta) ->
+            None
+        | _ ->
+            Codex_chatwidget_dot_ide_streaming_state.fence_detect
+              text)
+    | _ -> None
+  in
+  { t with transcript; streaming_fence }
 
 let on_reasoning_delta t delta =
   { t with reasoning_buffer = t.reasoning_buffer ^ delta }
@@ -260,15 +443,16 @@ let request_interrupt t =
 
 let on_turn_interrupted t =
   let t =
-    {
-      t with
-      turn = Idle;
-      transcript =
-        Codex_history_cell.commit
-          (Codex_history_cell.discard_stream t.transcript)
-          (Codex_history_cell.Interruption_notice None);
-      reasoning_buffer = "";
-    }
+    finish_turn
+      {
+        t with
+        turn = Idle;
+        transcript =
+          Codex_history_cell.commit
+            (Codex_history_cell.discard_stream t.transcript)
+            (Codex_history_cell.Interruption_notice None);
+        reasoning_buffer = "";
+      }
   in
   (sync_composer t, [])
 
