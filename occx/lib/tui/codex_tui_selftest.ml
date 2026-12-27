@@ -5911,4 +5911,13 @@ let () =
   check "unit test verdicts keymap terminal startup remainder registry"
     Codex_unit_test_verdicts
     .keymap_terminal_startup_remainder_registry_pin;
+  check "unit widgets analytics ui tree misc census registry"
+    Codex_unit_test_widgets_analytics_ui_tree_misc_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit widgets analytics ui tree misc " ^ name) ok)
+    Codex_unit_test_widgets_analytics_ui_tree_misc_checks.all_pins;
+  check "unit test verdicts widgets analytics ui tree misc registry"
+    Codex_unit_test_verdicts
+    .widgets_analytics_ui_tree_misc_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

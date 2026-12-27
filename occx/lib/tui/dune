@@ -848,7 +848,10 @@
   codex_unit_test_keymap_terminal_startup_remainder_checks
   codex_app_remainder_state
   codex_unit_test_app_remainder_census
-  codex_unit_test_app_remainder_checks))
+  codex_unit_test_app_remainder_checks
+  codex_widgets_analytics_ui_tree_misc_state
+  codex_unit_test_widgets_analytics_ui_tree_misc_census
+  codex_unit_test_widgets_analytics_ui_tree_misc_checks))
 
 (executable
  (name codex_tui_selftest)

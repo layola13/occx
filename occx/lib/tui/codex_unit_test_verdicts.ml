@@ -6330,3 +6330,40 @@ let keymap_terminal_startup_remainder_registry_pin =
   && registered_total_after_keymap_terminal_startup_remainder
      = 6_539
   && residual_after_keymap_terminal_startup_remainder = 868
+
+(* Unit-test surface tui support round 10 line E
+   (2026-12-28): widgets/analytics/ui-tree/top-level
+   misc remainder, 85 gross = 84 net new + 1 C blocked
+   on the round-9 base (registered 6,454, residual
+   953).  Lion: A 22, B 40, D 22 snapshot frozen,
+   C 1 blocked (ignored react-input export, skip
+   counted visible).  Dual caliber: A+B 62 versus
+   D 22.  Pin/live: 84 pins, live-wired 0, wiring
+   debt 84.  Standalone registered 6,538, residual
+   869; parallel round-10 lines must not sum
+   standalone figures. *)
+let widgets_analytics_ui_tree_misc_net_new = 84
+let widgets_analytics_ui_tree_misc_semantic_pins = 22 + 40
+let widgets_analytics_ui_tree_misc_snapshot_frozen = 22
+let widgets_analytics_ui_tree_misc_blocked = 1
+let widgets_analytics_ui_tree_misc_live_wired = 0
+let widgets_analytics_ui_tree_misc_wiring_debt =
+  widgets_analytics_ui_tree_misc_net_new
+let registered_total_after_widgets_analytics_ui_tree_misc =
+  registered_total_after_support_round_nine
+  + widgets_analytics_ui_tree_misc_net_new
+let residual_after_widgets_analytics_ui_tree_misc =
+  upstream_denominator
+  - registered_total_after_widgets_analytics_ui_tree_misc
+let widgets_analytics_ui_tree_misc_registry_pin =
+  widgets_analytics_ui_tree_misc_net_new = 84
+  && widgets_analytics_ui_tree_misc_semantic_pins = 62
+  && widgets_analytics_ui_tree_misc_snapshot_frozen = 22
+  && widgets_analytics_ui_tree_misc_semantic_pins
+     + widgets_analytics_ui_tree_misc_snapshot_frozen
+     = widgets_analytics_ui_tree_misc_net_new
+  && widgets_analytics_ui_tree_misc_blocked = 1
+  && widgets_analytics_ui_tree_misc_live_wired = 0
+  && widgets_analytics_ui_tree_misc_wiring_debt = 84
+  && registered_total_after_widgets_analytics_ui_tree_misc = 6_538
+  && residual_after_widgets_analytics_ui_tree_misc = 869

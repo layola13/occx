@@ -13580,3 +13580,65 @@ not edited (another line's file), wiring debt
 registered.  Assertions not weakened.  ococ overlap
 registered only; no replacement.  Only occx/lib/tui/
 files changed; not pushed.
+
+### Unit-test surface tui support round 10 line E (2026-12-28)
+
+Widgets/analytics/ui-tree/top-level misc remainder
+cluster on the round-9 integrated base (registered
+6,454, residual 953 of 7,407): analytics
+account_layout 14 + dashboard 3 + mouse 3 + plot 14,
+pager_overlay 4 + scrolling 2, ui_tree generated 1 +
+allocate 1 + output 4 + prepare 1 + text 2 +
+visual_fixture 15, status helpers 7, notifications 3,
+motion 2, goal_display 2, top-level misc
+activation/auto-review/security/queue/updates/
+prompt/windows-sandbox 7 = 85 gross, all net new,
+checked name by name against every prior census,
+checks module, the verdicts registry, this file and
+DIFFERENTIAL_SCAN_VERDICTS.md (four names appear only
+in occurrence harness-name pins, not unit
+registration).  Lion four-way: A pure semantic 22,
+B mock IO 40 (server/fs/terminal/fixture harness),
+D snapshot golden 22 (chart/dashboard/pager/fixture
+snapshots; format frozen, state/wording pinned,
+never auto-accepted), C platform blocked 1 (ignored
+react-input export, skip counted visible, never
+fake-green).  Dual caliber, never mixed: A+B
+semantic pins 62 versus D snapshot entries 22;
+62 + 22 = 84 executable pins, +1 blocked = 85 gross.
+Pin/live double count: 84 executable pins, live-wired
+0, wiring debt 84 (live loops do not yet delegate to
+codex_widgets_analytics_ui_tree_misc_state).
+Registered 6,454 -> 6,538, residual 953 -> 869
+standalone; parallel round-10 lines must not sum
+standalone figures.
+
+Executable pins: 84 in
+codex_unit_test_widgets_analytics_ui_tree_misc_checks
+over new production state
+codex_widgets_analytics_ui_tree_misc_state.
+Fail-open first: unknown/unsupported/education plans
+hide top chats and billing reports and skip loading,
+pending/error accounts start no reports, clipped or
+obsolete-frame mouse targets and stale refresh
+targets act on nothing, wheel scrolls only the
+painted body within bounds, unsafe security-setup
+URLs (http, lookalike host, userinfo, nonstandard
+port, javascript:) and terminal controls in titles
+are rejected, unknown windows-sandbox policy allows
+nothing and empty allowed list disables setup,
+unclosed OSC 8 hyperlinks and cell geometry spilling
+past the row are rejected instead of painted,
+oversized retained runs are rejected even when paint
+hides them, fixture regeneration requires explicit
+opt-in and invalid settings are rejected, activation
+guard suppresses until release with bounded legacy
+presses.  Assertions not weakened.  ococ overlap
+registered only; no replacement.  Only occx/lib/tui/
+files changed; not pushed.
+selftest: 84 pins + census ok standalone (ocamlc
+runner); dune build -j 2 of the full selftest exe ok
+in a separate build dir, full run blocked only by a
+parallel round-10 D pin failure
+(indent_consumes_width_leaving_one_char_space),
+not this line.
