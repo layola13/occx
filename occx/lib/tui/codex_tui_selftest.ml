@@ -5514,4 +5514,13 @@ let () =
   check "unit test verdicts support round two integration registry"
     Codex_unit_test_verdicts
     .support_round_two_integration_registry_pin;
+  check "unit widgets markdown text census registry"
+    Codex_unit_test_widgets_markdown_text_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit widgets markdown text " ^ name) ok)
+    Codex_unit_test_widgets_markdown_text_checks.all_pins;
+  check "unit test verdicts widgets markdown text registry"
+    Codex_unit_test_verdicts
+    .widgets_markdown_text_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

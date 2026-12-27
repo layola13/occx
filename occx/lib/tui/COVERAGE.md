@@ -11372,3 +11372,63 @@ Central verification: dune build -j 2 (separate build
 dir, TMPDIR in workspace) of occx/bin/main.exe plus
 tui/provider/appserver selftests; counts in the
 integration commit message.  Not pushed.
+
+### Unit-test surface tui support round 3 E widgets/markdown/text (2026-12-27)
+
+Sandbox line supporting tui. Census chunk
+codex_unit_test_widgets_markdown_text_census:
+markdown 18 + markdown_stream 24 +
+status_indicator_widget 12 + effects 2 + timer 2 +
+transcript_view/text_tests 23 + text_tabs_tests 5
+= 86 of 7,407, checked name by name against every
+prior codex_unit_test_*census*.ml, the verdicts
+registry and this file first; none was already
+registered, so gross = net new = 86 (earlier
+scenario transcriptions in checks modules were
+never census-registered and do not count). Lion
+four-way: pure semantic A 63, mock IO B 9, snapshot
+golden D 14, platform blocked C 0. Dual caliber:
+A+B semantic pins 72 and D snapshot entries 14
+reported separately, never mixed; snapshot entries
+pinned on state/wording only, golden format frozen,
+not fake-cleared. Census alone does not reduce the
+residual.
+
+Executable semantic pins this round: 86 in
+codex_unit_test_widgets_markdown_text_checks against
+new production state machine
+codex_widgets_markdown_text_state, reusing the
+verified markdown fence-unwrap surface, fail-open
+first: directive-only blockquotes yield no copy
+target, non-markdown and non-table fences are never
+unwrapped, the stream collector never commits an
+incomplete line and streamed output equals the full
+render without duplication, file link targets are
+interactive only inside the workspace/document view,
+bidi paint never reorders shell command boundaries,
+padding and synthetic gutters are never selectable
+source text, and a partial stream fragment never
+copies unseen source. Registered executable
+3,117 -> 3,203 (mapped 86, blocked 0), residual
+4,290 -> 4,204; no cross-track sums.
+
+Pin-freeze failures root-fixed in production,
+assertions not weakened: table column pitch
+(max 7, widest cell + 4), ordered-list renumbering
+per indent level (deep nested marker stays 1),
+trailing blank suppression in the renderer, forced
+details ellipsis when lines are dropped, visible
+plaintext trailing-space trim, and link hits on a
+grapheme crossing the link boundary. Registered
+unwired gap: the new decision surfaces are not yet
+called from the live TUI paint path; pins cover the
+decision surfaces, not end-to-end PTY frames.
+Journey criteria: empty/error states via empty
+collector, empty logical lines, empty fence and
+partial-line finalize pins; overlay gate via hook
+status reflow and compact interrupt hint pins. ococ
+overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+selftest 3832 checks ok (3744 baseline + 86 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir).

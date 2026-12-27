@@ -3260,3 +3260,80 @@ let support_round_two_integration_registry_pin =
   && support_round_two_net_registered = 512
   && registered_total_after_support_round_two = 3_117
   && residual_after_support_round_two = 4_290
+
+(* ---- tui support round 3 E-line: widgets/markdown/
+   text (2026-12-27) ----
+   Census chunk = markdown 18 + markdown_stream 24 +
+   status_indicator_widget 12 + effects 2 + timer 2 +
+   transcript text 23 + text_tabs 5 = 86 gross,
+   classified in
+   codex_unit_test_widgets_markdown_text_census:
+   pure semantic 63, mock IO 9, snapshot golden 14,
+   platform blocked 0.  Checked by name against every
+   prior census, verdicts and COVERAGE: none of the
+   86 was registered before.  Dual caliber: A+B
+   semantic pins 72 and D snapshot entries 14
+   reported separately, never mixed; golden format
+   frozen, state/wording pinned.  Census alone does
+   not reduce the residual.  Executable pins: 86 in
+   codex_unit_test_widgets_markdown_text_checks,
+   fail-open first: directive-only quotes yield no
+   copy target, non-markdown/non-table fences never
+   unwrap, incomplete stream lines never commit, file
+   targets interactive only in the workspace, bidi
+   paint never reorders shell boundaries, padding and
+   gutters are not source text, partial fragments
+   never copy unseen source.  Registered executable
+   3,117 -> 3,203 (gross 86, blocked 0, net new 86),
+   residual 4,290 -> 4,204; no cross-track sums.
+   New production state machine
+   codex_widgets_markdown_text_state, reusing the
+   markdown fence surface.  Pin-freeze failures
+   root-fixed in production, assertions not weakened:
+   table column pitch, ordered renumbering per indent
+   level, trailing blank suppression, forced details
+   ellipsis, visible-plaintext trailing space, link
+   hit on a grapheme crossing the link boundary.
+   Registered unwired gap: the new decision surfaces
+   are not yet called from the live TUI paint path.
+   ococ overlap registered only. *)
+
+let widgets_markdown_text_clusters =
+  [ { upstream_file = "src/markdown.rs";
+      upstream_tests = 18; verdict = Consistent;
+      occx_check = "unit widgets markdown text";
+      note = "copy targets; fence unwrap fail closed" };
+    { upstream_file = "src/markdown_stream.rs";
+      upstream_tests = 24; verdict = Consistent;
+      occx_check = "unit widgets markdown text";
+      note = "newline-gated commit; streamed equals full" };
+    { upstream_file = "src/status_indicator_widget.rs + effects/timer";
+      upstream_tests = 16; verdict = Consistent;
+      occx_check = "unit widgets markdown text";
+      note = "timer/shimmer/hook reflow; details ellipsis" };
+    { upstream_file = "src/transcript_view/text_tests.rs + text_tabs_tests.rs";
+      upstream_tests = 28; verdict = Consistent;
+      occx_check = "unit widgets markdown text";
+      note = "source-backed copy; tabs; rtl boundaries" } ]
+
+let widgets_markdown_text_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    widgets_markdown_text_clusters
+
+let widgets_markdown_text_blocked_tests = 0
+
+let registered_total_after_widgets_markdown_text =
+  registered_total_after_support_round_two
+  + widgets_markdown_text_mapped_tests
+  - widgets_markdown_text_blocked_tests
+
+let residual_after_widgets_markdown_text =
+  upstream_denominator
+  - registered_total_after_widgets_markdown_text
+
+let widgets_markdown_text_registry_pin =
+  widgets_markdown_text_mapped_tests = 86
+  && List.length widgets_markdown_text_clusters = 4
+  && widgets_markdown_text_blocked_tests = 0
+  && registered_total_after_widgets_markdown_text = 3_203
+  && residual_after_widgets_markdown_text = 4_204

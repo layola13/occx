@@ -723,7 +723,10 @@
   codex_unit_test_top_level_misc_checks
   codex_terminal_theme_statusline_render_state
   codex_unit_test_terminal_theme_statusline_census
-  codex_unit_test_terminal_theme_statusline_checks))
+  codex_unit_test_terminal_theme_statusline_checks
+  codex_widgets_markdown_text_state
+  codex_unit_test_widgets_markdown_text_census
+  codex_unit_test_widgets_markdown_text_checks))
 
 (executable
  (name codex_tui_selftest)
