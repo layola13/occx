@@ -13204,3 +13204,61 @@ froze 1 type error in collab name resolution, root-fixed
 in production state.  ococ overlap registered only; no
 replacement.  Only occx/lib/tui/ files changed; not
 pushed.
+
+### Unit-test surface tui support round 9 line E (2026-12-27)
+
+Widgets/top-level misc remainder cluster
+(clipboard/theme/terminal/statusline/analytics/
+sidebar class) on the round-8 integrated base
+(registered 5,945, residual 1,462 of 7,407):
+analytics activity_chart 8 + chat_panel 7 + client
+17 + navigation 9 + clipboard routing 11 + worker
+12 + wsl 2 + paste text 2 + paste macos 2 + paste
+windows 1 + paste wsl_image 2 + sidebar linux 3 +
+macos 3 + windows 4 + terminal_stderr 2 = 85 gross,
+all net new, checked name by name against every
+prior census, checks module, the verdicts registry
+and this file (two names appear only in occurrence
+harness-name pins, not unit registration).  Lion
+four-way: A pure semantic 11, B mock IO 64
+(server/fs/process/pane/async harness), D snapshot
+golden 9 (chart/panel/wording snapshots; format
+frozen, state/wording pinned, never auto-accepted),
+C platform blocked 1 (ignored X11 native-copy test,
+skip counted visible, never fake-green).  Dual
+caliber, never mixed: A+B semantic pins 75 versus
+D snapshot entries 9; 75 + 9 = 84 executable pins,
++1 blocked = 85 gross.  Pin/live dual count: 84
+executable pins, live-wired 0, wiring debt balance
+84 (live loops do not yet delegate to
+codex_widgets_clipboard_analytics_sidebar_state).
+Registered 5,945 -> 6,029, residual 1,462 -> 1,378
+standalone; parallel round-9 lines must not sum
+standalone figures.
+
+Executable pins: 84 in
+codex_unit_test_widgets_clipboard_analytics_sidebar_checks
+over new production state
+codex_widgets_clipboard_analytics_sidebar_state.
+Fail-open first: account/user changes reject
+analytics before requests and mid-response (incl.
+plan history, every status), unknown plans expose
+no credit breakdowns and make no request, invalid
+ranges fail without requesting, expired clipboard
+work is never copied/pasted and late completions
+discard, empty copy touches no clipboard,
+unavailable chat titles never render or open
+details, guarded sidebar files refuse
+renamed/replaced/symlink-aliased replacements and
+executable transcript files refuse open, stderr
+suppresses only while the terminal is owned and
+already-redirected stderr is preserved.  Real
+deviation caught and fixed in production code:
+bar-level ratio overflowed at saturated extreme
+totals (value * 4 wrap), now ratio-based.
+Assertions not weakened.  ococ overlap registered
+only; no replacement.  Only occx/lib/tui/ files
+changed; not pushed.
+selftest 6728 checks ok (6642 baseline + 84 pins +
+census + verdicts registry; dune build -j 2,
+separate build dir, TMPDIR isolated).

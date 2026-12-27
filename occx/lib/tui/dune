@@ -827,7 +827,10 @@
   codex_unit_test_top_startup_session_misc_checks
   codex_resume_startup_agents_remainder_state
   codex_unit_test_resume_startup_agents_remainder_census
-  codex_unit_test_resume_startup_agents_remainder_checks))
+  codex_unit_test_resume_startup_agents_remainder_checks
+  codex_widgets_clipboard_analytics_sidebar_state
+  codex_unit_test_widgets_clipboard_analytics_sidebar_census
+  codex_unit_test_widgets_clipboard_analytics_sidebar_checks))
 
 (executable
  (name codex_tui_selftest)

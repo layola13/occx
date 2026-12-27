@@ -5764,3 +5764,74 @@ let resume_startup_agents_remainder_registry_pin =
   && registered_total_after_resume_startup_agents_remainder
      = 6_031
   && residual_after_resume_startup_agents_remainder = 1_376
+
+(* ---- tui support round 9 line E: widgets/top misc
+   clipboard/analytics/sidebar remainder
+   (2026-12-27) ----
+   Gross 85, net new 84 executable pins + 1 platform
+   blocked (ignored X11 native copy, skip visible).
+   Lion four-way: A pure semantic 11, B mock IO 64,
+   D snapshot golden 9 (format frozen, state/wording
+   pinned, never auto-accepted), C platform blocked 1.
+   Dual caliber, never mixed: A+B = 75 versus D = 9.
+   Pin/live double count: 84 executable pins,
+   live-wired 0 (registered unwired gap: live loops do
+   not yet delegate to
+   codex_widgets_clipboard_analytics_sidebar_state;
+   wiring debt balance 84).  Standalone registered
+   6,029, residual 1,378; parallel round-9 lines must
+   not sum standalone figures. *)
+let widgets_clipboard_analytics_sidebar_clusters =
+  [ { upstream_file =
+        "src/analytics/activity_chart/chat_panel/client/navigation tests";
+      upstream_tests = 41; verdict = Consistent;
+      occx_check = "unit widgets clipboard analytics sidebar";
+      note = "account change rejects pre/post response" };
+    { upstream_file =
+        "src/clipboard_copy routing/worker/wsl tests";
+      upstream_tests = 25; verdict = Consistent;
+      occx_check = "unit widgets clipboard analytics sidebar";
+      note = "expired work never copied; 1 X11 blocked" };
+    { upstream_file =
+        "src/clipboard_paste text/macos/windows/wsl_image tests";
+      upstream_tests = 7; verdict = Consistent;
+      occx_check = "unit widgets clipboard analytics sidebar";
+      note = "first image item wins; limits reject" };
+    { upstream_file =
+        "src/sidebar_file linux/macos/windows + terminal_stderr tests";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit widgets clipboard analytics sidebar";
+      note = "changed files refuse; stderr owned-only" } ]
+
+let widgets_clipboard_analytics_sidebar_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    widgets_clipboard_analytics_sidebar_clusters
+
+let widgets_clipboard_analytics_sidebar_blocked_tests = 1
+let widgets_clipboard_analytics_sidebar_semantic_pins = 11 + 64
+let widgets_clipboard_analytics_sidebar_snapshot_frozen = 9
+let widgets_clipboard_analytics_sidebar_live_wired = 0
+
+let registered_total_after_widgets_clipboard_analytics_sidebar =
+  registered_total_after_support_round_eight
+  + widgets_clipboard_analytics_sidebar_mapped_tests
+  - widgets_clipboard_analytics_sidebar_blocked_tests
+
+let residual_after_widgets_clipboard_analytics_sidebar =
+  upstream_denominator
+  - registered_total_after_widgets_clipboard_analytics_sidebar
+
+let widgets_clipboard_analytics_sidebar_registry_pin =
+  widgets_clipboard_analytics_sidebar_mapped_tests = 85
+  && List.length widgets_clipboard_analytics_sidebar_clusters = 4
+  && widgets_clipboard_analytics_sidebar_blocked_tests = 1
+  && widgets_clipboard_analytics_sidebar_semantic_pins = 75
+  && widgets_clipboard_analytics_sidebar_snapshot_frozen = 9
+  && widgets_clipboard_analytics_sidebar_semantic_pins
+     + widgets_clipboard_analytics_sidebar_snapshot_frozen
+     + widgets_clipboard_analytics_sidebar_blocked_tests
+     = widgets_clipboard_analytics_sidebar_mapped_tests
+  && widgets_clipboard_analytics_sidebar_live_wired = 0
+  && registered_total_after_widgets_clipboard_analytics_sidebar
+     = 6_029
+  && residual_after_widgets_clipboard_analytics_sidebar = 1_378
