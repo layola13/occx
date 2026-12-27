@@ -5685,4 +5685,15 @@ let () =
     Codex_unit_test_terminal_event_frame_checks.all_pins;
   check "unit test verdicts terminal event frame registry"
     Codex_unit_test_verdicts.terminal_event_frame_registry_pin;
+  check "unit transcript input selection copy census registry"
+    Codex_unit_test_transcript_input_selection_copy_census
+    .census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit transcript input selection copy " ^ name) ok)
+    Codex_unit_test_transcript_input_selection_copy_checks
+    .all_pins;
+  check "unit test verdicts transcript input selection copy registry"
+    Codex_unit_test_verdicts
+    .transcript_input_selection_copy_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

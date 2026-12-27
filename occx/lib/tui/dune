@@ -782,7 +782,10 @@
   codex_unit_test_terminal_event_frame_checks
   codex_streaming_text_adjacent_state
   codex_unit_test_streaming_text_adjacent_census
-  codex_unit_test_streaming_text_adjacent_checks))
+  codex_unit_test_streaming_text_adjacent_checks
+  codex_transcript_input_selection_copy_state
+  codex_unit_test_transcript_input_selection_copy_census
+  codex_unit_test_transcript_input_selection_copy_checks))
 
 (executable
  (name codex_tui_selftest)

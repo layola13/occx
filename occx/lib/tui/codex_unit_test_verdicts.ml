@@ -4586,3 +4586,76 @@ let terminal_event_frame_registry_pin =
   && terminal_event_frame_blocked_tests = 0
   && registered_total_after_terminal_event_frame = 4_487
   && residual_after_terminal_event_frame = 2_920
+(* ---- tui support round 6 line B (2026-12-27) ----
+   Transcript-view input/selection/copy cluster on the
+   round-5 integrated base 4,400: input 24, selection
+   16, copy_mode 21, follow_control 10, copy_on_select
+   4, right_click_copy 2, mutations 12 = 89 gross/net,
+   blocked 0.  Dual caliber, never mixed: A+B semantic
+   61 (A 53 + B 8) versus D snapshot frozen 28.
+   Pin/live dual count: 89 pins, live delegation 0
+   (registered unwired gap).  Registered 4,489,
+   residual 2,918 of 7,407 standalone; parallel
+   round-6 lines must not sum standalone figures.
+   Fail-open first: dragged/scrolled/selection-mouse
+   gestures never open links, unconfirmed/changed
+   copies never clear selections, empty selections
+   never copy, hidden follow control never consumes
+   clicks, installers/archives never become terminal
+   file links, regrouping/hydration never fabricate
+   unseen activity.  New production state
+   codex_transcript_input_selection_copy_state.
+   ococ overlap registered only. *)
+
+let transcript_input_selection_copy_clusters =
+  [ { upstream_file = "src/transcript_view/input_tests.rs";
+      upstream_tests = 24; verdict = Consistent;
+      occx_check = "unit transcript input selection copy";
+      note = "fractional scroll; drag/scroll never opens link" };
+    { upstream_file = "src/transcript_view/selection_tests.rs";
+      upstream_tests = 16; verdict = Consistent;
+      occx_check = "unit transcript input selection copy";
+      note = "confirmed-only clear; grapheme keyboard; RTL logical" };
+    { upstream_file = "src/transcript_view/copy_mode_tests.rs";
+      upstream_tests = 21; verdict = Consistent;
+      occx_check = "unit transcript input selection copy";
+      note = "source payload verbatim; guard released all exits" };
+    { upstream_file = "src/transcript_view/follow_control_tests.rs";
+      upstream_tests = 10; verdict = Consistent;
+      occx_check = "unit transcript input selection copy";
+      note = "tail-visible hides control; deliberate pause kept" };
+    { upstream_file = "src/transcript_view/copy_on_select_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit transcript input selection copy";
+      note = "release+confirmed; primary not published" };
+    { upstream_file = "src/transcript_view/right_click_copy_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit transcript input selection copy";
+      note = "nonempty+inside required; retained until confirmed" };
+    { upstream_file = "src/transcript_view/mutations_tests.rs";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit transcript input selection copy";
+      note = "hold only inside replaced group; no fake activity" } ]
+
+let transcript_input_selection_copy_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    transcript_input_selection_copy_clusters
+
+let transcript_input_selection_copy_blocked_tests = 0
+
+let registered_total_after_transcript_input_selection_copy =
+  registered_total_after_support_round_five
+  + transcript_input_selection_copy_mapped_tests
+  - transcript_input_selection_copy_blocked_tests
+
+let residual_after_transcript_input_selection_copy =
+  upstream_denominator
+  - registered_total_after_transcript_input_selection_copy
+
+let transcript_input_selection_copy_registry_pin =
+  transcript_input_selection_copy_mapped_tests = 89
+  && List.length transcript_input_selection_copy_clusters = 7
+  && transcript_input_selection_copy_blocked_tests = 0
+  && registered_total_after_transcript_input_selection_copy
+     = 4_489
+  && residual_after_transcript_input_selection_copy = 2_918

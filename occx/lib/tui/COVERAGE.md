@@ -12369,3 +12369,63 @@ froze failures in table-tail gating, pipe-prose
 release, wrapped remainder, stable prefix, followup
 quote boundaries and link destination balance,
 root-fixed in production, assertions not weakened).
+
+### Unit-test surface tui support round 6 line B transcript input/selection/copy (2026-12-27)
+
+Input-adjacent unclaimed cluster after bottom_pane was
+cleared in round 5 B, on the round-5 integrated base
+(registered 4,400, residual 3,007 of 7,407):
+transcript_view input 24 + selection 16 + copy_mode 21
++ follow_control 10 + copy_on_select 4 +
+right_click_copy 2 + mutations 12 = 89 gross, all net
+new, checked by name against every prior census and
+the verdicts registry (names only in scenario
+transcription, never census-registered), blocked 0.
+Lion four-way: A pure semantic 53, B mock IO 8
+(clipboard delivery / input guard), D snapshot golden
+28, C platform blocked 0 whole tests (cfg(unix) mux
+arm inside terminal_file_links runs on Linux).
+Dual caliber, never mixed: A+B semantic pins 61 versus
+D snapshot entries 28 (golden frozen, state/wording
+pinned, never auto-accepted); 61 + 28 = 89.
+Pin/live dual count: executable pins 89, live-loop
+delegation 0 (registered unwired gap: live transcript
+loop does not yet delegate to the new state module;
+pins cover decision surfaces, not PTY frames).
+Standalone registered 4,489, residual 2,918;
+parallel round-6 lines must not sum standalone figures.
+
+Executable pins: 89 in
+codex_unit_test_transcript_input_selection_copy_checks
+over new production state
+codex_transcript_input_selection_copy_state
+(fractional scroll accumulator, unit selection text,
+link activation, document destinations, copy delivery,
+follow control, page-join/mutation holds).  Fail-open
+first: dragged/scrolled/released-elsewhere and
+selection-mouse gestures never open links, modified
+clicks open immediately, a selection clears only after
+confirmed delivery of that same selection and a pending
+copy finishes only the original, empty selections never
+copy or reach the composer, copy-on-select waits for
+release and never publishes primary, right-click
+requires nonempty selection inside the transcript,
+hidden follow control never consumes clicks, deliberate
+pause survives empty click and height changes,
+installers/archives never become terminal file links
+while html/source/extensionless/pdf resolve without
+reading files, copy payload is always original source
+(mermaid, raw markdown, CRLF, disabled fenced table),
+regrouping/hydration never fabricate unseen activity
+and page joins hold only readers inside the replaced
+group.  Assertions not weakened.  Journey criteria:
+empty/error states via empty viewport, empty selection,
+empty copy and empty drag pins; overlay gate via
+selection-mouse, select-mode Enter and hidden-control
+pins.  ococ overlap registered only; no replacement.
+Only occx/lib/tui/ files changed; not pushed.
+selftest 5149 checks ok (5058 baseline + 89 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir, isolated worktree; first pin run froze one
+failure, decimal scroll float drift, root-fixed with
+milli-row accumulation, assertion not weakened).
