@@ -5605,4 +5605,11 @@ let () =
   check "unit test verdicts history transcript adjacent registry"
     Codex_unit_test_verdicts
     .history_transcript_adjacent_registry_pin;
+  check "unit app tail replay census registry"
+    Codex_unit_test_app_tail_replay_census.census_pin;
+  List.iter
+    (fun (name, ok) -> check ("unit app tail replay " ^ name) ok)
+    Codex_unit_test_app_tail_replay_checks.all_pins;
+  check "unit test verdicts app tail replay registry"
+    Codex_unit_test_verdicts.app_tail_replay_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

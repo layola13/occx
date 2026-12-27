@@ -3969,3 +3969,65 @@ let support_round_four_integration_registry_pin =
      = support_round_four_gross_mapped
   && registered_total_after_support_round_four = 3_972
   && residual_after_support_round_four = 3_435
+
+(* ---- tui support round 5 line A (2026-12-27):
+   app/tests.rs tail 70 (lines 8349-13385) +
+   app/tests/buffered_replay.rs 14 +
+   app/tests/new_session_tests.rs first unclaimed 1
+   = 85 gross, 0 blocked, net new 85, checked by name
+   against every prior census and this registry.
+   Dual caliber: A+B semantic 66 (A 25 + B 41) versus
+   D snapshot 19, never mixed; C 0.  Standalone from
+   the round-4 integrated base 3,972: registered
+   4,057, residual 3,435 -> 3,350 of 7,407; parallel
+   round-5 lines must not sum standalone figures.
+   Fail-open first: child notifications never render in
+   primary, failed side close keeps local state,
+   abandoned-side approvals never actionable, private
+   voice reasoning suppressed after marker eviction,
+   local feedback never uploads, server-only cwd never
+   enters local config, cyber falls back to user
+   reviewer, evicted misalignment turn start blocks.
+   New production state codex_app_tail_replay_state.
+   Registered unwired gap: live app loop does not yet
+   delegate to the new state module.  ococ overlap
+   registered only. *)
+
+let app_tail_replay_clusters =
+  [ { upstream_file = "src/app/tests.rs (tail segment)";
+      upstream_tests = 70; verdict = Consistent;
+      occx_check = "unit app tail replay";
+      note =
+        "side discard fail-closed; cyber user fallback; \
+         remote cwd rejected; clear preserves session" };
+    { upstream_file = "src/app/tests/buffered_replay.rs";
+      upstream_tests = 14; verdict = Consistent;
+      occx_check = "unit app tail replay";
+      note =
+        "private voice reasoning suppressed; misalignment \
+         eviction blocks; foreground order preserved" };
+    { upstream_file = "src/app/tests/new_session_tests.rs";
+      upstream_tests = 1; verdict = Consistent;
+      occx_check = "unit app tail replay";
+      note = "missing versus unreadable rollout distinguished" } ]
+
+let app_tail_replay_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    app_tail_replay_clusters
+
+let app_tail_replay_blocked_tests = 0
+
+let registered_total_after_app_tail_replay =
+  registered_total_after_support_round_four
+  + app_tail_replay_mapped_tests
+  - app_tail_replay_blocked_tests
+
+let residual_after_app_tail_replay =
+  upstream_denominator - registered_total_after_app_tail_replay
+
+let app_tail_replay_registry_pin =
+  app_tail_replay_mapped_tests = 85
+  && List.length app_tail_replay_clusters = 3
+  && app_tail_replay_blocked_tests = 0
+  && registered_total_after_app_tail_replay = 4_057
+  && residual_after_app_tail_replay = 3_350

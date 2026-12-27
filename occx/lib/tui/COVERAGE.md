@@ -11887,3 +11887,54 @@ counted or fake-cleared. Provider round 26 (+36,
 remaining 138) and appserver round 26 (attachment
 strict decode, blocked 14 unchanged) integrated in
 the same stack. Not pushed.
+
+### Unit-test surface tui support round 5 line A app tail/replay (2026-12-27)
+
+App tail / buffered-replay cluster: remaining 70
+unclaimed tests of src/app/tests.rs (lines 8349-13385)
++ all 14 of src/app/tests/buffered_replay.rs + first
+unclaimed test of src/app/tests/new_session_tests.rs
+= 85 gross, all net new, checked by name against every
+prior census and the verdicts registry; E
+widgets/markdown/text-render, F
+keymap/terminal/theme/statusline and the other
+round-5 lines avoided. Lion four-way by primary
+assertion surface: A pure semantic 25, B mock IO 41
+(embedded app-server/channel/fs/rollout harness),
+D snapshot golden 19 (format frozen, state/wording
+pinned), C platform blocked 0 (remote/windows fields
+are data branches simulated on Linux). Dual caliber,
+never mixed: A+B semantic pins 66 versus D 19.
+Standalone registered 3,972 -> 4,057, residual
+3,435 -> 3,350 of 7,407 from the round-4 integrated
+base; parallel round-5 lines must not sum standalone
+figures.
+
+Executable pins: 85 in
+codex_unit_test_app_tail_replay_checks over new
+production state codex_app_tail_replay_state, reusing
+the existing steer-race, interrupt-race, cyber-reviewer
+and feedback-saved surfaces (all passed as-is; no true
+difference found in reused production code this round,
+assertions not weakened). Fail-open first: child MCP
+notifications never render in the primary thread, a
+failed server close keeps local side state,
+abandoned-side late events/approvals never become
+actionable, private voice reasoning stays suppressed
+after its delegation marker is evicted while typed
+output survives, local feedback saves only consented
+logs and never turns into an upload, server-only cwd
+never enters local config, cyber auto-review falls
+back to the user reviewer when unavailable or
+forbidden, and a misalignment replay whose turn start
+was evicted blocks. Registered unwired gap: the live
+app loop does not yet delegate to the new state
+module; pins cover decision surfaces, not PTY frames.
+Journey criteria: empty/error states via missing goal,
+missing/unreadable rollout, invalid feedback thread,
+no-active-turn interrupt/steer and empty-transcript
+resize pins; overlay gate via fullscreen-overlay
+restore-once and copy-picker no-reflow pins. ococ
+overlap registered only; no replacement. Only
+occx/lib/tui/ files changed; not pushed.
+selftest 4706 checks ok (4619 baseline + 85 pins + census + verdicts registry; dune build -j 2, separate build dir, isolated worktree).
