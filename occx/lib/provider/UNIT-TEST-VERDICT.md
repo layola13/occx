@@ -2613,3 +2613,93 @@ Selftest: dune build -j 2 green; full provider selftest
 772 ok checks, all self-checks passed, including the new
 unit surface round twenty-seven registry check; no previously
 passing check flipped.
+
+## Round twenty-eight expansion (2026-12-27, provider unit surface)
+
+Denominator unchanged 1,254. Registered 1,153 -> 1,188 (+35 new
+cases pinned in codex_provider_route_pool_unit_surface.ml,
+registry_count 35, plus 2 extra permanent negative probes not
+counted in the registry). Remaining unregistered: 66, same
+exclusion classes as round twenty-seven. No cross-track sums.
+
+Cluster: the http-client route-aware pool remainder
+(route_aware_client_pool_tests.rs 24,
+route_aware_tls_fallback_tests.rs 8,
+route_aware_redirect_integration_tests.rs 1,
+chatgpt_routing_affinity_tests.rs 1,
+custom_ca_tls_tests.rs 1). Lion four-class split: pure
+semantic 3 (builder Debug redaction, routing-affinity
+scope/expiry/merge, without_url redaction), mock IO 32
+(loopback HTTP/proxy/unix/TLS fixtures and scripted
+send/resolver seams in the wiremock role driving the
+production pool, transport, builder and affinity entries;
+openssl EC certificates whose private halves never enter the
+tree), blocked 0, implementation detail 5 arms (the rustls
+backend is the pool send seam; queued transport construction
+is the build-hook seam; the legacy-CA subprocess matrix pins
+through the injected getenv at construction; the streaming
+body pins as its collected wire body; direct vs routed
+equivalence pins at builder-build plus pool wire capture).
+
+True-difference roots found and fixed in production
+(fail-open first: credential scope, log leakage, CA trust):
+
+- R112 route-aware pool execution was redirect-only: no
+  request timeout (route selection, queued construction and
+  redirect hops were unbounded), no client cache wiring, no
+  no-redirect or private-body surface, no TLS-backend
+  fallback retry/cache, no custom-CA construction gate, no
+  unix-socket pool, and pool logs carried the initial URL
+  verbatim (userinfo and query secrets included). The pool
+  now runs every stage under one shared deadline, caches
+  clients by resolved route with the bounded eviction,
+  retries a native TLS protocol failure once through the
+  rustls seam and remembers only successful destinations,
+  rejects an invalid custom CA at construction except on the
+  legacy reqwest-default fallback, reuses one authenticated
+  unix connection until the listener identity changes, and
+  logs only the sanitized initial URL. URL authentication is
+  built once from the initial URL and retained only on
+  same-origin hops.
+- R113 ChatGptRoutingAffinity was capture-only: no scoped
+  pin, merge or expiry semantics, so a session cookie or a
+  wrong-path/domain/deleted/duplicate routing cookie had no
+  production barrier. The affinity now retains only the
+  __oailb/__cflb pin in its own jar scoped to the exact
+  origin and path, rejects ambiguous or invalid pins whole,
+  and merges as a sensitive header.
+- R114 native TLS and CONNECT failures collapsed to a bare
+  error-sending-request, so untrusted-certificate and
+  proxy-authentication classification was unobservable, and
+  an intermediate-only CA bundle could not anchor trust.
+  CONNECT failures keep their status, https connect failures
+  carry the TLS handshake class, and custom CA bundles anchor
+  with partial-chain verification (hostname validation
+  unchanged).
+- R115 the fixed transport rejected userinfo URLs outright
+  and URL
+  authentication now becomes Basic only when no explicit
+  Authorization rides and userinfo never reaches the wire.
+- R116 a redirect to an unsupported absolute scheme was
+  resolved as a relative path and followed. Absolute-scheme
+  locations now surface verbatim and are rejected as
+  unsupported before any send.
+
+Negative probes permanent in the same checks: credentials
+never cross origins, route changes or a replaced unix
+listener, sensitive headers never cross origins under
+protection, a private body never follows a redirect, a
+non-replayable or cached-rustls failure never retries, an
+invalid custom CA never sends on a strict route (extra), and
+enabled logging never carries URL credentials or query
+secrets (extra). Wiring: every probe drives production
+entries (route_aware_pool_execute/stream/client_for_url/
+retry_with_rustls, transport_execute, builder_build,
+routing_affinity_from_response/cookie_header/merge,
+maybe_build_rustls_client_config), not local models.
+Synthetic values only.
+
+Selftest: dune build -j 2 green; full provider selftest
+773 ok checks, all self-checks passed, including the new
+unit surface round twenty-eight registry check; no
+previously passing check flipped.

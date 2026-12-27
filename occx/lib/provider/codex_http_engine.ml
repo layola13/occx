@@ -180,8 +180,18 @@ let same_origin previous next =
   | _ -> false
 
 let resolve_redirect_url ~current ~location =
-  if U.starts_with ~prefix:"http://" location
-     || U.starts_with ~prefix:"https://" location
+  if
+    U.starts_with ~prefix:"http://" location
+    || U.starts_with ~prefix:"https://" location
+    ||
+    (* any other absolute scheme surfaces verbatim so the
+       caller can reject it as unsupported, never as a path *)
+    (match String.index_opt location ':' with
+    | Some i ->
+        i > 0
+        && String.length location > i + 2
+        && String.sub location (i + 1) 2 = "//"
+    | None -> false)
   then Some location
   else
     match Codex_http_client.parse_url current with
@@ -586,6 +596,7 @@ type route_send_error =
 
 type route_aware_error =
   | Pool_build of build_route_error
+  | Pool_build_custom_ca of H.build_custom_ca_error
   | Pool_timeout
   | Pool_request of route_send_error
   | Pool_policy of H.network_policy_denied
@@ -603,6 +614,7 @@ let route_aware_error_is_connect = function
 let route_aware_error_to_string = function
   | Pool_build (Invalid_proxy_config _) ->
       "invalid proxy configuration for route"
+  | Pool_build_custom_ca error -> H.build_custom_ca_error_to_string error
   | Pool_timeout -> "request timed out"
   | Pool_request (Send_connect message) -> message
   | Pool_request Send_timeout -> "request timed out"
@@ -625,7 +637,7 @@ let classify_transport_error error =
   match error with
   | Pool_policy denied ->
       Transport_other (H.network_policy_denied_to_string denied)
-  | Pool_build _ -> Transport_build
+  | Pool_build _ | Pool_build_custom_ca _ -> Transport_build
   | Pool_request (Send_connect message) -> Transport_connection message
   | other -> Transport_other (route_aware_error_to_string other)
 
@@ -740,7 +752,83 @@ type route_aware_pool = {
   pool_route_resolver :
     (string -> (H.outbound_proxy_route, route_send_error) result) option;
   pool_redirect_tracking : bool ref option;
+  pool_follow_redirects : bool;
+  pool_tls_fallback : bool;
+  pool_legacy_ca_fallback : bool;
+  pool_direct_proxy : bool;
+  pool_unix_socket : string option;
+  pool_send_rustls :
+    (H.outbound_proxy_route -> T.http_request ->
+     (T.http_response, route_send_error) result)
+    option;
+  pool_build_hook : (unit -> unit) option;
+  pool_clients : route_pool;
+  pool_rustls : rustls_client_cache;
+  pool_rustls_routes : string list ref;
+  pool_build_mutex : Mutex.t;
+  pool_unix_conn : (Unix.file_descr * (int * int)) option ref;
 }
+
+type selected_tls_backend =
+  | Selected_native
+  | Selected_rustls
+  | Selected_transport_default
+
+let route_key = function
+  | H.Transport_default -> "transport-default"
+  | H.Direct -> "direct"
+  | H.Proxy { url; _ } -> "proxy:" ^ url
+
+let route_aware_error_failure_class = function
+  | Pool_request (Send_connect message) | Pool_request (Send_request message) ->
+      let m = String.lowercase_ascii message in
+      if
+        contains_ci m "407" || contains_ci m "proxy authentication"
+        || contains_ci m "proxy-authenticate"
+      then Some H.Proxy_authentication_required
+      else if
+        List.exists (contains_ci m)
+          [ "certificate"; "untrusted"; "self-signed"; "self signed";
+            "unknown issuer"; "tls"; "ssl"; "handshake" ]
+      then Some H.Tls_error
+      else None
+  | Pool_timeout | Pool_request Send_timeout -> Some H.Connect_timeout
+  | Pool_build _ -> Some H.Invalid_proxy_config
+  | _ -> None
+
+(* without_url: strip any URL token and signed query values
+   from error text before it reaches callers or logs. *)
+let strip_url_tokens message =
+  String.split_on_char ' ' message
+  |> List.map (fun token ->
+         if contains_ci token "://" then "<url>"
+         else if contains_ci token "sig=" then
+           match String.index_opt token '?' with
+           | Some i -> String.sub token 0 i
+           | None -> "<redacted>"
+         else token)
+  |> String.concat " "
+
+let route_aware_error_without_url = function
+  | Pool_request (Send_connect message) ->
+      Pool_request (Send_connect (strip_url_tokens message))
+  | Pool_request (Send_request message) ->
+      Pool_request (Send_request (strip_url_tokens message))
+  | other -> other
+
+let pool_cached_route_count pool = List.length pool.pool_clients.routes
+let pool_cached_routes pool = pool.pool_clients.routes
+
+let pool_requires_rustls pool url route =
+  rustls_cache_requires pool.pool_rustls url (route_key route)
+
+let pool_rustls_client_for_route pool route =
+  List.mem (route_key route) !(pool.pool_rustls_routes)
+
+let pool_remember_rustls pool url route =
+  rustls_cache_remember pool.pool_rustls url (route_key route);
+  if not (pool_rustls_client_for_route pool route) then
+    pool.pool_rustls_routes := route_key route :: !(pool.pool_rustls_routes)
 
 let route_aware_pool_create ~factory ~route_class
     ?(getenv = Sys.getenv_opt)
@@ -749,7 +837,10 @@ let route_aware_pool_create ~factory ~route_class
     ?(send = route_aware_default_send) ?(default_headers = [])
     ?(request_logging = true) ?(log = fun _ -> ())
     ?(protect_sensitive_headers = false) ?(sensitive_names = [])
-    ?network_policy ?route_resolver ?redirect_tracking () =
+    ?network_policy ?route_resolver ?redirect_tracking
+    ?(follow_redirects = true) ?(tls_backend_fallback = false)
+    ?(legacy_custom_ca_fallback = false) ?(direct_proxy = false)
+    ?unix_socket ?send_rustls ?build_hook () =
   {
     pool_factory = factory;
     pool_route_class = route_class;
@@ -764,7 +855,95 @@ let route_aware_pool_create ~factory ~route_class
     pool_network_policy = network_policy;
     pool_route_resolver = route_resolver;
     pool_redirect_tracking = redirect_tracking;
+    pool_follow_redirects = follow_redirects;
+    pool_tls_fallback = tls_backend_fallback;
+    pool_legacy_ca_fallback = legacy_custom_ca_fallback;
+    pool_direct_proxy = direct_proxy;
+    pool_unix_socket = unix_socket;
+    pool_send_rustls = send_rustls;
+    pool_build_hook = build_hook;
+    pool_clients = route_pool_create ();
+    pool_rustls = rustls_cache_create ();
+    pool_rustls_routes = ref [];
+    pool_build_mutex = Mutex.create ();
+    pool_unix_conn = ref None;
   }
+
+(* Custom-CA gate at client construction: an invalid configured
+   bundle is a build error on every route except the legacy
+   reqwest-default fallback, which keeps system roots. *)
+let pool_validate_custom_ca pool route =
+  match H.maybe_build_rustls_client_config ~getenv:pool.pool_getenv () with
+  | Ok _ -> Ok ()
+  | Error error ->
+      if
+        pool.pool_legacy_ca_fallback
+        && pool.pool_factory.H.outbound_proxy_policy = H.Reqwest_default
+        && route = H.Transport_default && not pool.pool_direct_proxy
+      then Ok ()
+      else Error (Pool_build_custom_ca error)
+
+(* Client construction for a resolved route: CA gate, build
+   lane (hook seam for queued transport construction), then
+   the bounded route cache.  A destination remembered for
+   rustls builds no native client and enters no native cache. *)
+let pool_construct_client pool route url =
+  match pool_validate_custom_ca pool route with
+  | Error _ as error -> error
+  | Ok () ->
+      Mutex.lock pool.pool_build_mutex;
+      (match pool.pool_build_hook with
+      | Some hook -> (try hook () with _ -> ())
+      | None -> ());
+      let backend =
+        if pool.pool_tls_fallback && pool_requires_rustls pool url route
+        then Selected_rustls
+        else begin
+          ignore (route_pool_client_for pool.pool_clients (route_key route));
+          match route with
+          | H.Transport_default -> Selected_transport_default
+          | H.Direct | H.Proxy _ -> Selected_native
+        end
+      in
+      Mutex.unlock pool.pool_build_mutex;
+      Ok backend
+
+let pool_resolve_route pool url =
+  if pool.pool_direct_proxy then Ok H.Direct
+  else
+    match pool.pool_route_resolver with
+    | Some resolver -> (
+        match resolver url with
+        | Ok route -> Ok route
+        | Error send_error -> Error (Pool_request send_error))
+    | None ->
+        Ok
+          (Codex_platform_proxy.resolve_proxy_route_with
+             ~getenv:pool.pool_getenv
+             ~platform_resolve:pool.pool_platform_resolve
+             pool.pool_factory.H.outbound_proxy_policy url)
+
+let pool_client_for_url pool url =
+  match pool_resolve_route pool url with
+  | Error _ as error -> error
+  | Ok route -> (
+      match
+        configure_builder_for_resolved_route
+          ~route_class:pool.pool_route_class route
+          H.default_http_client_builder
+      with
+      | Error build_error -> Error (Pool_build build_error)
+      | Ok _ -> (
+          match pool_construct_client pool route url with
+          | Ok backend -> Ok (route, backend)
+          | Error _ as error -> error))
+
+let pool_build_lock_held pool =
+  if Mutex.try_lock pool.pool_build_mutex then begin
+    Mutex.unlock pool.pool_build_mutex;
+    false
+  end
+  else true
 
 (* with_account_binding: bind the pool's policy to captured
    credentials without widening either; incompatible
@@ -787,6 +966,214 @@ let route_aware_pool_with_account_binding pool credentials =
 let route_aware_pool_protects_sensitive_headers pool =
   pool.pool_protect_sensitive_headers
 
+
+let strip_userinfo url =
+  match H.parse_url url with
+  | Some u when u.H.username <> "" || u.H.password <> None -> (
+      match u.H.host with
+      | Some host ->
+          u.H.scheme ^ "://" ^ host
+          ^ (match u.H.port with
+            | Some port -> ":" ^ string_of_int port
+            | None -> "")
+          ^ (if u.H.path = "" then "/" else u.H.path)
+          ^ (match u.H.query with Some q -> "?" ^ q | None -> "")
+          ^ (match u.H.fragment with Some f -> "#" ^ f | None -> "")
+      | None -> url)
+  | _ -> url
+
+let base64_std s =
+  let alphabet =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+  in
+  let buf = Buffer.create (((String.length s + 2) / 3) * 4) in
+  let rec go i =
+    if i < String.length s then begin
+      let a = Char.code s.[i] in
+      let b = if i + 1 < String.length s then Char.code s.[i + 1] else 0 in
+      let c = if i + 2 < String.length s then Char.code s.[i + 2] else 0 in
+      Buffer.add_char buf alphabet.[a lsr 2];
+      Buffer.add_char buf alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
+      Buffer.add_char buf
+        (if i + 1 < String.length s then
+           alphabet.[((b land 15) lsl 2) lor (c lsr 6)]
+         else '=');
+      Buffer.add_char buf
+        (if i + 2 < String.length s then alphabet.[c land 63] else '=');
+      go (i + 3)
+    end
+  in
+  go 0;
+  Buffer.contents buf
+
+let basic_auth_of_url url =
+  match H.parse_url url with
+  | Some u when u.H.username <> "" || u.H.password <> None ->
+      let user = U.utf8_lossy (U.percent_decode u.H.username) in
+      let pass =
+        U.utf8_lossy
+          (U.percent_decode (Option.value u.H.password ~default:""))
+      in
+      Some ("Basic " ^ base64_std (user ^ ":" ^ pass))
+  | _ -> None
+
+let sanitize_log_url url =
+  let url = strip_userinfo url in
+  match String.index_opt url '?' with
+  | Some i -> String.sub url 0 i
+  | None -> (
+      match String.index_opt url '#' with
+      | Some i -> String.sub url 0 i
+      | None -> url)
+
+(* Run a stage under the shared request deadline; a stage that
+   overruns reports Pool_timeout and its late result is dropped
+   (the caller re-checks the deadline before any send). *)
+let with_deadline deadline f =
+  match deadline with
+  | None -> f ()
+  | Some at ->
+      if Unix.gettimeofday () >= at then Error Pool_timeout
+      else
+        let outcome = ref None in
+        ignore
+          (Thread.create
+             (fun () ->
+               outcome :=
+                 Some
+                   (try f ()
+                    with exn ->
+                      Error
+                        (Pool_request
+                           (Send_request (Printexc.to_string exn)))))
+             ());
+        let rec wait () =
+          match !outcome with
+          | Some result -> result
+          | None ->
+              if Unix.gettimeofday () >= at then Error Pool_timeout
+              else begin
+                Thread.delay 0.002;
+                wait ()
+              end
+        in
+        wait ()
+
+(* Unix-socket pool send: one authenticated connection is
+   reused while the listener identity is unchanged; a replaced
+   listener (dev/ino change) forces a fresh connection.  The
+   resolver/proxy route is never consulted. *)
+let pool_unix_send pool path (request : T.http_request) =
+  let identity () =
+    let st = Unix.stat path in
+    (st.Unix.st_dev, st.Unix.st_ino)
+  in
+  let connect () =
+    let fd = Unix.socket Unix.PF_UNIX Unix.SOCK_STREAM 0 in
+    Unix.connect fd (Unix.ADDR_UNIX path);
+    pool.pool_unix_conn := Some (fd, identity ());
+    fd
+  in
+  try
+    let fd =
+      match !(pool.pool_unix_conn) with
+      | Some (fd, id) when id = identity () -> fd
+      | Some (fd, _) ->
+          (try Unix.close fd with _ -> ());
+          connect ()
+      | None -> connect ()
+    in
+    let target =
+      match H.parse_url request.T.url with
+      | Some u ->
+          (if u.H.path = "" then "/" else u.H.path)
+          ^ (match u.H.query with Some q -> "?" ^ q | None -> "")
+      | None -> "/"
+    in
+    let headers =
+      List.filter
+        (fun (k, _) -> String.lowercase_ascii k <> "proxy-authorization")
+        request.T.headers
+    in
+    let body = Option.value request.T.body ~default:"" in
+    let head =
+      Printf.sprintf "%s %s HTTP/1.1\r\n" request.T.meth target
+      ^ String.concat ""
+          (List.map (fun (k, v) -> k ^ ": " ^ v ^ "\r\n") headers)
+      ^ Printf.sprintf "content-length: %d\r\n\r\n" (String.length body)
+      ^ body
+    in
+    let bytes = Bytes.of_string head in
+    let rec write_all off =
+      if off < Bytes.length bytes then
+        write_all (off + Unix.write fd bytes off (Bytes.length bytes - off))
+    in
+    write_all 0;
+    let buf = Buffer.create 1024 in
+    let chunk = Bytes.create 4096 in
+    let rec read_more () =
+      let text = Buffer.contents buf in
+      let complete =
+        match
+          let n = String.length text in
+          let rec find i =
+            if i + 4 <= n && String.sub text i 4 = "\r\n\r\n" then Some i
+            else if i + 4 <= n then find (i + 1)
+            else None
+          in
+          find 0
+        with
+        | None -> false
+        | Some head_end ->
+            let head = String.sub text 0 head_end in
+            let length =
+              String.split_on_char '\n' head
+              |> List.find_map (fun line ->
+                     match String.split_on_char ':' line with
+                     | name :: rest
+                       when String.lowercase_ascii (String.trim name)
+                            = "content-length" ->
+                         int_of_string_opt
+                           (String.trim (String.concat ":" rest))
+                     | _ -> None)
+              |> Option.value ~default:0
+            in
+            String.length text >= head_end + 4 + length
+      in
+      if complete then text
+      else
+        let read = Unix.read fd chunk 0 (Bytes.length chunk) in
+        if read = 0 then text
+        else begin
+          Buffer.add_subbytes buf chunk 0 read;
+          read_more ()
+        end
+    in
+    let text = read_more () in
+    let lines = String.split_on_char '\n' text in
+    let status =
+      match lines with
+      | first :: _ -> (
+          match String.split_on_char ' ' (String.trim first) with
+          | _ :: code :: _ -> Option.value (int_of_string_opt code) ~default:0
+          | _ -> 0)
+      | [] -> 0
+    in
+    let body =
+      let n = String.length text in
+      let rec find i =
+        if i + 4 <= n && String.sub text i 4 = "\r\n\r\n" then
+          String.sub text (i + 4) (n - i - 4)
+        else if i + 4 <= n then find (i + 1)
+        else ""
+      in
+      find 0
+    in
+    Ok { T.status; headers = []; body }
+  with exn ->
+    pool.pool_unix_conn := None;
+    Error (Send_connect (Printexc.to_string exn))
+
 let apply_default_headers headers defaults =
   let present name =
     List.exists
@@ -802,16 +1189,28 @@ let apply_default_headers headers defaults =
    whenever the route changes, and only the final outcome is
    logged, against the initial URL, without redirect targets
    or error text. *)
-let route_aware_pool_execute pool ?(replayable = true)
-    (request : T.http_request) =
+let route_aware_pool_execute pool ?(replayable = true) ?timeout_ms
+    ?(private_body = false) (request : T.http_request) =
   let initial_method = request.T.meth in
   let initial_url = request.T.url in
+  let deadline =
+    Option.map
+      (fun ms -> Unix.gettimeofday () +. (float_of_int ms /. 1000.0))
+      timeout_ms
+  in
+  (* URL authentication is built once from the initial URL and
+     retained only on same-origin hops; an explicit
+     Authorization header always wins. *)
+  let initial_auth =
+    if has_header request.T.headers "authorization" then None
+    else basic_auth_of_url initial_url
+  in
   let log_completed status =
     if pool.pool_request_logging then
       pool.pool_log
         (Printf.sprintf
            "Request completed method=%s url=%s status=%d" initial_method
-           initial_url status)
+           (sanitize_log_url initial_url) status)
   in
   let log_failed error =
     if pool.pool_request_logging then
@@ -819,7 +1218,7 @@ let route_aware_pool_execute pool ?(replayable = true)
         (Printf.sprintf
            "Request failed method=%s url=%s status=none is_timeout=%b \
             is_connect=%b"
-           initial_method initial_url
+           initial_method (sanitize_log_url initial_url)
            (route_aware_error_is_timeout error)
            (route_aware_error_is_connect error))
   in
@@ -828,6 +1227,9 @@ let route_aware_pool_execute pool ?(replayable = true)
      before any socket opens. *)
   let resolve_route permit url =
     let resolve () =
+      if pool.pool_direct_proxy || pool.pool_unix_socket <> None then
+        Ok H.Direct
+      else
       match pool.pool_route_resolver with
       | Some resolver -> resolver url
       | None ->
@@ -887,7 +1289,10 @@ let route_aware_pool_execute pool ?(replayable = true)
         log_failed error;
         Error error
     | Ok permit -> (
-        match resolve_route permit request.T.url with
+        match
+          with_deadline deadline (fun () ->
+              resolve_route permit request.T.url)
+        with
         | Error error ->
             log_failed error;
             Error error
@@ -898,7 +1303,15 @@ let route_aware_pool_execute pool ?(replayable = true)
                 H.default_http_client_builder
             with
             | Error build_error -> Error (Pool_build build_error)
-            | Ok _ ->
+            | Ok _ -> (
+            match
+              with_deadline deadline (fun () ->
+                  pool_construct_client pool route request.T.url)
+            with
+            | Error error ->
+                log_failed error;
+                Error error
+            | Ok backend ->
         let headers =
           apply_default_headers request.T.headers
             pool.pool_default_headers
@@ -912,7 +1325,17 @@ let route_aware_pool_execute pool ?(replayable = true)
                 headers
           | _ -> headers
         in
-        let request = { request with T.headers } in
+        let headers =
+          match initial_auth with
+          | Some auth
+            when same_origin initial_url request.T.url
+                 && not (has_header headers "authorization") ->
+              headers @ [ ("authorization", auth) ]
+          | _ -> headers
+        in
+        let request =
+          { request with T.headers; url = strip_userinfo request.T.url }
+        in
         (match
            match permit with
            | Some permit -> H.network_permit_check permit
@@ -923,8 +1346,50 @@ let route_aware_pool_execute pool ?(replayable = true)
              log_failed error;
              Error error
          | Ok () -> (
-             match pool.pool_send route request with
-         | Error send_error ->
+             let send_once backend =
+               match pool.pool_unix_socket with
+               | Some path -> pool_unix_send pool path request
+               | None -> (
+                   match (backend, pool.pool_send_rustls) with
+                   | Selected_rustls, Some send_rustls ->
+                       send_rustls route request
+                   | _ -> pool.pool_send route request)
+             in
+             let send_result =
+               with_deadline deadline (fun () ->
+                   match send_once backend with
+                   | Ok _ as ok -> ok
+                   | Error send_error -> Error (Pool_request send_error))
+             in
+             let send_result =
+               match send_result with
+               | Error (Pool_request (Send_connect message))
+                 when pool.pool_tls_fallback && backend <> Selected_rustls
+                      && replayable
+                      && should_retry_with_rustls ~is_connect:true
+                           ~is_timeout:false
+                           ~error_messages:
+                             [ sanitize_error_message
+                                 ~urls:[ initial_url; request.T.url ]
+                                 message ] -> (
+                   match
+                     with_deadline deadline (fun () ->
+                         match send_once Selected_rustls with
+                         | Ok _ as ok -> ok
+                         | Error send_error ->
+                             Error (Pool_request send_error))
+                   with
+                   | Ok response ->
+                       pool_remember_rustls pool request.T.url route;
+                       Ok response
+                   | Error _ as error -> error)
+               | other -> other
+             in
+             match send_result with
+         | Error Pool_timeout ->
+             log_failed Pool_timeout;
+             Error Pool_timeout
+         | Error (Pool_request send_error) ->
              let error =
                Pool_request
                  (sanitize_route_send_error
@@ -932,9 +1397,27 @@ let route_aware_pool_execute pool ?(replayable = true)
              in
              log_failed error;
              Error error
+         | Error error ->
+             log_failed error;
+             Error error
+         | Ok response
+           when response.T.status = 407
+                && (match route with H.Proxy _ -> true | _ -> false)
+                && (match H.parse_url request.T.url with
+                   | Some u -> u.H.scheme = "https"
+                   | None -> false) ->
+             let error =
+               Pool_request
+                 (Send_connect "proxy authentication required (407)")
+             in
+             log_failed error;
+             Error error
          | Ok response ->
              let location =
-               if is_redirect response.T.status then
+               if
+                 is_redirect response.T.status
+                 && pool.pool_follow_redirects && not private_body
+               then
                  List.find_map
                    (fun (k, v) ->
                      if String.lowercase_ascii k = "location" then Some v
@@ -994,14 +1477,38 @@ let route_aware_pool_execute pool ?(replayable = true)
                         ~next:next_request.T.url
                     in
                     go (redirects + 1) (Some route)
-                      { next_request with T.headers })))))
+                      { next_request with T.headers }))))))
   in
   go 0 None request
 
+(* retry_with_rustls: an in-flight native failure retries once
+   even if another request cached rustls meanwhile; a cached
+   rustls failure or a non-replayable request never retries,
+   and a failed retry remembers nothing. *)
+let pool_retry_with_rustls pool ~route ~selected ~replay error =
+  match (selected, replay, error) with
+  | Selected_rustls, _, _ | _, None, _ -> Error error
+  | _, Some request, Pool_request (Send_connect message)
+    when should_retry_with_rustls ~is_connect:true ~is_timeout:false
+           ~error_messages:[ strip_url_tokens message ] -> (
+      let send =
+        match pool.pool_send_rustls with
+        | Some send_rustls -> send_rustls
+        | None -> pool.pool_send
+      in
+      match send route request with
+      | Ok response ->
+          pool_remember_rustls pool request.T.url route;
+          Ok response
+      | Error send_error -> Error (Pool_request send_error))
+  | _ -> Error error
+
 (* Streaming execution follows the same routed redirect path;
    the body is collected at this boundary. *)
-let route_aware_pool_stream pool ?replayable request =
-  route_aware_pool_execute pool ?replayable request
+let route_aware_pool_stream pool ?replayable ?timeout_ms ?private_body
+    request =
+  route_aware_pool_execute pool ?replayable ?timeout_ms ?private_body
+    request
 
 (* ---------- transport.rs bounded bodies / logging ---------- *)
 
@@ -1170,6 +1677,20 @@ let is_success_status status = status >= 200 && status < 300
    body through the native abort poll. *)
 let transport_send transport (request : H.request) ~deadline_ms ~collect
     ~on_chunk =
+  (* Fixed transport preserves URL authentication: userinfo
+     becomes Basic only when no explicit Authorization rides,
+     and never reaches the wire. *)
+  let request =
+    match basic_auth_of_url request.H.url with
+    | Some auth when not (has_header request.H.headers "authorization") ->
+        {
+          request with
+          H.url = strip_userinfo request.H.url;
+          headers = request.H.headers @ [ ("authorization", auth) ];
+        }
+    | Some _ -> { request with H.url = strip_userinfo request.H.url }
+    | None -> request
+  in
   trace_transport_request transport request;
   match prepare_wire_body request with
   | Error message -> Error (Transport_build message)
@@ -1377,321 +1898,11 @@ let transport_stream ?deadline_ms transport request ~on_chunk =
   | Ok (status, headers, _) -> Ok (status, headers)
   | Error _ as error -> error
 
-(* ---------- request_builder.rs / request_draft.rs ---------- *)
-
-type draft_header = {
-  draft_name : string;
-  draft_value : string;
-  draft_sensitive : bool;
-}
-
-type header_update =
-  | Replace_headers of draft_header list
-  | Append_header of draft_header
-
-type request_builder = {
-  builder_meth : string;
-  builder_url : string;
-  builder_updates : header_update list;
-  builder_body : string option;
-  builder_timeout_ms : int64 option;
-  builder_same_origin_only : bool;
-  builder_protects_sensitive : bool;
-  builder_error : string option;
-}
-
-let request_builder_create ~protects_sensitive meth url =
-  {
-    builder_meth = meth;
-    builder_url = url;
-    builder_updates = [];
-    builder_body = None;
-    builder_timeout_ms = None;
-    builder_same_origin_only = false;
-    builder_protects_sensitive = protects_sensitive;
-    builder_error = None;
-  }
+include Codex_http_request_builder
 
 let pool_request_builder pool meth url =
   request_builder_create
     ~protects_sensitive:pool.pool_protect_sensitive_headers meth url
-
-let direct_request_builder meth url =
-  request_builder_create ~protects_sensitive:false meth url
-
-let builder_map builder update =
-  match builder.builder_error with
-  | Some _ -> builder
-  | None -> update builder
-
-let builder_same_origin_redirects_only builder =
-  builder_map builder (fun builder ->
-      if not builder.builder_protects_sensitive then
-        {
-          builder with
-          builder_error =
-            Some "same-origin redirects require sensitive header protection";
-        }
-      else { builder with builder_same_origin_only = true })
-
-let builder_header builder name value =
-  builder_map builder (fun builder ->
-      {
-        builder with
-        builder_updates =
-          builder.builder_updates
-          @ [
-              Append_header
-                {
-                  draft_name = String.lowercase_ascii name;
-                  draft_value = value;
-                  draft_sensitive =
-                    String.lowercase_ascii name = "authorization";
-                };
-            ];
-      })
-
-let builder_headers builder headers =
-  builder_map builder (fun builder ->
-      {
-        builder with
-        builder_updates =
-          builder.builder_updates
-          @ [
-              Replace_headers
-                (List.map
-                   (fun (name, value) ->
-                     {
-                       draft_name = String.lowercase_ascii name;
-                       draft_value = value;
-                       draft_sensitive = false;
-                     })
-                   headers);
-            ];
-      })
-
-let builder_json builder value =
-  builder_map builder (fun builder ->
-      let has_content_type =
-        List.exists
-          (function
-            | Replace_headers headers ->
-                List.exists
-                  (fun header -> header.draft_name = "content-type")
-                  headers
-            | Append_header header -> header.draft_name = "content-type")
-          builder.builder_updates
-      in
-      let builder =
-        if has_content_type then builder
-        else
-          {
-            builder with
-            builder_updates =
-              builder.builder_updates
-              @ [
-                  Append_header
-                    {
-                      draft_name = "content-type";
-                      draft_value = "application/json";
-                      draft_sensitive = false;
-                    };
-                ];
-          }
-      in
-      { builder with builder_body = Some (Codex_json.to_string value) })
-
-let builder_timeout builder timeout_ms =
-  builder_map builder (fun builder ->
-      { builder with builder_timeout_ms = Some timeout_ms })
-
-let builder_body builder body =
-  builder_map builder (fun builder -> { builder with builder_body = Some body })
-
-type built_request = {
-  built_meth : string;
-  built_url : string;
-  built_headers : draft_header list;
-  built_body : string option;
-  built_timeout_ms : int64 option;
-  built_same_origin_only : bool;
-}
-
-let base64_standard_encode s =
-  let alphabet =
-    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-  in
-  let buf = Buffer.create (((String.length s + 2) / 3) * 4) in
-  let rec go i =
-    if i < String.length s then begin
-      let a = Char.code s.[i] in
-      let b = if i + 1 < String.length s then Char.code s.[i + 1] else 0 in
-      let c = if i + 2 < String.length s then Char.code s.[i + 2] else 0 in
-      Buffer.add_char buf alphabet.[a lsr 2];
-      Buffer.add_char buf alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
-      Buffer.add_char buf
-        (if i + 1 < String.length s then
-           alphabet.[((b land 15) lsl 2) lor (c lsr 6)]
-         else '=');
-      Buffer.add_char buf
-        (if i + 2 < String.length s then alphabet.[c land 63] else '=');
-      go (i + 3)
-    end
-  in
-  go 0;
-  Buffer.contents buf
-
-(* Replay header operations in order (Replace inserts,
-   Append appends), then URL authentication fills an absent
-   Authorization header with percent-decoded Basic
-   credentials. *)
-let builder_build builder =
-  match builder.builder_error with
-  | Some message -> Error message
-  | None ->
-      let headers =
-        List.fold_left
-          (fun headers update ->
-            match update with
-            | Append_header header -> headers @ [ header ]
-            | Replace_headers replacements ->
-                let seen = ref [] in
-                List.fold_left
-                  (fun headers header ->
-                    let headers =
-                      if List.mem header.draft_name !seen then headers
-                      else begin
-                        seen := header.draft_name :: !seen;
-                        List.filter
-                          (fun existing ->
-                            existing.draft_name <> header.draft_name)
-                          headers
-                      end
-                    in
-                    headers @ [ header ])
-                  headers replacements)
-          [] builder.builder_updates
-      in
-      let headers =
-        match H.parse_url builder.builder_url with
-        | Some url
-          when (url.H.username <> "" || url.H.password <> None)
-               && not
-                    (List.exists
-                       (fun header -> header.draft_name = "authorization")
-                       headers) ->
-            let username =
-              U.utf8_lossy (U.percent_decode url.H.username)
-            in
-            let password =
-              U.utf8_lossy
-                (U.percent_decode (Option.value url.H.password ~default:""))
-            in
-            headers
-            @ [
-                {
-                  draft_name = "authorization";
-                  draft_value =
-                    "Basic "
-                    ^ base64_standard_encode (username ^ ":" ^ password);
-                  draft_sensitive = true;
-                };
-              ]
-        | _ -> headers
-      in
-      Ok
-        {
-          built_meth = builder.builder_meth;
-          built_url = builder.builder_url;
-          built_headers = headers;
-          built_body = builder.builder_body;
-          built_timeout_ms = builder.builder_timeout_ms;
-          built_same_origin_only = builder.builder_same_origin_only;
-        }
-
-let request_builder_debug builder =
-  Printf.sprintf
-    "RequestBuilder { method: Some(%s), url: \"<redacted>\", .. }"
-    builder.builder_meth
-
-(* ---------- native_roots.rs loader ---------- *)
-
-(* Concurrent loads share one in-flight generation; a
-   completed load is never reused, and a panicking load does
-   not poison later reads. *)
-type 'a native_roots_loader = {
-  roots_mutex : Mutex.t;
-  roots_condition : Condition.t;
-  mutable roots_in_flight :
-    (('a, exn) result option ref) option;
-}
-
-let native_roots_loader_create () =
-  {
-    roots_mutex = Mutex.create ();
-    roots_condition = Condition.create ();
-    roots_in_flight = None;
-  }
-
-let native_roots_load loader load =
-  Mutex.lock loader.roots_mutex;
-  match loader.roots_in_flight with
-  | Some outcome ->
-      while !outcome = None do
-        Condition.wait loader.roots_condition loader.roots_mutex
-      done;
-      let result = Option.get !outcome in
-      Mutex.unlock loader.roots_mutex;
-      (match result with Ok value -> value | Error exn -> raise exn)
-  | None ->
-      let outcome = ref None in
-      loader.roots_in_flight <- Some outcome;
-      Mutex.unlock loader.roots_mutex;
-      let result = try Ok (load ()) with exn -> Error exn in
-      Mutex.lock loader.roots_mutex;
-      outcome := Some result;
-      loader.roots_in_flight <- None;
-      Condition.broadcast loader.roots_condition;
-      Mutex.unlock loader.roots_mutex;
-      (match result with Ok value -> value | Error exn -> raise exn)
-
-type root_cert_store = { root_certificates : string list }
-
-let root_cert_store_empty = { root_certificates = [] }
-let root_cert_store_len store = List.length store.root_certificates
-
-let root_cert_store_add_pem store pem =
-  let count = H.count_pem_certificates pem in
-  {
-    root_certificates =
-      store.root_certificates @ List.init count (fun _ -> "certificate");
-  }
-
-(* ---------- client_builder.rs custom-CA fallback ---------- *)
-
-type built_client = {
-  client_default_headers : (string * string) list;
-  client_request_logging : bool;
-  client_custom_ca_error : H.build_custom_ca_error option;
-}
-
-(* build_with_custom_ca_fallback_using: a custom-CA failure
-   falls back to system roots with the builder configuration
-   (default headers, logging) preserved. *)
-let build_with_custom_ca_fallback_using builder build =
-  match build () with
-  | Ok () ->
-      {
-        client_default_headers = builder.H.default_headers;
-        client_request_logging = builder.H.request_logging;
-        client_custom_ca_error = None;
-      }
-  | Error error ->
-      {
-        client_default_headers = builder.H.default_headers;
-        client_request_logging = builder.H.request_logging;
-        client_custom_ca_error = Some error;
-      }
 
 (* ---------- tls_backend_fallback.rs cache introspection ---------- *)
 

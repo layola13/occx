@@ -1626,6 +1626,103 @@ let capture_routing_cookies headers =
   in
   collect routing_cookie_names []
 
+(* ChatGptRoutingAffinity: only the __oailb/__cflb response pin
+   is retained, in its own jar, scoped to the exact origin and
+   path that produced it; session cookies never enter, a
+   deleted/expired/wrong-path/wrong-domain/duplicate pin is
+   rejected whole, and the merged header is sensitive. *)
+type routing_affinity = {
+  affinity_store : cloudflare_cookie_store;
+  affinity_origin : string;
+  affinity_path : string;
+}
+
+let affinity_origin_of url =
+  match parse_url url with
+  | Some u -> (
+      match u.host with
+      | Some host ->
+          Some
+            ( u.scheme ^ "://" ^ host
+              ^ (match u.port with
+                | Some port -> ":" ^ string_of_int port
+                | None -> ""),
+              u.path )
+      | None -> None)
+  | None -> None
+
+let routing_affinity_from_response ?(now = Unix.gettimeofday ()) uri headers =
+  match chatgpt_cookie_url uri with
+  | None -> None
+  | Some url -> (
+      match capture_routing_cookies headers with
+      | [] -> None
+      | _ -> (
+          let store = cloudflare_cookie_store_new () in
+          cloudflare_set_cookies ~now store url
+            (List.filter_map
+               (fun (k, v) ->
+                 if String.lowercase_ascii k = "set-cookie" then Some v
+                 else None)
+               headers);
+          match
+            (cloudflare_cookies ~now store url, affinity_origin_of url)
+          with
+          | Some _, Some (origin, path) ->
+              Some
+                {
+                  affinity_store = store;
+                  affinity_origin = origin;
+                  affinity_path = path;
+                }
+          | _ -> None))
+
+let routing_affinity_cookie_header ?(now = Unix.gettimeofday ()) affinity uri
+    =
+  match chatgpt_cookie_url uri with
+  | None -> None
+  | Some url -> (
+      match affinity_origin_of url with
+      | Some (origin, path)
+        when origin = affinity.affinity_origin
+             && path = affinity.affinity_path ->
+          Option.map
+            (fun value ->
+              { header_value = value.header_value; header_sensitive = true })
+            (cloudflare_cookies ~now affinity.affinity_store url)
+      | _ -> None)
+
+let routing_affinity_merge_cookie_header ?now affinity uri existing =
+  match routing_affinity_cookie_header ?now affinity uri with
+  | None -> None
+  | Some pin ->
+      let kept =
+        match existing with
+        | None -> []
+        | Some value ->
+            List.filter
+              (fun part ->
+                part <> ""
+                &&
+                match String.index_opt part '=' with
+                | Some i ->
+                    not
+                      (List.mem
+                         (String.trim (String.sub part 0 i))
+                         routing_cookie_names)
+                | None -> true)
+              (List.map String.trim
+                 (String.split_on_char ';' value.header_value))
+      in
+      Some
+        {
+          header_value =
+            String.concat "; " (kept @ [ pin.header_value ]);
+          header_sensitive = true;
+        }
+
+let routing_affinity_debug _affinity = "ChatGptRoutingAffinity { .. }"
+
 (* ---------- client_builder.rs defaults ---------- *)
 
 type http_client_builder = {

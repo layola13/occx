@@ -618,11 +618,11 @@ let openssl_args ~host ~connect_host ~connect_port ~alpn
     ~client_identity ~trust =
   let trust =
     match trust with
-    | `Ca_file path -> [ "-CAfile"; path ]
+    | `Ca_file path -> [ "-CAfile"; path; "-partial_chain" ]
     | `System -> []
     | `Env -> (
         match H.selected_ca_file () with
-        | Some (path, _) -> [ "-CAfile"; path ]
+        | Some (path, _) -> [ "-CAfile"; path; "-partial_chain" ]
         | None -> (
             match Sys.getenv_opt "SSL_CERT_DIR" with
             | Some dir when dir <> "" -> [ "-CApath"; dir ]
@@ -1297,8 +1297,15 @@ let send_streaming_idle_with_route ?route_override
         (try hop req max_redirects Offer_h2 with
         | Abort_stream error -> Error error
         | Idle -> Error Idle_timeout
-        | Connect_failed | Proxy_connect_failed _ ->
-            Error (Connection_failed "error sending request")
+        | Proxy_connect_failed message ->
+            Error (Connection_failed message)
+        | Connect_failed ->
+            Error
+              (Connection_failed
+                 (match H.parse_url req.url with
+                 | Some u when u.H.scheme = "https" ->
+                     "error sending request: tls handshake failed"
+                 | _ -> "error sending request"))
         | Pre_head_eof ->
             Error (Transport_error "error sending request")
         | Failed msg -> Error (Transport_error msg)

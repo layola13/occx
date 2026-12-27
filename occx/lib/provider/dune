@@ -63,6 +63,7 @@
   codex_realtime
   codex_aws_chain
   codex_runtime_auth
+  codex_http_request_builder
   codex_http_engine
   codex_platform_proxy
   codex_turn_assembly
@@ -308,7 +309,8 @@
   codex_provider_api_file_upload_unit_surface
   codex_provider_model_provider_runtime_unit_surface
   codex_provider_model_provider_shared_unit_surface
-  codex_provider_login_local_unit_surface))
+  codex_provider_login_local_unit_surface
+  codex_provider_route_pool_unit_surface))
 
 (executable
  (name codex_provider_selftest)
