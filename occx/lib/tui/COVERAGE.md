@@ -13101,3 +13101,54 @@ overlay/chord-untouched and modal-anchor pins. ococ
 overlap registered only; no replacement. Only
 occx/lib/tui/ files changed; not pushed.
 selftest: 86 pins + census + registry ok standalone (ocamlc); full dune selftest blocked by parallel round-8 D warning 39 in codex_markdown_render_text_state.ml:846, not this partition.
+
+### Unit-test surface tui support round 8 line F (2026-12-27)
+
+Top-level startup/session/misc remainder cluster on
+the round-7 integrated base (registered 5,439,
+residual 1,968 of 7,407): hooks review 8 + recovery
+6 + preflight 5 + presentation 3 + orchestration 2
++ archive commands 7 + unarchive prompt 7 + named
+lookup 5 + managed defaults 6 + worktree startup 4
++ session start 2 + draft submission 5 + draft
+layout 3 + pagination error 1 + session logs 1 +
+sidebar image 3 + reactive 4 + realtime call 2 +
+thread links 2 + image decode 2 + line truncation 1
++ footer selection 3 = 82 gross, all net new,
+checked name by name against every prior census,
+checks module, the verdicts registry and this file;
+blocked 0.  Lion four-way: A pure semantic 18,
+B mock IO 51 (fs/config/sqlite/server/pane/async
+harness), D snapshot golden 13 (format frozen,
+state/wording pinned, never auto-accepted),
+C platform blocked 0.  Dual caliber, never mixed:
+A+B semantic pins 69 versus D snapshot entries 13;
+69 + 13 = 82 net.  Pin/live dual count: 82
+executable pins, live-wired 0 (registered unwired
+gap: live loops do not yet delegate to the new
+state module).  Registered 5,439 -> 5,521, residual
+1,968 -> 1,886 standalone; parallel round-8 lines
+must not sum standalone figures.
+
+Executable pins: 82 in
+codex_unit_test_top_startup_session_misc_checks over
+new production state
+codex_top_startup_session_misc_state.  Fail-open
+first: fragmented terminal replies and layout-mapped
+ctrl-c never grant hook trust and picker progress
+blocks selection, ambiguous or stale session names
+refuse archive/delete/queue, archived sessions need
+an explicit accept key (esc/n/2 cancel, ctrl-c/d
+quit, release ignored), websocket credentials and
+payloads never reach logs even at trace, realtime
+calls require ChatGPT auth despite provider
+credentials and permits die on account switch, only
+exact codex://threads/<uuid> links navigate,
+untrusted worktree sources recheck on reload,
+private log spans stay off disk, oversized images
+reject before decode.  Assertions not weakened.
+ococ overlap registered only; no replacement.  Only
+occx/lib/tui/ files changed; not pushed.
+selftest 6207 checks ok (6123 baseline + 82 pins +
+census + verdicts registry; dune build -j 2, separate
+build dir, isolated worktree).

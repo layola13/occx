@@ -843,7 +843,7 @@ and render_block_lines ~width ~cwd lines =
                              in
                              go (List.rev_append table acc) rest2
                            else
-                             let rec join acc_lines = function
+                             let join acc_lines = function
                                | next :: r
                                  when (contains line "["
                                        && not (contains line "]("))

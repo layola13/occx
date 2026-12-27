@@ -5578,3 +5578,81 @@ let app_startup_frame_transcript_registry_pin =
   && registered_total_after_app_startup_frame_transcript
      = 5_525
   && residual_after_app_startup_frame_transcript = 1_882
+(* ---- tui support round 8 line F (2026-12-27):
+   top-level startup/session/misc remainder cluster on
+   the round-7 integrated base (registered 5,439,
+   residual 1,968 of 7,407): hooks review 8 + recovery
+   6 + preflight 5 + presentation 3 + orchestration 2
+   + archive commands 7 + unarchive prompt 7 + named
+   lookup 5 + managed defaults 6 + worktree startup 4
+   + session start 2 + draft submission 5 + draft
+   layout 3 + pagination error 1 + session logs 1 +
+   sidebar image 3 + reactive 4 + realtime call 2 +
+   thread links 2 + image decode 2 + line truncation 1
+   + footer selection 3 = 82 gross, all net new,
+   blocked 0.  Lion four-way: A pure semantic 18,
+   B mock IO 51, D snapshot golden 13 (format frozen,
+   state/wording pinned, never auto-accepted),
+   C platform blocked 0.  Dual caliber, never mixed:
+   A+B = 69 versus D = 13.  Pin/live double count:
+   82 executable pins, live-wired 0 (registered
+   unwired gap).  Standalone registered 5,521,
+   residual 1,886; parallel round-8 lines must not
+   sum standalone figures. *)
+let top_startup_session_misc_clusters =
+  [ { upstream_file =
+        "src/startup_hooks_review.rs + layout tests";
+      upstream_tests = 8; verdict = Consistent;
+      occx_check = "unit top startup session misc";
+      note = "fragmented input/layout never grants trust" };
+    { upstream_file =
+        "src/startup_recovery/preflight/presentation/orchestration tests";
+      upstream_tests = 16; verdict = Consistent;
+      occx_check = "unit top startup session misc";
+      note = "composer delay gate; ws secrets unlogged" };
+    { upstream_file =
+        "src/session_archive/unarchive/named/start/logs tests";
+      upstream_tests = 22; verdict = Consistent;
+      occx_check = "unit top startup session misc";
+      note = "unique names; stale refuse; accept key only" };
+    { upstream_file =
+        "src/managed defaults + worktree + draft tests";
+      upstream_tests = 18; verdict = Consistent;
+      occx_check = "unit top startup session misc";
+      note = "explicit skips managed; untrusted rechecked" };
+    { upstream_file =
+        "src/pagination/sidebar/reactive/realtime/links/decode/truncation/footer tests";
+      upstream_tests = 18; verdict = Consistent;
+      occx_check = "unit top startup session misc";
+      note = "chatgpt auth required; exact thread links" } ]
+
+let top_startup_session_misc_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    top_startup_session_misc_clusters
+
+let top_startup_session_misc_blocked_tests = 0
+let top_startup_session_misc_semantic_pins = 18 + 51
+let top_startup_session_misc_snapshot_frozen = 13
+let top_startup_session_misc_live_wired = 0
+
+let registered_total_after_top_startup_session_misc =
+  registered_total_after_support_round_seven
+  + top_startup_session_misc_mapped_tests
+  - top_startup_session_misc_blocked_tests
+
+let residual_after_top_startup_session_misc =
+  upstream_denominator
+  - registered_total_after_top_startup_session_misc
+
+let top_startup_session_misc_registry_pin =
+  top_startup_session_misc_mapped_tests = 82
+  && List.length top_startup_session_misc_clusters = 5
+  && top_startup_session_misc_blocked_tests = 0
+  && top_startup_session_misc_semantic_pins = 69
+  && top_startup_session_misc_snapshot_frozen = 13
+  && top_startup_session_misc_semantic_pins
+     + top_startup_session_misc_snapshot_frozen
+     = top_startup_session_misc_mapped_tests
+  && top_startup_session_misc_live_wired = 0
+  && registered_total_after_top_startup_session_misc = 5_521
+  && residual_after_top_startup_session_misc = 1_886
