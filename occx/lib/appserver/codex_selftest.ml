@@ -41954,6 +41954,203 @@ for line in sys.stdin:
      && any_dp {|"outcome":"created"|} padded
      && any_dp {|"attachmentType":" note26 "|} padded
      && any_dp {|"identityKey":" k26u "|} padded);
+  (* unit round 27: name/identity unicode-trim value arms
+     (project/section/thread names, idempotency key,
+     sectionId blankness; rejections leave state untouched,
+     padded names echo trimmed). *)
+  let module NT =
+    Codex_appserver.Codex_appserver_unit_name_trim_value_semantics
+  in
+  check
+    "unit name-trim blocked registry unchanged 14 = 13 windows \
+     + 1 macos"
+    (NT.blocked_count = 14 && NT.blocked_windows_count = 13
+    && NT.blocked_macos_count = 1
+    && NT.blocked_converted_this_round = 0
+    && List.length NT.transcribed_modules = 4);
+  check "unit name-trim pure unicode whitespace table"
+    (List.for_all NT.is_blank
+       [
+         "\t\n\x0b\x0c\r ";
+         "\xc2\x85";
+         "\xc2\xa0";
+         "\xe1\x9a\x80";
+         "\xe2\x80\x80\xe2\x80\x8a";
+         "\xe2\x80\xa8\xe2\x80\xa9\xe2\x80\xaf";
+         "\xe2\x81\x9f";
+         "\xe3\x80\x80";
+       ]
+    && NT.trim "\xc2\xa0a\xc2\xa0b\xe3\x80\x80" = "a\xc2\xa0b"
+    && NT.trim "\xe2\x80\x8b" = "\xe2\x80\x8b"
+    && not (NT.is_blank "\xe2\x80\x8b"));
+  check "unit name-trim pure per-arm decisions and codes"
+    (NT.project_name "\xc2\xa0"
+     = Error (-32602, "project name must not be empty")
+    && NT.section_name "\xe3\x80\x80"
+       = Error (-32602, "section name must not be empty")
+    && NT.section_id_params "\xc2\xa0"
+       = Error (-32602, "sectionId must not be empty")
+    && NT.section_id_move "\xc2\xa0"
+       = Error (-32600, "sectionId must not be empty")
+    && NT.thread_name "\xc2\xa0"
+       = Error (-32600, "thread name must not be empty")
+    && NT.idempotency_key " key27 " = Ok " key27 "
+    && NT.idempotency_key (String.make 600 'k')
+       = Error
+           (-32602, "idempotencyKey must be at most 512 bytes"));
+  let extract27 field lines =
+    List.fold_left
+      (fun found line ->
+        match found with
+        | Some _ -> found
+        | None -> (
+            match J.parse line with
+            | Ok json -> (
+                match J.find "result" json with
+                | Some result -> (
+                    match J.find field result with
+                    | Some obj -> J.string_field "id" obj
+                    | None -> None)
+                | None -> None)
+            | Error _ -> None))
+      None lines
+    |> Option.value ~default:""
+  in
+  let proj27_create id name_json key_json =
+    rpc_dp id "project/create"
+      (Printf.sprintf
+         {|{"name":%s,"roots":[{"path":"/tmp"}],"idempotencyKey":%s}|}
+         name_json key_json)
+  in
+  let pid27 = ref "" in
+  check
+    "negative probe project/create unicode-blank name rejects \
+     -32602, key unconsumed, padded name stored trimmed"
+    (let blank = proj27_create 103 {|"\u00a0\u3000"|} {|"key27a"|} in
+     let padded =
+       proj27_create 104 {|"\u00a0Proj27\u3000"|} {|"key27a"|}
+     in
+     pid27 := extract27 "project" padded;
+     any_dp {|"code":-32602|} blank
+     && any_dp "project name must not be empty" blank
+     && !pid27 <> ""
+     && any_dp {|"name":"Proj27"|} padded
+     && not (any_dp "Proj27\\u3000" padded));
+  check
+    "negative probe project/create unicode-blank idempotency \
+     key rejects -32602, padded key verbatim replay"
+    (let blank = proj27_create 105 {|"Proj27b"|} {|"\u2003"|} in
+     let first = proj27_create 106 {|"Proj27b"|} {|" key27b "|} in
+     let replay = proj27_create 107 {|"Other27"|} {|" key27b "|} in
+     any_dp {|"code":-32602|} blank
+     && any_dp "idempotencyKey must not be empty" blank
+     && extract27 "project" first <> ""
+     && extract27 "project" replay = extract27 "project" first
+     && any_dp {|"name":"Proj27b"|} replay);
+  check
+    "negative probe project/update unicode-blank name rejects \
+     -32602 unchanged, padded rename trims"
+    (let blank =
+       rpc_dp 108 "project/update"
+         (Printf.sprintf {|{"projectId":"%s","name":"\u00a0"}|} !pid27)
+     in
+     let read =
+       rpc_dp 109 "project/read"
+         (Printf.sprintf {|{"projectId":"%s"}|} !pid27)
+     in
+     let padded =
+       rpc_dp 110 "project/update"
+         (Printf.sprintf
+            {|{"projectId":"%s","name":"\u2003Proj27u\u202f"}|} !pid27)
+     in
+     any_dp {|"code":-32602|} blank
+     && any_dp "project name must not be empty" blank
+     && any_dp {|"name":"Proj27"|} read
+     && any_dp {|"name":"Proj27u"|} padded);
+  let sid27 = ref "" in
+  check
+    "negative probe threadSection/create unicode-blank name \
+     rejects -32602, padded name stored trimmed"
+    (let blank =
+       rpc_dp 111 "threadSection/create" {|{"name":"\u3000"}|}
+     in
+     let padded =
+       rpc_dp 112 "threadSection/create"
+         {|{"name":"\u00a0Sec27\u2003"}|}
+     in
+     sid27 := extract27 "section" padded;
+     any_dp {|"code":-32602|} blank
+     && any_dp "section name must not be empty" blank
+     && !sid27 <> ""
+     && any_dp {|"name":"Sec27"|} padded);
+  check
+    "negative probe threadSection/update unicode-blank name \
+     and sectionId reject -32602 unchanged, padded trims"
+    (let blank_name =
+       rpc_dp 113 "threadSection/update"
+         (Printf.sprintf {|{"sectionId":"%s","name":"\u00a0"}|} !sid27)
+     in
+     let blank_id =
+       rpc_dp 114 "threadSection/update"
+         {|{"sectionId":"\u00a0","name":"Sec27x"}|}
+     in
+     let list = rpc_dp 115 "threadSection/list" {|{"limit":100}|} in
+     let padded =
+       rpc_dp 116 "threadSection/update"
+         (Printf.sprintf
+            {|{"sectionId":"%s","name":"\u202fSec27u\u00a0"}|} !sid27)
+     in
+     any_dp {|"code":-32602|} blank_name
+     && any_dp "section name must not be empty" blank_name
+     && any_dp {|"code":-32602|} blank_id
+     && any_dp "sectionId must not be empty" blank_id
+     && any_dp {|"name":"Sec27"|} list
+     && any_dp {|"name":"Sec27u"|} padded);
+  check
+    "negative probe threadSection/delete unicode-blank \
+     sectionId rejects empty, not not-found"
+    (let blank =
+       rpc_dp 117 "threadSection/delete" {|{"sectionId":"\u2003"}|}
+     in
+     let list = rpc_dp 118 "threadSection/list" {|{"limit":100}|} in
+     any_dp {|"code":-32602|} blank
+     && any_dp "sectionId must not be empty" blank
+     && not (any_dp "thread section not found" blank)
+     && any_dp {|"name":"Sec27u"|} list);
+  check
+    "negative probe thread/name/set unicode-blank rejects \
+     -32600, padded name trimmed in notify"
+    (let blank =
+       rpc_dp 119 "thread/name/set"
+         (Printf.sprintf
+            {|{"threadId":"%s","name":"\u00a0\u3000"}|} tid_dp)
+     in
+     let padded =
+       rpc_dp 120 "thread/name/set"
+         (Printf.sprintf
+            {|{"threadId":"%s","name":"\u2003Thread27\u00a0"}|} tid_dp)
+     in
+     any_dp {|"code":-32600|} blank
+     && any_dp "thread name must not be empty" blank
+     && any_dp "thread/name/updated" padded
+     && any_dp {|"threadName":"Thread27"|} padded);
+  check
+    "negative probe thread/section/move unicode-blank \
+     sectionId rejects -32600 empty after id parse"
+    (let blank =
+       rpc_dp 121 "thread/section/move"
+         (Printf.sprintf
+            {|{"threadId":"%s","sectionId":"\u00a0"}|} tid_dp)
+     in
+     let bad_id =
+       rpc_dp 122 "thread/section/move"
+         {|{"threadId":"nope","sectionId":"\u00a0"}|}
+     in
+     any_dp {|"code":-32600|} blank
+     && any_dp "sectionId must not be empty" blank
+     && not (any_dp "does not exist" blank)
+     && any_dp "invalid thread id" bad_id
+     && not (any_dp "sectionId must not be empty" bad_id));
   (* completeness census: every remaining upstream test/file/module
      on the appserver line is registered (see COMPLETENESS-CENSUS.md) *)
   check_eq "census remaining tests registered" "3419"

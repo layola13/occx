@@ -123,12 +123,17 @@ let clamp_limit = function
 (* ---- validation (projects.rs validators, all -32602) ---- *)
 
 let validate_name name =
-  let trimmed = String.trim name in
+  (* unit round 27: Rust str::trim is Unicode White_Space,
+     not ASCII String.trim *)
+  let trimmed =
+    Codex_appserver_unit_name_trim_value_semantics.trim name
+  in
   if trimmed = "" then Error "project name must not be empty"
   else Ok trimmed
 
 let validate_idempotency_key key =
-  if String.trim key = "" then
+  if Codex_appserver_unit_name_trim_value_semantics.is_blank key
+  then
     Error "idempotencyKey must not be empty"
   else if String.length key > max_idempotency_key_bytes then
     Error "idempotencyKey must be at most 512 bytes"

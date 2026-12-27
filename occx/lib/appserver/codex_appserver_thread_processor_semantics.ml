@@ -1080,7 +1080,10 @@ let validate_thread_section_appearance ~icon ~color =
       | None -> Ok ())
 
 let thread_section_create_validate ~name ~appearance =
-  let name = trim name in
+  (* unit round 27: Unicode White_Space trim (Rust str::trim) *)
+  let name =
+    Codex_appserver_unit_name_trim_value_semantics.trim name
+  in
   if name = "" then
     Error (E.invalid_params "section name must not be empty")
   else
@@ -1094,10 +1097,14 @@ let thread_section_create_validate ~name ~appearance =
 (* appearance: None = field absent, Some None = clear,
    Some (Some (icon,color)) = set. *)
 let thread_section_update_validate ~name ~section_id ~appearance =
-  let name = trim name in
+  let name =
+    Codex_appserver_unit_name_trim_value_semantics.trim name
+  in
   if name = "" then
     Error (E.invalid_params "section name must not be empty")
-  else if trim section_id = "" then
+  else if
+    Codex_appserver_unit_name_trim_value_semantics.is_blank section_id
+  then
     Error (E.invalid_params "sectionId must not be empty")
   else if section_id = pinned_thread_section_id then
     Error
@@ -1111,7 +1118,9 @@ let thread_section_update_validate ~name ~section_id ~appearance =
     | _ -> Ok name
 
 let thread_section_delete_validate ~section_id =
-  if trim section_id = "" then
+  if
+    Codex_appserver_unit_name_trim_value_semantics.is_blank section_id
+  then
     Error (E.invalid_params "sectionId must not be empty")
   else if section_id = pinned_thread_section_id then
     Error

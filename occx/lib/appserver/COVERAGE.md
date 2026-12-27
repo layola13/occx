@@ -10255,3 +10255,44 @@ one unrelated sigterm check flaked once and passed on rerun);
 - Selftest: 1857 checks, 0 failures (dune -j 2,
   TMPDIR/build-dir under ~/workspace/.tmp-cache/s4-appserver;
   frozen run 1857 checks with the 1 unicode-blank failure).
+
+## Unit-test round 27 (tui-support fifth round): name/identity unicode-trim value arms
+
+- Transcribed projects.rs validate_name /
+  validate_idempotency_key, thread_sections.rs
+  create/update/delete name + sectionId arms,
+  thread_processor.rs thread/section/move sectionId arm
+  and core util normalize_thread_name into
+  `codex_appserver_unit_name_trim_value_semantics.ml`
+  (shared Rust str::trim = Unicode White_Space), wired
+  fail-closed in the project wiring, section validate,
+  queue/goal wiring normalize_thread_name and the
+  section/move guard in codex_processors.ml.  Lion
+  four-class: pure semantic = trim/blankness decisions +
+  per-arm codes/wording; mock IO = in-process dispatch
+  probes; blocked = the 14 native census arms;
+  implementation detail = none beyond pinned wording.
+  ococ overlap: none, registered.
+- Frozen first: 11 new checks, 3 passed pre-fix (blocked
+  registry, pure trim table, pure decisions), 8
+  production failures clustered fail-open: ASCII
+  String.trim accepted and stored NBSP/ideographic-space
+  -only project/section/thread names, kept unicode
+  padding on stored names, minted a project on an
+  NBSP-only idempotency key, and sent NBSP-only
+  sectionIds to not-found instead of the empty wording.
+  Fixed: Unicode White_Space trim on all five surfaces
+  (project name -32602, idempotency key blank -32602
+  with padded key still verbatim, section name/sectionId
+  -32602, thread name -32600, section/move sectionId
+  -32600 after the id parse); interior whitespace and
+  U+200B preserved.
+- Census verdicts: unchanged 3,405 consistent / 14 blocked
+  (13 windows / 1 macOS native arms, re-audited per arm,
+  0 conversions; registration 421 + 3,419 = 3,840).
+- Selftest: 1868 checks (dune -j 2, TMPDIR/build-dir
+  under ~/workspace/.tmp-cache/s5-appserver; frozen run
+  showed the 8 production failures; the known
+  update-loop sigterm flake and the attachment/list
+  same-second id-order flake appeared on some reruns
+  and passed on others).

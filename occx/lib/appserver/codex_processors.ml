@@ -5007,7 +5007,9 @@ let dispatch ctx id wire raw_params =
               let section_id = str_field params "sectionId" in
               let before_id = str_field params "beforeThreadId" in
               match section_id with
-              | Some section when String.trim section = "" ->
+              | Some section
+                when Codex_appserver_unit_name_trim_value_semantics
+                     .is_blank section ->
                   invalid id "sectionId must not be empty"
               | None when before_id <> None ->
                   invalid id

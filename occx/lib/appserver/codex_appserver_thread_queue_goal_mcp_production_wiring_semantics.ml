@@ -499,9 +499,12 @@ let no_goal_error thread_id =
   Printf.sprintf "cannot update goal for thread %s: no goal exists"
     thread_id
 
-(* normalize_thread_name: trim, empty rejects. *)
+(* normalize_thread_name: trim, empty rejects (unit round
+   27: Unicode White_Space trim, Rust str::trim). *)
 let normalize_thread_name name =
-  let trimmed = String.trim name in
+  let trimmed =
+    Codex_appserver_unit_name_trim_value_semantics.trim name
+  in
   if trimmed = "" then Error "thread name must not be empty"
   else Ok trimmed
 
