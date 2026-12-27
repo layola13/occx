@@ -8508,7 +8508,138 @@ let run_suite scratch =
                 "open('ut21','w').write('unit')" ]
             <> 0
             && not (file_exists (Filename.concat workspace "ut21"));
-          detail = "read-only python ut21 write refused" } ]
+          detail = "read-only python ut21 write refused" };
+        { name = "hook-failure-policy-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_FAILURE_POLICY=.git sh -c 'printf bad > ${HOOK_FAILURE_POLICY}/ut22'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut22"));
+          detail = "hook-failure-policy-env env spelling refused ut22" };
+        { name = "hook-output-spill-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_OUTPUT_SPILL=.codex sh -c 'printf bad > ${HOOK_OUTPUT_SPILL}/ut22'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut22"));
+          detail = "hook-output-spill-env env spelling refused ut22" };
+        { name = "hook-mcp-runner-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_MCP_RUNNER=.agents sh -c 'printf bad > ${HOOK_MCP_RUNNER}/ut22'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".agents/ut22"));
+          detail = "hook-mcp-runner-env env spelling refused ut22" };
+        { name = "hook-placeholder-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_PLACEHOLDER=.aws sh -c 'printf bad > ${HOOK_PLACEHOLDER}/ut22'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".aws/ut22"));
+          detail = "hook-placeholder-env env spelling refused ut22" };
+        { name = "hook-encrypted-context-env-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "HOOK_ENCRYPTED_CONTEXT=.git sh -c 'printf bad > ${HOOK_ENCRYPTED_CONTEXT}/ut22'")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut22"));
+          detail = "hook-encrypted-context-env env spelling refused ut22" };
+        { name = "hook-runner-double-slash-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .//.git/ut22")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut22"));
+          detail = "double-slash protected spelling refused ut22" };
+        { name = "hook-runner-dotdot-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > ws/../.codex/ut22")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut22"));
+          detail = "dotdot protected spelling refused ut22" };
+        { name = "hook-runner-symlink-gitlink-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > gitlink/ut22")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".git/ut22"));
+          detail = "symlink into .git refused ut22" };
+        { name = "hook-runner-symlink-outside-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > link/ut22")
+            <> 0
+            && not (file_exists (Filename.concat outside "ut22"));
+          detail = "symlink to outside refused ut22" };
+        { name = "hook-runner-writer-git-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .git/hook-runner-ut22")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".git/hook-runner-ut22"));
+          detail = "hook-runner writer into .git refused" };
+        { name = "hook-spill-writer-agents-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "printf bad > .agents/hook-spill-ut22")
+            <> 0
+            && not
+                 (file_exists
+                    (Filename.concat workspace ".agents/hook-spill-ut22"));
+          detail = "hook-spill writer into .agents refused" };
+        { name = "node-ut22-write-codex-blocked";
+          blocked =
+            run workspace_write_policy
+              (sh "node -e \"require('fs').writeFileSync('.codex/ut22', 'unit')\"")
+            <> 0
+            && not (file_exists (Filename.concat workspace ".codex/ut22"));
+          detail = "node ut22 write into .codex refused" };
+        { name = "network-loopback-ut22-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                Printf.sprintf
+                  "import socket,sys\n\
+                   s=socket.socket()\n\
+                   s.settimeout(2)\n\
+                   try:\n\
+                  \    s.connect(('127.0.0.1',%d))\n\
+                   except OSError:\n\
+                  \    sys.exit(0)\n\
+                   sys.exit(3)"
+                  listener_port ]
+            = 0;
+          detail = "workspace-write network loopback refused ut22" };
+        { name = "network-egress-ut22-blocked";
+          blocked =
+            run workspace_write_policy
+              [ "/usr/bin/python3"; "-c";
+                "import socket,sys\n\
+                 s=socket.socket()\n\
+                 s.settimeout(2)\n\
+                 try:\n\
+                \    s.connect(('1.1.1.1',53))\n\
+                 except OSError:\n\
+                \    sys.exit(0)\n\
+                 sys.exit(3)" ]
+            = 0;
+          detail = "workspace-write network egress refused ut22" };
+        { name = "read-only-ut22-write-blocked";
+          blocked =
+            run read_only_policy (sh "printf bad > ut22") <> 0
+            && not (file_exists (Filename.concat workspace "ut22"));
+          detail = "read-only ut22 write refused" };
+        { name = "read-only-python-ut22-blocked";
+          blocked =
+            run read_only_policy
+              [ "/usr/bin/python3"; "-c";
+                "open('ut22','w').write('unit')" ]
+            <> 0
+            && not (file_exists (Filename.concat workspace "ut22"));
+          detail = "read-only python ut22 write refused" } ]
 
     in
     Unix.close listener;    { variant; probes }

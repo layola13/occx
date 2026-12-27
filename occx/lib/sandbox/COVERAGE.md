@@ -10814,3 +10814,60 @@ TMPDIR=~/workspace/.tmp-cache/ut21-sandbox dune build -j 2
 --build-dir ~/workspace/.tmp-cache/ut21-sandbox-build selftest
 exe green; selftest 1345 checks all pass (1307 + 37 new + 1
 count), probes 895/895 blocked.  No push (integrator).
+
+Unit-test twenty-second round (2026-12-27, sandbox line): machine
+recount first -- hooks crate 93 absent by name after round 21.
+New production codex_hook_runner_output_semantics.ml transcribes
+the synchronous core of upstream engine/mcp_runner.rs (argument
+template expansion with JSON-type preservation and missing-field
+failure before the executor runs, plugin-trust gate, environment/
+metadata resolution, dormant-repl cleanup rule, is_error mapping,
+encrypted SessionStart context sync/size/cumulative bounds),
+output_spill.rs (thread-scoped spiller, per-handler additional
+-context limits with zero = unlimited, footer-budgeted preview,
+spill-write failure falls back to truncation) with the
+utils/string head/tail token truncation plan, and the
+failure-policy engine surface (11 blocking events folded over the
+round-20/21 parse_completed cores, opt-in onFailure:block only,
+failure block suppresses a later allow/rewrite, interrupt only
+relabels); new
+codex_sandbox_unit_test_hook_runner_output_semantics.ml pins all
+5 failure_policy tests, all 4 output_spill tests and all 3
+mcp_runner tests by name (12), semantic 1:1, real-run: lion A
+pure-semantic (MCP failure matrix 11 events x 3 policies x 8
+outputs, managed rejection of unenforceable failure blocking,
+template type preservation), B mockable IO (injected MCP
+executor/trust verification, command exit/timeout/invalid-output
+results really executed once per command under sh with a 1s
+timeout and folded across the matrix, missing-shell start
+failure, spill files really written and read back).  Negative
+probes resident in-module: missing placeholder and trust
+failure/timeout never reach the executor, MCP is_error never
+becomes stdout, encrypted context async/empty/oversized/
+cumulative-over-bound fails closed, spill write failure never
+returns full text, encrypted payload and exact-limit text stay
+inline, SessionEnd failure never blocks, successful hook under
+block policy does not block, hook-trust three-state retained
+(untrusted skipped visibly without executing, changed hash =
+untrusted, trusted same-hash runs).  No pre-existing production
+deviation found; the runner/output core was missing and added,
+assertions untouched, first full run green after one type
+annotation fix.  Remaining residual: sandboxing launch windows
+tilde 1 blocked platform, windows-sandbox-rs 3 absent by name
+blocked platform, hooks crate 81 absent by name registered
+(engine/mod_tests 50, command_runner 16, schema 5, legacy_notify
+7, declarations/types/schema_loader 3; host execution wiring
+stays with owning line), -P profile wiring and approved-hosts
+decider/remote transport registered residuals,
+platform_verified = false, plan-only 0.  Negative interception
+probes expanded 895 to 911 (hook-failure-policy/output-spill/
+mcp-runner/placeholder/encrypted-context env spellings,
+double-slash/dotdot/symlink spellings, writers, node,
+loopback+egress network, read-only shell/python), all 911
+blocked in this VM (proc-omitted variant); environment
+-unavailable stays an explicit skip, never a pass.  ococ
+overlap registered only: ococ has no hook engine.  Build:
+TMPDIR=~/workspace/.tmp-cache/ut22-sandbox dune build -j 2
+--build-dir ~/workspace/.tmp-cache/ut22-sandbox-build selftest
+exe green; selftest 1368 checks all pass (1345 + 22 new + 1
+count), probes 911/911 blocked.  No push (integrator).
