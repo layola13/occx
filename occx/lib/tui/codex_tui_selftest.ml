@@ -5995,4 +5995,12 @@ let () =
   check "unit test verdicts markdown render widgets text registry"
     Codex_unit_test_verdicts
     .markdown_render_widgets_text_registry_pin;
+  check "unit top misc pets ui tree census registry"
+    Codex_unit_test_top_misc_pets_ui_tree_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit top misc pets ui tree " ^ name) ok)
+    Codex_unit_test_top_misc_pets_ui_tree_checks.all_pins;
+  check "unit test verdicts top misc pets ui tree registry"
+    Codex_unit_test_verdicts.top_misc_pets_ui_tree_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

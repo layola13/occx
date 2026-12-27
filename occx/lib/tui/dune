@@ -873,6 +873,9 @@
   codex_markdown_render_widgets_text_state
   codex_unit_test_markdown_render_widgets_text_census
   codex_unit_test_markdown_render_widgets_text_checks))
+  codex_top_misc_pets_ui_tree_state
+  codex_unit_test_top_misc_pets_ui_tree_census
+  codex_unit_test_top_misc_pets_ui_tree_checks))
 
 (executable
  (name codex_tui_selftest)

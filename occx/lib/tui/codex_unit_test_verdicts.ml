@@ -6966,3 +6966,65 @@ let markdown_render_widgets_text_registry_pin =
   && markdown_render_widgets_text_wiring_debt = 70
   && registered_total_after_markdown_render_widgets_text = 6_982
   && residual_after_markdown_render_widgets_text = 425
+(* Support round 11 line G (provider supporting tui):
+   top-level misc remainder, 70 net new name-checked
+   against all prior censuses/checks/verdicts (table_detect
+   12 already counted, not re-claimed; ui_tree remaining
+   39 left for later lines).  A+B 29 vs D 41 dual caliber,
+   C 0, live-wired 0 wiring debt 70.  No true diff found:
+   sixel pins run the existing pager surface and hold;
+   other pins encode upstream semantics in the new state
+   module without a live caller, registered as debt. *)
+let top_misc_pets_ui_tree_clusters =
+  [ { upstream_file = "src/pets (frames/image_protocol/sixel)";
+      upstream_tests = 13; verdict = Consistent;
+      occx_check = "unit top misc pets ui tree prepare_png*";
+      note = "kitty chunking/tmux wrap/protocol parse; auto-in-tmux unsupported; sixel exact bytes via pager surface" };
+    { upstream_file = "src/reactive/edits_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit top misc pets ui tree superseded*";
+      note = "superseded errors hidden; latest error rolls back to server-updated confirmed" };
+    { upstream_file = "src/session_logs/files_tests.rs";
+      upstream_tests = 4; verdict = Consistent;
+      occx_check = "unit top misc pets ui tree cleanup*";
+      note = "last-activity expiry both files; failed rotation keeps pair; 0o700 new root; feedback no links" };
+    { upstream_file = "src/wrapping_reuse_tests.rs";
+      upstream_tests = 2; verdict = Consistent;
+      occx_check = "unit top misc pets ui tree custom_word*";
+      note = "separator reprocesses remainder with source ranges; first-fit equals generic" };
+    { upstream_file = "src/ui_tree_tests.rs (596-1669)";
+      upstream_tests = 49; verdict = Consistent;
+      occx_check = "unit top misc pets ui tree directly*";
+      note = "color contract, sanitize, grapheme links, col/row gaps, justify/clamp painted rows D-frozen" } ]
+
+let top_misc_pets_ui_tree_mapped_tests =
+  List.fold_left (fun acc c -> acc + c.upstream_tests) 0
+    top_misc_pets_ui_tree_clusters
+
+let top_misc_pets_ui_tree_blocked_tests = 0
+let top_misc_pets_ui_tree_semantic_pins = 17 + 12
+let top_misc_pets_ui_tree_snapshot_frozen = 41
+let top_misc_pets_ui_tree_live_wired = 0
+let top_misc_pets_ui_tree_wiring_debt = 70
+
+let registered_total_after_top_misc_pets_ui_tree =
+  registered_total_after_support_round_ten
+  + top_misc_pets_ui_tree_mapped_tests
+
+let residual_after_top_misc_pets_ui_tree =
+  upstream_denominator
+  - registered_total_after_top_misc_pets_ui_tree
+
+let top_misc_pets_ui_tree_registry_pin =
+  top_misc_pets_ui_tree_mapped_tests = 70
+  && List.length top_misc_pets_ui_tree_clusters = 5
+  && top_misc_pets_ui_tree_blocked_tests = 0
+  && top_misc_pets_ui_tree_semantic_pins = 29
+  && top_misc_pets_ui_tree_snapshot_frozen = 41
+  && top_misc_pets_ui_tree_semantic_pins
+     + top_misc_pets_ui_tree_snapshot_frozen
+     = top_misc_pets_ui_tree_mapped_tests
+  && top_misc_pets_ui_tree_live_wired = 0
+  && top_misc_pets_ui_tree_wiring_debt = 70
+  && registered_total_after_top_misc_pets_ui_tree = 6_982
+  && residual_after_top_misc_pets_ui_tree = 425
