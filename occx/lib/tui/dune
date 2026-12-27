@@ -862,17 +862,17 @@
   codex_chatwidget_dot_ide_streaming_state
   codex_unit_test_chatwidget_dot_ide_streaming_census
   codex_unit_test_chatwidget_dot_ide_streaming_checks
-  codex_unit_test_chatwidget_exhaustion_census))
-  codex_unit_test_keymap_terminal_theme_statusline_exhaustion_census))
+  codex_unit_test_chatwidget_exhaustion_census
+  codex_unit_test_keymap_terminal_theme_statusline_exhaustion_census
   codex_bottom_pane_gap_state
   codex_unit_test_bottom_pane_gap_census
-  codex_unit_test_bottom_pane_gap_checks))
+  codex_unit_test_bottom_pane_gap_checks
   codex_ui_tree_layout_badge_state
   codex_unit_test_ui_tree_layout_badge_census
-  codex_unit_test_ui_tree_layout_badge_checks))
+  codex_unit_test_ui_tree_layout_badge_checks
   codex_markdown_render_widgets_text_state
   codex_unit_test_markdown_render_widgets_text_census
-  codex_unit_test_markdown_render_widgets_text_checks))
+  codex_unit_test_markdown_render_widgets_text_checks
   codex_top_misc_pets_ui_tree_state
   codex_unit_test_top_misc_pets_ui_tree_census
   codex_unit_test_top_misc_pets_ui_tree_checks))

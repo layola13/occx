@@ -6003,4 +6003,7 @@ let () =
     Codex_unit_test_top_misc_pets_ui_tree_checks.all_pins;
   check "unit test verdicts top misc pets ui tree registry"
     Codex_unit_test_verdicts.top_misc_pets_ui_tree_registry_pin;
+  check "support round eleven integration registry"
+    Codex_unit_test_verdicts
+    .support_round_eleven_integration_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

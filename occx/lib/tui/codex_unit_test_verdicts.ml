@@ -7028,3 +7028,46 @@ let top_misc_pets_ui_tree_registry_pin =
   && top_misc_pets_ui_tree_wiring_debt = 70
   && registered_total_after_top_misc_pets_ui_tree = 6_982
   && residual_after_top_misc_pets_ui_tree = 425
+
+(* Support round 11 integration: A/C/F clusters exhausted (0 net
+   new, census-pinned). B/D/E/G claimed 70+72+70+70=282 gross,
+   but name-level union across the four censuses is 153 unique
+   names, of which 41 were already registered before the round
+   (B bottom_pane pin-gap names), so unified truly-new names
+   are 112, never the summed standalone figures. Arithmetic
+   registry 6912+112=7024, residual 495-112=383. Name-level
+   caliber separately: upstream tui test names absent from the
+   census/checks/verdicts/selftest corpus fell 137 -> 29
+   (ui_tree_tests 17 + table_detect 12; table_detect names were
+   counted in earlier verdicts arithmetic, hence the caliber
+   gap). The arithmetic residual is inflated by early
+   count-only rounds; do not fill it by re-claiming. *)
+let support_round_eleven_claimed_net_new = 70 + 72 + 70 + 70
+let support_round_eleven_unique_claimed_names = 153
+let support_round_eleven_already_registered_names = 41
+let support_round_eleven_net_new_names =
+  support_round_eleven_unique_claimed_names
+  - support_round_eleven_already_registered_names
+let support_round_eleven_gross_semantic_pins = 63 + 58 + 56 + 29
+let support_round_eleven_gross_snapshot_frozen = 7 + 14 + 14 + 41
+let support_round_eleven_blocked = 0
+let support_round_eleven_live_wired = 0
+let support_round_eleven_wiring_debt = 282
+let registered_total_after_support_round_eleven =
+  registered_total_after_support_round_ten
+  + support_round_eleven_net_new_names
+let residual_after_support_round_eleven =
+  upstream_denominator - registered_total_after_support_round_eleven
+let support_round_eleven_name_level_unregistered_before = 137
+let support_round_eleven_name_level_unregistered_after = 29
+let support_round_eleven_integration_registry_pin =
+  support_round_eleven_claimed_net_new = 282
+  && support_round_eleven_net_new_names = 112
+  && support_round_eleven_gross_semantic_pins
+     + support_round_eleven_gross_snapshot_frozen
+     = support_round_eleven_claimed_net_new
+  && support_round_eleven_blocked = 0
+  && support_round_eleven_live_wired = 0
+  && registered_total_after_support_round_eleven = 7_024
+  && residual_after_support_round_eleven = 383
+  && support_round_eleven_name_level_unregistered_after = 29
