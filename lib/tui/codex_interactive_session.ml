@@ -147,6 +147,10 @@ let turn_context session =
         in
         register_completed_activity session ~label:command
           ~result:(Printf.sprintf "exit %d" exit_code);
+        (* agent text streamed before this tool call
+           commits above the tool cell; an intervening
+           message also breaks Explored grouping *)
+        finalize_streaming session;
         (match Codex_exec_cell.parsed_label command with
          | Some (label, value) -> (
              let chat = session.app.chat in

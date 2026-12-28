@@ -67,6 +67,46 @@ let pty_harness () =
                 ctx.emit_delta "Got your answer, thanks.";
                 Ok ()
             | Error msg -> Error msg
+          else if contains "toolwaterfall please" then (
+            (* screenshot shape: agent text, exec + patch
+               tool cells, then more agent text *)
+            ctx.emit_delta "making the games folder";
+            Codex_root_supply.on_command ~duration_ms:707 ctx
+              "mkdir -p games && seq 1 20"
+              (String.concat "\n"
+                 (List.init 20 (fun i -> string_of_int (i + 1))))
+              (Some 0);
+            let feed = Codex_root_supply.create_tool_feed ctx in
+            Codex_root_supply.note_tool_call feed ~call_id:"call_w"
+              ~namespace:None ~name:"apply_patch"
+              ~arguments:
+                {|{"input":"*** Begin Patch\n*** Add File: games/index.html\n+<html>game</html>\n*** End Patch"}|}
+              ~custom_input:None;
+            Codex_root_supply.note_tool_output feed
+              ~call_id:"call_w" ~output:"Success";
+            ctx.emit_delta "game written";
+            Ok ())
+          else if contains "agents please" then (
+            ctx.emit_delta "delegating to a subagent";
+            let feed = Codex_root_supply.create_tool_feed ctx in
+            Codex_root_supply.note_tool_call feed ~call_id:"s1"
+              ~namespace:(Some "multi_agent_v1")
+              ~name:"spawn_agent"
+              ~arguments:
+                {|{"message":"build the game page","agent_type":"worker"}|}
+              ~custom_input:None;
+            Codex_root_supply.note_tool_output feed ~call_id:"s1"
+              ~output:{|{"agent_id":"agent-1","nickname":"Ada"}|};
+            Codex_root_supply.note_tool_call feed ~call_id:"w1"
+              ~namespace:(Some "multi_agent_v1")
+              ~name:"wait_agent"
+              ~arguments:{|{"targets":["agent-1"]}|}
+              ~custom_input:None;
+            Codex_root_supply.note_tool_output feed ~call_id:"w1"
+              ~output:
+                {|{"status":{"agent-1":{"completed":"game done"}},"timed_out":false}|};
+            ctx.emit_delta "subagent finished";
+            Ok ())
           else if contains "longexec please" then (
             Codex_root_supply.on_command ~duration_ms:707 ctx "seq 1 20"
               (String.concat "\n"
@@ -2038,7 +2078,13 @@ let () =
        ~arguments:{|{"input":"*** Add File: a.txt\n*** Update File: b.txt"}|}
        ~custom_input:None;
      Codex_root_supply.note_tool_output feed ~call_id:"c1"
-       ~output:"ok";
+       ~output:"Success. Updated the following files:\nA a.txt\nM b.txt";
+     Codex_root_supply.note_tool_call feed ~call_id:"c1f"
+       ~namespace:None ~name:"apply_patch"
+       ~arguments:{|{"input":"*** Add File: c.txt"}|}
+       ~custom_input:None;
+     Codex_root_supply.note_tool_output feed ~call_id:"c1f"
+       ~output:"unsupported custom tool call: apply_patch";
      Codex_root_supply.note_tool_call feed ~call_id:"c2"
        ~namespace:(Some "srv") ~name:"lookup" ~arguments:"{}"
        ~custom_input:None;
@@ -2106,7 +2152,8 @@ let () =
      in
      List.rev !emitted
      = [ "exec:echo hi:hi\nerr:3"; "patch:Edited a.txt";
-         "patch:Edited b.txt"; "mcp:srv/lookup:found" ]
+         "patch:Edited b.txt"; "patch-failure";
+         "mcp:srv/lookup:found" ]
      && answers
         = Ok {|{"answers":{"color":{"answers":["Red"]}}}|}
      && elicitation
@@ -2126,6 +2173,119 @@ let () =
           (Codex_root_supply.approve_exec ctx
              ~thread_id:"thread-1" ~command:"echo hi"
              ~reason:None ~prefix:[ "echo" ]));
+
+  (* --- tool waterfall probe (user screenshot
+     2026-12-28): agent text, then folded tool cells,
+     then later agent text, in that order; long exec
+     output folds to the 3-line preview + expand row,
+     never the full output.  The live entry wiring
+     (bin/main on_command + tool feed) is verified by
+     PTY/mock against the real binary. --- *)
+  check "probe tool cells in waterfall order folded"
+    (let module H = Codex_history_cell in
+     let tr = H.stream_delta H.empty_transcript "making games" in
+     let tr = H.finalize_stream tr in
+     let tr =
+       H.commit tr
+         (H.Exec
+            { command = "mkdir -p games && seq 1 20";
+              output =
+                String.concat "\n"
+                  (List.init 20 (fun i -> string_of_int (i + 1)));
+              status = H.Completed 0;
+              duration_ms = Some 707 })
+     in
+     let tr =
+       H.commit tr (H.Patch { summary = "Edited games/index.html" })
+     in
+     let tr = H.stream_delta tr "game written" in
+     let lines =
+       Codex_history_render.render_transcript ~width:80 tr
+       |> Codex_style.lines_text
+     in
+     let index_of needle =
+       let rec go i = function
+         | [] -> -1
+         | line :: rest ->
+             let n = String.length line
+             and m = String.length needle in
+             let rec find j =
+               j + m <= n
+               && (String.sub line j m = needle || find (j + 1))
+             in
+             if find 0 then i else go (i + 1) rest
+       in
+       go 0 lines
+     in
+     index_of "making games" >= 0
+     && index_of "making games" < index_of "Ran mkdir -p games"
+     && index_of "Ran mkdir -p games"
+        < index_of "Edited games/index.html"
+     && index_of "Edited games/index.html"
+        < index_of "game written"
+     && index_of "+ 17 lines (^t to expand)" >= 0
+     && index_of "20" >= 0
+     && not (List.mem "    1" lines)
+     && List.length lines < 14);
+
+  (* --- subagent waterfall probe: spawn/wait/close cells
+     visible with status, upstream multi_agents.rs
+     titles; waiting row emits at call time --- *)
+  check "probe subagent cells spawn wait close"
+    (let cells = ref [] in
+     let ctx : Codex_interactive_session.turn_context =
+       { emit_delta = (fun _ -> ());
+         emit_cell =
+           (fun cell ->
+             cells :=
+               (match cell with
+                | Codex_history_cell.Agent_activity
+                    { title; details } ->
+                    title ^ "|" ^ String.concat ";" details
+                | other -> Codex_history_cell.kind_name other)
+               :: !cells);
+         emit_exec =
+           (fun ~duration_ms:_ ~command:_ ~output:_ ~exit_code:_ ->
+             ());
+         emit_patch = (fun ~summary:_ -> ());
+         emit_mcp_tool_call =
+           (fun ~server:_ ~tool:_ ~output:_ -> ());
+         request_approval =
+           (fun _ -> Codex_approval.Command Codex_approval.Accept);
+         request_user_input = (fun _ -> None);
+         request_elicitation =
+           (fun _ -> Codex_elicitation_surface.Elicitation_cancel);
+         poll_input = (fun () -> ());
+         interrupted = (fun () -> false) }
+     in
+     let feed = Codex_root_supply.create_tool_feed ctx in
+     Codex_root_supply.note_tool_call feed ~call_id:"s1"
+       ~namespace:(Some "multi_agent_v1") ~name:"spawn_agent"
+       ~arguments:
+         {|{"message":"build the game page","agent_type":"worker","model":"gpt-mock","reasoning_effort":"high"}|}
+       ~custom_input:None;
+     Codex_root_supply.note_tool_output feed ~call_id:"s1"
+       ~output:{|{"agent_id":"agent-1","nickname":"Ada"}|};
+     Codex_root_supply.note_tool_call feed ~call_id:"w1"
+       ~namespace:(Some "multi_agent_v1") ~name:"wait_agent"
+       ~arguments:{|{"targets":["agent-1"]}|} ~custom_input:None;
+     let waiting_visible_at_call =
+       List.mem "Waiting for agent-1|" !cells
+     in
+     Codex_root_supply.note_tool_output feed ~call_id:"w1"
+       ~output:
+         {|{"status":{"agent-1":{"completed":"game done"}},"timed_out":false}|};
+     Codex_root_supply.note_tool_call feed ~call_id:"c1"
+       ~namespace:(Some "multi_agent_v1") ~name:"close_agent"
+       ~arguments:{|{"target":"agent-1"}|} ~custom_input:None;
+     Codex_root_supply.note_tool_output feed ~call_id:"c1"
+       ~output:{|{"status":"shutdown"}|};
+     waiting_visible_at_call
+     && List.rev !cells
+        = [ "Spawned Ada [worker] (gpt-mock high)|build the game page";
+            "Waiting for agent-1|";
+            "Finished waiting|agent-1: Completed - game done";
+            "Closed agent-1|" ]);
 
   (* --- unit-test surface scan (upstream 52baeae test
      assertions, semantic mapping; verdict registry in

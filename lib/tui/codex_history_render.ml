@@ -78,6 +78,10 @@ let sanitize_cell = function
           output = sanitize_cell_text output }
   | Web_search { query } ->
       Web_search { query = sanitize_cell_text query }
+  | Agent_activity { title; details } ->
+      Agent_activity
+        { title = sanitize_cell_text title;
+          details = List.map sanitize_cell_text details }
   | Approval_decision { label } ->
       Approval_decision { label = sanitize_cell_text label }
   | Interruption_notice _ as cell -> cell
@@ -385,13 +389,26 @@ let render_cell ?(width = 80) cell =
       @ with_prefix continuation (Codex_markdown.render ~width:inner text)
   | Plan_update { text } -> wrap_plain ~width agent_prefix text
   | Mcp_tool_call { server; tool; output } ->
-      wrap_plain ~width agent_prefix (server ^ "." ^ tool)
+      wrap_plain ~width agent_prefix
+        (if server = "" then tool else server ^ "." ^ tool)
       @ (if output = "" then []
          else
            Codex_exec_cell.truncate_output output
            |> List.map (fun l -> [ span (continuation ^ l) ]))
   | Web_search { query } ->
       wrap_plain ~width agent_prefix ("Searching the web " ^ query)
+  | Agent_activity { title; details } ->
+      (* multi_agents.rs collab_event: dim bullet, bold
+         title, detail rows under a connector *)
+      [ [ span ~style:(dim default_style) "\xe2\x80\xa2 ";
+          span ~style:(bold default_style) title ] ]
+      @ List.concat
+          (List.mapi
+             (fun i detail ->
+               wrap_plain ~width
+                 (if i = 0 then "  \xe2\x94\x94 " else "    ")
+                 detail)
+             details)
   | Approval_decision { label } -> wrap_plain ~width agent_prefix label
   | Interruption_notice _ ->
       [ [ span

@@ -158,13 +158,258 @@ type tool_feed = {
 let create_tool_feed ctx =
   { feed_ctx = ctx; feed_pending = Hashtbl.create 16 }
 
+
+(* ---- collab / subagent cells (multi_agents.rs) ---- *)
+
+let collab_tool_names =
+  [ "spawn_agent"; "send_input"; "resume_agent"; "wait_agent";
+    "close_agent"; "send_message"; "followup_task";
+    "interrupt_agent"; "list_agents" ]
+
+let arg_string arguments fields =
+  match Surface.parse_json arguments with
+  | Some obj ->
+      List.find_map
+        (fun field ->
+          match Surface.json_field obj field with
+          | Some (Surface.JStr value) when String.trim value <> "" ->
+              Some value
+          | _ -> None)
+        fields
+  | None -> None
+
+let arg_string_list arguments field =
+  match Surface.parse_json arguments with
+  | Some obj -> (
+      match Surface.json_field obj field with
+      | Some (Surface.JArr items) ->
+          List.filter_map
+            (function Surface.JStr s -> Some s | _ -> None)
+            items
+      | Some (Surface.JStr s) -> [ s ]
+      | _ -> [])
+  | None -> []
+
+let preview ~max text =
+  let text =
+    text |> String.split_on_char '\n'
+    |> List.map String.trim
+    |> List.filter (fun l -> l <> "")
+    |> String.concat " "
+  in
+  if String.length text <= max then text
+  else String.sub text 0 max ^ "\xe2\x80\xa6"
+
+let prompt_preview arguments =
+  match
+    arg_string arguments [ "message"; "prompt"; "task"; "input" ]
+  with
+  | Some text -> Some (preview ~max:160 text)
+  | None -> (
+      match Surface.parse_json arguments with
+      | Some obj -> (
+          match Surface.json_field obj "items" with
+          | Some (Surface.JArr items) ->
+              let texts =
+                List.filter_map
+                  (fun item ->
+                    match Surface.json_field item "text" with
+                    | Some (Surface.JStr t) -> Some t
+                    | _ -> None)
+                  items
+              in
+              if texts = [] then None
+              else Some (preview ~max:160 (String.concat " " texts))
+          | _ -> None)
+      | None -> None)
+
+let agent_target arguments =
+  Option.value
+    (arg_string arguments
+       [ "target"; "agent_id"; "id"; "agent_path"; "task_name" ])
+    ~default:"agent"
+
+let emit_agent_activity (ctx : turn_context) ~title ~details =
+  ctx.emit_cell
+    (Codex_history_cell.Agent_activity { title; details })
+
+(* status_summary_spans: pending_init/running/interrupted/
+   completed [- message]/errored/shutdown/not_found *)
+let status_summary = function
+  | Surface.JStr "pending_init" -> "Pending init"
+  | Surface.JStr "running" -> "Running"
+  | Surface.JStr "interrupted" -> "Interrupted"
+  | Surface.JStr "shutdown" -> "Shutdown"
+  | Surface.JStr "not_found" -> "Not found"
+  | Surface.JStr other -> other
+  | Surface.JObj fields -> (
+      match List.assoc_opt "completed" fields with
+      | Some (Surface.JStr message) ->
+          "Completed - " ^ preview ~max:240 message
+      | Some _ -> "Completed"
+      | None -> (
+          match List.assoc_opt "errored" fields with
+          | Some (Surface.JStr message) ->
+              "Error - " ^ preview ~max:160 message
+          | _ -> "Error"))
+  | _ -> "Unknown"
+
+let collab_begin_cell ctx ~name ~arguments =
+  match name with
+  | "wait_agent" ->
+      let targets =
+        arg_string_list arguments "targets"
+        @ arg_string_list arguments "target"
+      in
+      let title =
+        match targets with
+        | [ target ] -> "Waiting for " ^ target
+        | [] -> "Waiting for agents"
+        | many ->
+            Printf.sprintf "Waiting for %d agents"
+              (List.length many)
+      in
+      emit_agent_activity ctx ~title
+        ~details:(if List.length targets > 1 then targets else [])
+  | "resume_agent" ->
+      emit_agent_activity ctx
+        ~title:("Resuming " ^ agent_target arguments)
+        ~details:[]
+  | _ -> ()
+
+let collab_end_cell ctx ~name ~arguments ~output =
+  let out_field field =
+    match Surface.parse_json output with
+    | Some obj -> Surface.json_field obj field
+    | None -> None
+  in
+  let out_string field =
+    match out_field field with
+    | Some (Surface.JStr value) when String.trim value <> "" ->
+        Some value
+    | _ -> None
+  in
+  let prompt_detail =
+    match prompt_preview arguments with
+    | Some text -> [ text ]
+    | None -> []
+  in
+  match name with
+  | "spawn_agent" -> (
+      match
+        ( out_string "nickname",
+          out_string "agent_id",
+          arg_string arguments [ "task_name" ] )
+      with
+      | None, None, None ->
+          emit_agent_activity ctx ~title:"Agent spawn failed"
+            ~details:[ preview ~max:160 output ]
+      | nickname, agent_id, task_name ->
+          let label =
+            Option.value nickname
+              ~default:
+                (Option.value task_name
+                   ~default:(Option.value agent_id ~default:"agent"))
+          in
+          let role =
+            match arg_string arguments [ "agent_type" ] with
+            | Some role -> " [" ^ role ^ "]"
+            | None -> ""
+          in
+          let request =
+            match
+              ( arg_string arguments [ "model" ],
+                arg_string arguments [ "reasoning_effort" ] )
+            with
+            | Some model, Some effort ->
+                " (" ^ model ^ " " ^ effort ^ ")"
+            | Some model, None -> " (" ^ model ^ ")"
+            | None, Some effort -> " (" ^ effort ^ ")"
+            | None, None -> ""
+          in
+          emit_agent_activity ctx
+            ~title:("Spawned " ^ label ^ role ^ request)
+            ~details:prompt_detail)
+  | "send_input" ->
+      emit_agent_activity ctx
+        ~title:("Sent input to " ^ agent_target arguments)
+        ~details:prompt_detail
+  | "send_message" | "followup_task" ->
+      emit_agent_activity ctx
+        ~title:("Interacted with " ^ agent_target arguments)
+        ~details:prompt_detail
+  | "resume_agent" ->
+      let detail =
+        match out_field "status" with
+        | Some status -> status_summary status
+        | None -> preview ~max:160 output
+      in
+      emit_agent_activity ctx
+        ~title:("Resumed " ^ agent_target arguments)
+        ~details:[ detail ]
+  | "wait_agent" ->
+      let details =
+        match out_field "status" with
+        | Some (Surface.JObj entries) ->
+            entries
+            |> List.filter (fun (_, status) ->
+                   status <> Surface.JStr "not_found")
+            |> List.map (fun (id, status) ->
+                   id ^ ": " ^ status_summary status)
+        | _ -> []
+      in
+      (match out_field "status" with
+       | Some (Surface.JObj _) ->
+           emit_agent_activity ctx ~title:"Finished waiting"
+             ~details:
+               (if details = [] then [ "No agents completed yet" ]
+                else details)
+       | _ ->
+           emit_agent_activity ctx
+             ~title:"Finished waiting with an error"
+             ~details:[ preview ~max:160 output ])
+  | "close_agent" ->
+      emit_agent_activity ctx
+        ~title:("Closed " ^ agent_target arguments)
+        ~details:[]
+  | "interrupt_agent" ->
+      emit_agent_activity ctx
+        ~title:("Interrupted " ^ agent_target arguments)
+        ~details:[]
+  | "list_agents" ->
+      let details =
+        match out_field "agents" with
+        | Some (Surface.JArr agents) ->
+            List.filter_map
+              (fun agent ->
+                match Surface.json_field agent "agent_name" with
+                | Some (Surface.JStr agent_name) ->
+                    let status =
+                      match
+                        Surface.json_field agent "agent_status"
+                      with
+                      | Some status -> status_summary status
+                      | None -> "Unknown"
+                    in
+                    Some (agent_name ^ ": " ^ status)
+                | _ -> None)
+              agents
+        | _ -> []
+      in
+      emit_agent_activity ctx ~title:"Agents" ~details
+  | _ -> ()
+
 let note_tool_call feed ~call_id ~namespace ~name ~arguments
     ~custom_input =
   Hashtbl.replace feed.feed_pending call_id
     { pending_namespace = namespace;
       pending_name = name;
       pending_arguments = arguments;
-      pending_custom_input = custom_input }
+      pending_custom_input = custom_input };
+  (* live status rows before the (possibly long) dispatch:
+     Waiting for / Resuming, upstream in-progress cells *)
+  if List.mem name collab_tool_names then
+    collab_begin_cell feed.feed_ctx ~name ~arguments
 
 let patch_files input =
   String.split_on_char '\n' input
@@ -253,13 +498,28 @@ let note_tool_output feed ~call_id ~output =
                     (json_string_field call.pending_arguments "input")
                     ~default:call.pending_arguments)
            in
-           (match patch_files input with
-            | [] -> ctx.emit_patch ~summary:"Edited files"
-            | files ->
-                List.iter
-                  (fun file ->
-                    ctx.emit_patch ~summary:("Edited " ^ file))
-                  files)
+           (* only a successful apply shows Edited; a
+              failed/unsupported/denied patch is a failure
+              cell, never a fake edit (upstream patches.rs
+              PatchFailureCell) *)
+           (if
+              String.length output >= 7
+              && String.sub output 0 7 = "Success"
+            then
+              match patch_files input with
+              | [] -> ctx.emit_patch ~summary:"Edited files"
+              | files ->
+                  List.iter
+                    (fun file ->
+                      ctx.emit_patch ~summary:("Edited " ^ file))
+                    files
+            else
+              ctx.emit_cell
+                (Codex_history_cell.Patch_failure
+                   { message = String.trim output }))
+       | _, name when List.mem name collab_tool_names ->
+           collab_end_cell ctx ~name
+             ~arguments:call.pending_arguments ~output
        | _, "update_plan" ->
            let text = plan_update_text call.pending_arguments in
            if text <> "" then

@@ -47,6 +47,10 @@ type cell =
   | Plan_update of { text : string }
   | Mcp_tool_call of { server : string; tool : string; output : string }
   | Web_search of { query : string }
+  | Agent_activity of { title : string; details : string list }
+    (* collab/subagent lifecycle (multi_agents.rs
+       collab_event): Spawned/Waiting/Finished waiting/
+       Closed/Resumed/Started/Completed + detail rows *)
   | Approval_decision of { label : string }
   | Interruption_notice of string option
   | Notice of { text : string }
@@ -68,6 +72,7 @@ let kind_name = function
   | Plan_update _ -> "plan-update"
   | Mcp_tool_call _ -> "mcp"
   | Web_search _ -> "web-search"
+  | Agent_activity _ -> "agent-activity"
   | Approval_decision _ -> "approval"
   | Interruption_notice _ -> "interruption"
   | Notice _ -> "notice"
@@ -116,13 +121,20 @@ let plain_lines = function
   | Proposed_plan { text } -> prefix_lines "\xe2\x80\xa2 " text
   | Plan_update { text } -> prefix_lines "\xe2\x80\xa2 " text
   | Mcp_tool_call { server; tool; output } ->
-      prefix_lines "\xe2\x80\xa2 " (server ^ "." ^ tool)
+      prefix_lines "\xe2\x80\xa2 "
+        (if server = "" then tool else server ^ "." ^ tool)
       @ (if output = "" then []
          else List.map (fun l -> "  " ^ l)
                 (String.split_on_char '\n' output))
   | Web_search { query } ->
       (* search.rs label "Searching the web" verbatim *)
       prefix_lines "\xe2\x80\xa2 " ("Searching the web " ^ query)
+  | Agent_activity { title; details } ->
+      prefix_lines "\xe2\x80\xa2 " title
+      @ List.mapi
+          (fun i l ->
+            (if i = 0 then "  \xe2\x94\x94 " else "    ") ^ l)
+          details
   | Approval_decision { label } -> prefix_lines "\xe2\x80\xa2 " label
   | Interruption_notice _ ->
       (* notices.rs InterruptionNotice, verbatim *)

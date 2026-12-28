@@ -1807,6 +1807,17 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
           match Codex_turn.resolve_provider ~codex_home:home config with
           | Error msg -> Error msg
           | Ok target ->
+              (* Tool cells into the transcript waterfall
+                 (upstream history_cell tool lifecycle):
+                 exec results arrive via on_command, patch /
+                 MCP / plan / search via the call/output
+                 feed.  Discarding either hook leaves the
+                 history showing agent text only while tools
+                 run invisibly (user screenshot 2026-12-28). *)
+              let module Supply =
+                Codex_integration.Tui_root_supply
+              in
+              let tool_feed = Supply.create_tool_feed ctx in
               let runtime =
                 Codex_tools_runtime.create
                   {
@@ -1854,7 +1865,7 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
                           | _ -> Codex_permission.Reject);
                     ask_patch = None;
                     sandbox_mode_override = None;
-                    on_command = (fun _ _ _ -> ());
+                    on_command = Supply.on_command ctx;
                   }
               in
               let user_item = Codex_turn.Resp.user_message prompt in
@@ -1865,9 +1876,22 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
                 Codex_turn.run_turn ~target ~thread_id
                   ~input:(!input @ [ user_item ])
                   ~tools:(Codex_tools_runtime.tools_json runtime)
-                  ~run_tool:(Some (Codex_tools_runtime.dispatch runtime))
+                  ~run_tool:
+                    (Some
+                       (fun call ->
+                         let output =
+                           Codex_tools_runtime.dispatch runtime call
+                         in
+                         Supply.note_tool_output tool_feed
+                           ~call_id:call.call_id ~output;
+                         output))
                   ~on_text_delta:ctx.emit_delta
-                  ~on_tool_call:(fun _ -> ())
+                  ~on_tool_call:(fun call ->
+                    Supply.note_tool_call tool_feed
+                      ~call_id:call.call_id
+                      ~namespace:call.namespace ~name:call.name
+                      ~arguments:call.arguments
+                      ~custom_input:call.custom_input)
                   ~on_retry:(fun message ->
                     ctx.emit_delta ("\n" ^ message ^ "\n"))
                   ~poll_input:ctx.poll_input ()

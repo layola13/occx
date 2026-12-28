@@ -92,6 +92,7 @@ module Sandbox_execpolicy_check =
 module Sandbox_debug_command = Codex_sandbox.Codex_debug_sandbox_command
 module Tui_interactive_session = Codex_tui.Codex_interactive_session
 module Tui_approval = Codex_tui.Codex_approval
+module Tui_root_supply = Codex_tui.Codex_root_supply
 
 (* Differential fix round 2 root wiring: track entry points the
    integrator drives from bin/main / root modules. *)

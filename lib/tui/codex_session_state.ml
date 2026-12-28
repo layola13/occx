@@ -1165,6 +1165,19 @@ let paint session =
         | _ -> screen
       in
       paint_screen session screen
+(* Finalize the streaming agent tail into committed
+   history (whitespace-only tail dropped). *)
+let finalize_streaming session =
+  let chat = session.app.chat in
+  let transcript =
+    match chat.transcript.streaming with
+    | Some (Codex_history_cell.Agent_streaming_tail { text })
+      when String.trim text = "" ->
+        Codex_history_cell.discard_stream chat.transcript
+    | _ -> Codex_history_cell.finalize_stream chat.transcript
+  in
+  session.app <-
+    { session.app with chat = { chat with transcript } }
 let commit_cell session cell =
   session.scroll_back <- 0;
   (* non-startup content dismisses the blossom *)
@@ -1172,6 +1185,13 @@ let commit_cell session cell =
    | Codex_history_cell.Warning _
    | Codex_history_cell.Session_info _ -> ()
    | _ -> session.blossom_eligible <- false);
+  (* Waterfall order: a committed cell (tool result,
+     patch, notice) lands after the agent text streamed
+     so far, never before it -- finalize the streaming
+     tail first (upstream agent message item completes
+     before the tool cell), and later deltas start a
+     fresh tail below the cell. *)
+  finalize_streaming session;
   let chat = session.app.chat in
   session.app <-
     { session.app with
