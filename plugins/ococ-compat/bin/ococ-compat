@@ -1,0 +1,501 @@
+#!/usr/bin/env python3
+"""ococ-compat: use ococ (opencode) configuration from occx (codex).
+
+Layered bridge, neither core changes (lion scheme, 2026-12-28):
+  - model config: ococ provider entries translated to codex
+    model_providers + model_catalog_json; cxu gateway single-entry
+    when a cxu store is present.
+  - plugin tools / state: exposed over an MCP stdio server.
+  - slash state commands: bridged; TUI panel commands explicitly
+    incompatible.
+  - agent profile: optional prompt + tool-combination profile.
+  - free models: catalogued and marked, NOT guaranteed — the
+    opencode free channel judges request shape (system prompt /
+    tool descriptions / headers); a codex-shaped request may be
+    refused with a free-usage-limit error. Paid / own-key models
+    are unaffected.
+  - UI plugins (sidebar / panels): incompatible, stated plainly.
+
+Secrets: apiKey values from ococ config are never copied into
+generated codex config by default; an env_key name is emitted
+instead. Pass --inline-key to opt in explicitly.
+"""
+import json
+import os
+import re
+import sys
+
+VERSION = "0.1.0"
+MARK_BEGIN = "# >>> ococ-compat (managed block, do not edit) >>>"
+MARK_END = "# <<< ococ-compat <<<"
+
+# opencode free-model preferred order (ococref/lib/free_models.ml,
+# PREFERRED_FREE) and recognition: cost rows all zero, or the
+# well-known free ids below.
+PREFERRED_FREE = ["big-pickle", "deepseek-v4.1-flash-free",
+                  "muse-spark-1.3-contributor-free"]
+
+# Slash commands from ococref/lib/tui_slash.ml, split by bridgeability.
+SLASH_STATE = ["status", "models", "agents", "mcps", "plugins",
+               "connect", "usage", "sessions", "help"]
+SLASH_PANEL = ["themes", "settings", "highlights", "diff", "stats",
+               "explorer", "git", "lang", "splitview", "terminal",
+               "timeline", "find", "automations", "pair", "debug"]
+
+OPENAI_NPM = ("@ai-sdk/openai", "@ai-sdk/openai-compatible",
+              "@ai-sdk/azure")
+
+
+def home():
+    return os.path.expanduser("~")
+
+
+def opencode_config_dir():
+    xdg = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home(), ".config")
+    return os.path.join(xdg, "opencode")
+
+
+def strip_jsonc(text):
+    text = re.sub(r"//[^\n]*", "", text)
+    text = re.sub(r"/\*.*?\*/", "", text, flags=re.S)
+    text = re.sub(r",(\s*[}\]])", r"\1", text)
+    return text
+
+
+def load_json_file(path):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+    try:
+        return json.loads(text)
+    except ValueError:
+        pass
+    try:
+        return json.loads(strip_jsonc(text))
+    except ValueError:
+        return None
+
+
+def load_opencode_config():
+    """Return (config dict, source path or None)."""
+    candidates = []
+    env = os.environ.get("OPENCODE_CONFIG")
+    if env:
+        candidates.append(env)
+    cfg_dir = opencode_config_dir()
+    candidates += [os.path.join(cfg_dir, "opencode.json"),
+                   os.path.join(cfg_dir, "opencode.jsonc")]
+    for path in candidates:
+        data = load_json_file(path)
+        if isinstance(data, dict):
+            return data, path
+    return {}, None
+
+
+def load_cxu_store():
+    path = os.path.join(opencode_config_dir(), "cxu.json")
+    data = load_json_file(path)
+    return data if isinstance(data, dict) else None
+
+
+def providers(config):
+    raw = config.get("provider") or {}
+    return raw if isinstance(raw, dict) else {}
+
+
+def is_free_model(provider_id, model_id, model):
+    if provider_id in ("opencode", "opencode-go"):
+        if model_id in PREFERRED_FREE or model_id.endswith("-free"):
+            return True
+    cost = (model or {}).get("cost") if isinstance(model, dict) else None
+    if isinstance(cost, dict) and cost:
+        vals = [v for v in cost.values() if isinstance(v, (int, float))]
+        if vals and all(v == 0 for v in vals):
+            return True
+    return False
+
+
+def iter_models(config):
+    """Yield dicts: provider, model, free, context, name."""
+    for pid, prov in sorted(providers(config).items()):
+        if not isinstance(prov, dict):
+            continue
+        models = prov.get("models") or {}
+        if not isinstance(models, dict):
+            continue
+        for mid, model in sorted(models.items()):
+            model = model if isinstance(model, dict) else {}
+            limit = model.get("limit") or {}
+            ctx = limit.get("context") if isinstance(limit, dict) else None
+            yield {
+                "provider": pid,
+                "model": mid,
+                "id": "%s/%s" % (pid, mid),
+                "name": model.get("name") or mid,
+                "free": is_free_model(pid, mid, model),
+                "context": ctx if isinstance(ctx, int) and ctx > 0 else 128000,
+            }
+
+
+def env_key_name(provider_id):
+    return "OCOC_" + re.sub(r"[^A-Z0-9]", "_", provider_id.upper()) + "_API_KEY"
+
+
+def toml_str(value):
+    return json.dumps(str(value))
+
+
+def emit_config(config, inline_key=False):
+    """Translate ococ providers to a codex config.toml block."""
+    lines = [MARK_BEGIN]
+    selected = config.get("model")
+    first_provider = None
+    skipped = []
+    for pid, prov in sorted(providers(config).items()):
+        if not isinstance(prov, dict):
+            continue
+        npm = prov.get("npm") or ""
+        options = prov.get("options") or {}
+        base = options.get("baseURL") or options.get("baseUrl")
+        if npm and not any(npm.startswith(p) for p in OPENAI_NPM):
+            skipped.append((pid, "protocol %s is not openai-shaped; "
+                            "route it through the cxu gateway" % npm))
+            continue
+        if not base:
+            skipped.append((pid, "no baseURL in ococ config"))
+            continue
+        if first_provider is None:
+            first_provider = pid
+        lines.append("")
+        lines.append("[model_providers.%s]" % pid)
+        lines.append("name = %s" % toml_str(prov.get("name") or pid))
+        lines.append("base_url = %s" % toml_str(base))
+        lines.append('wire_api = "responses"')
+        if inline_key and options.get("apiKey"):
+            lines.append("experimental_bearer_token = %s"
+                         % toml_str(options["apiKey"]))
+        else:
+            lines.append("env_key = %s" % toml_str(env_key_name(pid)))
+    if isinstance(selected, str) and "/" in selected:
+        pid, mid = selected.split("/", 1)
+        if pid in providers(config):
+            lines.insert(1, "model = %s" % toml_str(mid))
+            lines.insert(2, "model_provider = %s" % toml_str(pid))
+    elif first_provider:
+        lines.insert(1, "model_provider = %s" % toml_str(first_provider))
+    for pid, why in skipped:
+        lines.append("# skipped provider %s: %s" % (pid, why))
+    lines.append(MARK_END)
+    return "\n".join(lines) + "\n", skipped
+
+
+def emit_gateway_config(port=None):
+    """cxu gateway single-entry provider (ococ side translates)."""
+    port = port or os.environ.get("OCOC_GATEWAY_PORT") or "<port>"
+    return (
+        MARK_BEGIN + "\n"
+        "# cxu gateway: catalog / cross-protocol / key rotation stay\n"
+        "# on the ococ side; occx only points at the gateway.\n"
+        "[model_providers.ococ-gateway]\n"
+        'name = "ococ gateway (cxu)"\n'
+        'base_url = "http://127.0.0.1:%s/api/relay-gateway/v1"\n'
+        'wire_api = "responses"\n'
+        'env_key = "OCOC_GATEWAY_TOKEN"\n'
+        + MARK_END + "\n") % port
+
+
+def emit_catalog(config):
+    """model_catalog_json body; caps are positive (agy lesson:
+    a zero maxMessageTokens/context breaks consumers)."""
+    models = []
+    for m in iter_models(config):
+        models.append({
+            "slug": m["id"],
+            "display_name": m["name"] + (" (free, shape-gated)"
+                                         if m["free"] else ""),
+            "context_window": m["context"],
+            "max_context_window": m["context"],
+            "free": m["free"],
+        })
+    # Preferred free models first, as ococ orders them.
+    models.sort(key=lambda m: (
+        PREFERRED_FREE.index(m["slug"].split("/", 1)[-1])
+        if m["slug"].split("/", 1)[-1] in PREFERRED_FREE else 99,
+        m["slug"]))
+    return {"models": models}
+
+
+def status_report(config, source):
+    cxu = load_cxu_store()
+    provs = providers(config)
+    models = list(iter_models(config))
+    return {
+        "config_source": source,
+        "providers": sorted(provs.keys()),
+        "models": len(models),
+        "free_models": [m["id"] for m in models if m["free"]],
+        "selected_model": config.get("model"),
+        "plugins": config.get("plugin") or [],
+        "agents": sorted((config.get("agent") or {}).keys())
+        if isinstance(config.get("agent"), dict) else [],
+        "mcp_servers": sorted((config.get("mcp") or {}).keys())
+        if isinstance(config.get("mcp"), dict) else [],
+        "cxu_store": bool(cxu),
+        "warnings": [
+            "free models are shape-gated by the opencode free "
+            "channel; a codex-shaped request may be refused",
+            "UI plugins (sidebar/panels) are incompatible",
+        ],
+    }
+
+
+def slash(command, config, source):
+    cmd = command.lstrip("/").split()[0] if command.strip() else ""
+    if cmd in SLASH_PANEL:
+        return {"command": cmd, "ok": False,
+                "error": "/%s is a TUI panel command; panels are "
+                         "incompatible with occx (no equivalent "
+                         "surface). Use it in ococ itself." % cmd}
+    if cmd not in SLASH_STATE:
+        return {"command": cmd, "ok": False,
+                "error": "unknown or unbridged slash command: /%s" % cmd}
+    if cmd == "models":
+        return {"command": cmd, "ok": True,
+                "models": list(iter_models(config))}
+    if cmd == "agents":
+        agents = config.get("agent") or {}
+        builtin = ["build", "plan", "general", "explore",
+                   "compaction", "title", "summary"]
+        return {"command": cmd, "ok": True, "builtin": builtin,
+                "configured": sorted(agents.keys())
+                if isinstance(agents, dict) else []}
+    if cmd == "plugins":
+        return {"command": cmd, "ok": True,
+                "plugins": config.get("plugin") or [],
+                "note": "plugin tools bridge over MCP; hook "
+                        "constraint semantics map partially and "
+                        "fail closed; UI parts incompatible"}
+    if cmd == "mcps":
+        return {"command": cmd, "ok": True,
+                "mcp_servers": sorted((config.get("mcp") or {}).keys())
+                if isinstance(config.get("mcp"), dict) else []}
+    if cmd == "connect":
+        return {"command": cmd, "ok": True,
+                "providers": sorted(providers(config).keys()),
+                "note": "auth stays on the ococ side; occx reads "
+                        "env_key / gateway token only"}
+    if cmd == "help":
+        return {"command": cmd, "ok": True, "bridged": SLASH_STATE,
+                "incompatible_panels": SLASH_PANEL}
+    return {"command": cmd, "ok": True,
+            "status": status_report(config, source)}
+
+
+PROFILE_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                            "..", "profile",
+                            "opencode-agent-profile.md")
+
+
+def profile_text():
+    try:
+        with open(PROFILE_PATH, encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return "profile file missing: %s" % PROFILE_PATH
+
+
+# ---------------- MCP stdio server ----------------
+
+MCP_TOOLS = [
+    {"name": "ococ_status",
+     "description": "ococ configuration status: providers, models, "
+                    "free models, plugins, agents, warnings.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "ococ_models",
+     "description": "List ococ models with free/shape-gated marking.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "ococ_slash",
+     "description": "Run a bridged ococ slash state command "
+                    "(status/models/agents/mcps/plugins/connect/"
+                    "usage/sessions/help). Panel commands return "
+                    "an explicit incompatibility error.",
+     "inputSchema": {"type": "object",
+                     "properties": {"command": {"type": "string"}},
+                     "required": ["command"]}},
+    {"name": "ococ_profile",
+     "description": "opencode agent profile: system prompt "
+                    "baseline, tool combination mapping, agent "
+                    "modes. Approximation layer; see caveats.",
+     "inputSchema": {"type": "object", "properties": {}}},
+    {"name": "ococ_config",
+     "description": "Generated codex config.toml block translating "
+                    "ococ providers (secrets not copied).",
+     "inputSchema": {"type": "object", "properties": {}}},
+]
+
+
+def mcp_call(name, args, config, source):
+    if name == "ococ_status":
+        return status_report(config, source)
+    if name == "ococ_models":
+        return {"models": list(iter_models(config))}
+    if name == "ococ_slash":
+        return slash(str(args.get("command", "")), config, source)
+    if name == "ococ_profile":
+        return {"profile": profile_text()}
+    if name == "ococ_config":
+        block, skipped = emit_config(config)
+        return {"config_toml": block,
+                "skipped": [list(s) for s in skipped]}
+    raise ValueError("unknown tool: %s" % name)
+
+
+def run_mcp():
+    config, source = load_opencode_config()
+    out = sys.stdout
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            req = json.loads(line)
+        except ValueError:
+            continue
+        method = req.get("method")
+        rid = req.get("id")
+        if method == "initialize":
+            result = {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "ococ-compat",
+                               "version": VERSION},
+            }
+        elif method == "tools/list":
+            result = {"tools": MCP_TOOLS}
+        elif method == "tools/call":
+            params = req.get("params") or {}
+            try:
+                value = mcp_call(params.get("name"),
+                                 params.get("arguments") or {},
+                                 config, source)
+                result = {"content": [{
+                    "type": "text",
+                    "text": json.dumps(value, ensure_ascii=False)}],
+                    "isError": False}
+            except Exception as exc:  # fail closed, explicit
+                result = {"content": [{"type": "text",
+                                       "text": str(exc)}],
+                          "isError": True}
+        elif method and method.startswith("notifications/"):
+            continue
+        else:
+            if rid is None:
+                continue
+            out.write(json.dumps({
+                "jsonrpc": "2.0", "id": rid,
+                "error": {"code": -32601,
+                          "message": "method not found: %s" % method},
+            }) + "\n")
+            out.flush()
+            continue
+        if rid is not None:
+            out.write(json.dumps({"jsonrpc": "2.0", "id": rid,
+                                  "result": result},
+                                 ensure_ascii=False) + "\n")
+            out.flush()
+
+
+# ---------------- install / uninstall ----------------
+
+def codex_home():
+    return os.environ.get("CODEX_HOME") or os.path.join(home(), ".codex")
+
+
+def install(inline_key=False, gateway=False):
+    config, _ = load_opencode_config()
+    block = emit_gateway_config() if gateway else \
+        emit_config(config, inline_key=inline_key)[0]
+    path = os.path.join(codex_home(), "config.toml")
+    os.makedirs(codex_home(), exist_ok=True)
+    existing = ""
+    if os.path.exists(path):
+        with open(path, encoding="utf-8") as fh:
+            existing = fh.read()
+        with open(path + ".bak-ococ-compat", "w",
+                  encoding="utf-8") as fh:
+            fh.write(existing)
+    cleaned = remove_block(existing)
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(cleaned)
+        if cleaned and not cleaned.endswith("\n"):
+            fh.write("\n")
+        fh.write(block)
+    return path
+
+
+def remove_block(text):
+    pattern = re.compile(re.escape(MARK_BEGIN) + r".*?"
+                         + re.escape(MARK_END) + r"\n?", re.S)
+    return pattern.sub("", text)
+
+
+def uninstall():
+    path = os.path.join(codex_home(), "config.toml")
+    if not os.path.exists(path):
+        return path
+    with open(path, encoding="utf-8") as fh:
+        existing = fh.read()
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.write(remove_block(existing))
+    return path
+
+
+def main(argv):
+    args = [a for a in argv[1:] if not a.startswith("--")]
+    flags = {a for a in argv[1:] if a.startswith("--")}
+    cmd = args[0] if args else "doctor"
+    config, source = load_opencode_config()
+    if cmd == "mcp":
+        run_mcp()
+    elif cmd == "models":
+        print(json.dumps(list(iter_models(config)),
+                         ensure_ascii=False, indent=2))
+    elif cmd == "catalog":
+        print(json.dumps(emit_catalog(config),
+                         ensure_ascii=False, indent=2))
+    elif cmd == "config":
+        block, _ = emit_config(config,
+                               inline_key="--inline-key" in flags)
+        sys.stdout.write(block)
+    elif cmd == "gateway-config":
+        sys.stdout.write(emit_gateway_config())
+    elif cmd == "slash":
+        result = slash(args[1] if len(args) > 1 else "help",
+                       config, source)
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return 0 if result.get("ok") else 1
+    elif cmd == "profile":
+        sys.stdout.write(profile_text())
+    elif cmd == "install":
+        path = install(inline_key="--inline-key" in flags,
+                       gateway="--gateway" in flags)
+        print("installed ococ-compat block into %s" % path)
+    elif cmd == "uninstall":
+        print("removed ococ-compat block from %s" % uninstall())
+    elif cmd in ("doctor", "status"):
+        print(json.dumps(status_report(config, source),
+                         ensure_ascii=False, indent=2))
+    else:
+        sys.stderr.write("usage: ococ-compat "
+                         "[doctor|models|catalog|config|"
+                         "gateway-config|slash <cmd>|profile|"
+                         "install|uninstall|mcp] [--inline-key] "
+                         "[--gateway]\n")
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
