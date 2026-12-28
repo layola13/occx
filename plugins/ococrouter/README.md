@@ -13,6 +13,8 @@ bin/ococrouter models                              # all relays + free
 bin/ococrouter connect                             # /connect: list
 bin/ococrouter connect relay:myrelay/default/some-model --effort high
 bin/ococrouter connect free:iceman --effort xhigh
+bin/ococrouter effort                              # /effort: show current + levels
+bin/ococrouter effort high                         # set thinking depth only
 bin/ococrouter status
 bin/ococrouter off                                 # byte-restore config
 ```

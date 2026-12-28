@@ -56,6 +56,14 @@ cmp "$CODEX_HOME/config.toml.openairouter.bak" "$TMP/orig.toml" && ok "backup no
 if $BIN connect free:iceman --effort turbo 2>/dev/null; then echo "FAIL bad effort accepted"; exit 1; else ok "bad effort rejected"; fi
 if $BIN connect relay:nope/x/y 2>/dev/null; then echo "FAIL bad model accepted"; exit 1; else ok "unknown model rejected"; fi
 if OCOCROUTER_TOKEN=wrong $BIN models 2>/dev/null; then echo "FAIL bad token accepted"; exit 1; else ok "401 token rejected"; fi
+$BIN effort | grep -q 'current reasoning effort: xhigh' && ok "/effort no-arg shows current"
+$BIN effort | grep -q 'xhigh  <- current' && ok "/effort marks current level"
+$BIN effort low | grep -q 'effort=low' && grep -q 'model_reasoning_effort = "low"' "$CODEX_HOME/config.toml" && ok "/effort low sets depth"
+grep -q 'model = "free:iceman"' "$CODEX_HOME/config.toml" && grep -q '\[mcp_servers.keep\]' "$CODEX_HOME/config.toml" && ok "/effort preserves rest of config"
+$BIN thinking medium >/dev/null && grep -q 'model_reasoning_effort = "medium"' "$CODEX_HOME/config.toml" && ok "/thinking alias sets depth"
+cp "$CODEX_HOME/config.toml" "$TMP/before-bad-effort.toml"
+if $BIN effort turbo 2>/dev/null; then echo "FAIL bad /effort accepted"; exit 1; else ok "bad /effort rejected"; fi
+cmp "$CODEX_HOME/config.toml" "$TMP/before-bad-effort.toml" && ok "bad /effort writes nothing"
 $BIN off | grep -q 'byte-restored' && ok "off byte-restore"
 cmp "$CODEX_HOME/config.toml" "$TMP/orig.toml" && ok "config identical after off"
 test ! -f "$CODEX_HOME/config.toml.openairouter.bak" && ok "backup removed"

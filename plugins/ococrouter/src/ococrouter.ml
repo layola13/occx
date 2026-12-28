@@ -309,6 +309,72 @@ let cmd_connect args =
         exit 0 in
   write_config r ~model ~effort
 
+(* /effort, ococ usage: alias of the variant picker (tui_slash.ml
+   variant.list, aliases thinking/effort, no argument opens the picker).
+   Levels are the OpenAI effort vocabulary ococ variant.ml defaults to:
+   none/minimal/low/medium/high/xhigh. Here the picker is text: no arg
+   shows current + levels, one arg sets model_reasoning_effort. *)
+let current_effort () =
+  let cfg = config_path () in
+  if not (file_exists cfg) then None
+  else
+    let rec go in_top = function
+      | [] -> None
+      | line :: rest ->
+          let t = trim line in
+          if starts_with t "[" then go false rest
+          else if in_top && (starts_with t "model_reasoning_effort " ||
+                             starts_with t "model_reasoning_effort=" ||
+                             starts_with t "model_reasoning_effort\t") then
+            (match String.index_opt t '"' with
+             | Some a -> (match String.index_from_opt t (a + 1) '"' with
+                          | Some b -> Some (String.sub t (a + 1) (b - a - 1))
+                          | None -> None)
+             | None -> None)
+          else go in_top rest
+    in go true (String.split_on_char '\n' (read_file cfg))
+
+let set_effort e =
+  let cfg = config_path () in
+  let dir = codex_home () in
+  if not (file_exists dir) then Unix.mkdir dir 0o755;
+  let original = if file_exists cfg then read_file cfg else "" in
+  let lines = String.split_on_char '\n' original in
+  let in_top = ref true and done_ = ref false in
+  let out = List.concat_map (fun line ->
+    let t = trim line in
+    if starts_with t "[" then begin
+      let pre = if !in_top && not !done_ then
+          (done_ := true; [ Printf.sprintf "model_reasoning_effort = \"%s\"" e ]) else [] in
+      in_top := false; pre @ [ line ]
+    end else if !in_top && (starts_with t "model_reasoning_effort " ||
+                            starts_with t "model_reasoning_effort=" ||
+                            starts_with t "model_reasoning_effort\t") then begin
+      done_ := true; [ Printf.sprintf "model_reasoning_effort = \"%s\"" e ]
+    end else [ line ]) lines in
+  let out = if !done_ then out
+    else (match out with
+          | [] | [ "" ] -> [ Printf.sprintf "model_reasoning_effort = \"%s\"" e; "" ]
+          | _ -> Printf.sprintf "model_reasoning_effort = \"%s\"" e :: out) in
+  write_file cfg (String.concat "\n" out);
+  Printf.printf "effort=%s (model_reasoning_effort written to %s; rest of config preserved)\n" e cfg;
+  print_endline "takes effect for new occx sessions/turns reading config.toml"
+
+let cmd_effort = function
+  | [] ->
+      let cur = current_effort () in
+      Printf.printf "current reasoning effort: %s\n"
+        (match cur with Some e -> e | None -> "(unset, model default)");
+      print_endline "pick one (ococ /effort levels):";
+      List.iter (fun e -> Printf.printf "  %s%s\n" e
+                   (if cur = Some e then "  <- current" else "")) efforts;
+      print_endline "set with: ococrouter effort <level>   (/effort <level> in occx)"
+  | [ e ] ->
+      if not (List.mem e efforts) then
+        fail ("bad reasoning effort '" ^ e ^ "'; use one of: " ^ String.concat " " efforts);
+      set_effort e
+  | _ -> fail "usage: ococrouter effort [<level>]"
+
 let cmd_models args =
   let r, _ = router_of_args args in
   List.iter (fun e -> Printf.printf "%s\tctx=%d\tout=%d\tmsg=%d\n"
@@ -342,6 +408,9 @@ let usage () =
                      no model: list catalog. With model: health+discovery,
                      verify model, write config.toml (backup first).
                      /connect in occx maps to this command.
+  ococrouter effort  [<level>]  /effort (ococ variant picker): no level
+                     shows current + levels none|minimal|low|medium|high|xhigh;
+                     with level sets model_reasoning_effort, rest preserved
   ococrouter off     byte-restore config.toml from backup, no residue
   ococrouter status  [--url ...] show config + router health
 
@@ -353,6 +422,7 @@ let () =
   | _ :: "models" :: args -> cmd_models args
   | _ :: "connect" :: args -> cmd_connect args
   | _ :: "on" :: args -> cmd_connect args
+  | _ :: ("effort" | "thinking" | "variants") :: args -> cmd_effort args
   | _ :: "off" :: _ -> cmd_off ()
   | _ :: "status" :: args -> cmd_status args
   | _ :: ("help" | "--help" | "-h") :: _ -> usage ()
