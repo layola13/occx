@@ -9,3 +9,6 @@ reasoning effort. For thinking depth alone (/effort, ococ usage):
 <level>` sets it (none/minimal/low/medium/high/xhigh).
 `bin/ococrouter off` restores the original config.
 Never invent a router port or model name; discovery is the source.
+If connect refuses over an ococ-compat block, relay it and tell the
+user to run ococ-compat uninstall first; never edit config.toml by
+hand to bypass the single-owner check.

@@ -21,3 +21,7 @@ slash commands or agent behaviour inside occx:
    It is an approximation layer, not opencode itself.
 5. `ococ_config` shows the generated codex config block; secrets
    are never copied by default (env_key names instead).
+6. If a tool refuses because openairouter is connected, relay it:
+   router discovery owns models/free labeling and prompt/tool
+   injection then; do not fall back to static compat answers.
+   Switching owners is ococ-compat uninstall / ococrouter off.

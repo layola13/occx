@@ -19,6 +19,13 @@ Layered bridge, neither core changes (lion scheme, 2026-12-28):
 Secrets: apiKey values from ococ config are never copied into
 generated codex config by default; an env_key name is emitted
 instead. Pass --inline-key to opt in explicitly.
+
+Dual-plugin conflict: while ococrouter is connected
+(model_provider = "openairouter" in config.toml), this plugin's
+static models/catalog/config/profile/install surface refuses
+explicitly — router discovery single-sources free labeling and
+router injects prompt/tools, so static answers would double-source
+or double-inject. MCP/slash state commands and uninstall remain.
 """
 import json
 import os
@@ -98,6 +105,79 @@ def load_cxu_store():
     path = os.path.join(opencode_config_dir(), "cxu.json")
     data = load_json_file(path)
     return data if isinstance(data, dict) else None
+
+
+# ---- dual-plugin conflict mechanism (lion alignment table) ----
+# config.toml has a single owner. When ococrouter has connected
+# (top-level model_provider = "openairouter"), openairouter owns model
+# selection, free-model labeling (its discovery is authoritative, not
+# this plugin's static PREFERRED_FREE/cost/suffix rules) and prompt /
+# tool injection. This plugin's static surface (models/catalog/config/
+# profile/install) then refuses explicitly instead of double-sourcing
+# or double-injecting; MCP/slash state commands that do not duplicate
+# router state keep working, and uninstall stays available as the
+# remediation path. Symmetrically, ococrouter connect/off refuse
+# while this plugin's managed block is present.
+ROUTER_PROVIDER = "openairouter"
+ROUTER_SECTION = "[model_providers.openairouter]"
+ROUTER_BACKUP_SUFFIX = ".openairouter.bak"
+
+
+def codex_config_path():
+    home_dir = os.environ.get("CODEX_HOME") or os.path.join(home(), ".codex")
+    return os.path.join(home_dir, "config.toml")
+
+
+def codex_config_text():
+    try:
+        with open(codex_config_path(), encoding="utf-8") as fh:
+            return fh.read()
+    except OSError:
+        return ""
+
+
+def top_level_value(text, key):
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped.startswith("["):
+            break
+        match = re.match(re.escape(key) + r'\s*=\s*"([^"]*)"', stripped)
+        if match:
+            return match.group(1)
+    return None
+
+
+def router_state():
+    text = codex_config_text()
+    provider = top_level_value(text, "model_provider")
+    connected = provider == ROUTER_PROVIDER
+    section = ROUTER_SECTION in text
+    backup = os.path.exists(codex_config_path() + ROUTER_BACKUP_SUFFIX)
+    compat_block = MARK_BEGIN in text
+    if connected and compat_block:
+        owner = "conflict"
+    elif connected:
+        owner = "ococrouter/openairouter"
+    elif compat_block:
+        owner = "ococ-compat"
+    else:
+        owner = "none"
+    return {"connected": connected, "section": section,
+            "backup": backup, "compat_block": compat_block,
+            "owner": owner}
+
+
+def static_surface_refusal(surface):
+    """Explicit refusal when router owns the surface, else None."""
+    if not router_state()["connected"]:
+        return None
+    return ("%s unavailable: config.toml points at openairouter "
+            "(model_provider = \"openairouter\"), so openairouter "
+            "discovery is the single source for models/free labeling "
+            "and it injects prompt/tools itself; ococ-compat static "
+            "%s would double-source/double-inject. Use ococrouter "
+            "models/connect, or ococrouter off first."
+            % (surface, surface))
 
 
 def providers(config):
@@ -231,11 +311,38 @@ def status_report(config, source):
     cxu = load_cxu_store()
     provs = providers(config)
     models = list(iter_models(config))
+    state = router_state()
+    if state["connected"]:
+        # Free labeling single-sourced from router discovery; the
+        # static rules here must not present a second answer.
+        free_models = None
+        free_source = ("openairouter discovery (ococrouter models); "
+                       "ococ-compat static free labeling disabled "
+                       "while router connected")
+        free_warning = ("free models are owned by openairouter "
+                        "discovery while router connected; "
+                        "ococ-compat static free labeling disabled")
+    else:
+        free_models = [m["id"] for m in models if m["free"]]
+        free_source = "ococ-compat static (PREFERRED_FREE/cost/suffix)"
+        free_warning = ("free models are shape-gated by the opencode "
+                        "free channel; a codex-shaped request may "
+                        "be refused")
+    warnings = [free_warning,
+                "UI plugins (sidebar/panels) are incompatible"]
+    if state["owner"] == "conflict":
+        warnings.append(
+            "config.toml conflict: ococ-compat block and "
+            "openairouter both present; run ococ-compat uninstall "
+            "or ococrouter off (single owner)")
     return {
         "config_source": source,
         "providers": sorted(provs.keys()),
         "models": len(models),
-        "free_models": [m["id"] for m in models if m["free"]],
+        "free_models": free_models,
+        "free_models_source": free_source,
+        "router_connected": state["connected"],
+        "config_owner": state["owner"],
         "selected_model": config.get("model"),
         "plugins": config.get("plugin") or [],
         "agents": sorted((config.get("agent") or {}).keys())
@@ -243,11 +350,7 @@ def status_report(config, source):
         "mcp_servers": sorted((config.get("mcp") or {}).keys())
         if isinstance(config.get("mcp"), dict) else [],
         "cxu_store": bool(cxu),
-        "warnings": [
-            "free models are shape-gated by the opencode free "
-            "channel; a codex-shaped request may be refused",
-            "UI plugins (sidebar/panels) are incompatible",
-        ],
+        "warnings": warnings,
     }
 
 
@@ -262,6 +365,9 @@ def slash(command, config, source):
         return {"command": cmd, "ok": False,
                 "error": "unknown or unbridged slash command: /%s" % cmd}
     if cmd == "models":
+        refusal = static_surface_refusal("models")
+        if refusal:
+            return {"command": cmd, "ok": False, "error": refusal}
         return {"command": cmd, "ok": True,
                 "models": list(iter_models(config))}
     if cmd == "agents":
@@ -282,6 +388,13 @@ def slash(command, config, source):
                 "mcp_servers": sorted((config.get("mcp") or {}).keys())
                 if isinstance(config.get("mcp"), dict) else []}
     if cmd == "connect":
+        if router_state()["connected"]:
+            return {"command": cmd, "ok": False,
+                    "error": "connect is owned by ococrouter while "
+                             "openairouter is connected; use "
+                             "/connect (ococrouter) to pick relay/"
+                             "free model + effort, or ococrouter "
+                             "off first"}
         return {"command": cmd, "ok": True,
                 "providers": sorted(providers(config).keys()),
                 "note": "auth stays on the ococ side; occx reads "
@@ -340,12 +453,21 @@ def mcp_call(name, args, config, source):
     if name == "ococ_status":
         return status_report(config, source)
     if name == "ococ_models":
+        refusal = static_surface_refusal("models")
+        if refusal:
+            raise ValueError(refusal)
         return {"models": list(iter_models(config))}
     if name == "ococ_slash":
         return slash(str(args.get("command", "")), config, source)
     if name == "ococ_profile":
+        refusal = static_surface_refusal("profile")
+        if refusal:
+            raise ValueError(refusal)
         return {"profile": profile_text()}
     if name == "ococ_config":
+        refusal = static_surface_refusal("config")
+        if refusal:
+            raise ValueError(refusal)
         block, skipped = emit_config(config)
         return {"config_toml": block,
                 "skipped": [list(s) for s in skipped]}
@@ -414,6 +536,18 @@ def codex_home():
 
 
 def install(inline_key=False, gateway=False):
+    state = router_state()
+    if state["connected"] or state["section"] or state["backup"]:
+        # Single owner: writing our block now would be silently
+        # wiped by ococrouter off byte-restore, or fight the router
+        # provider section. Refuse, write nothing.
+        raise ValueError(
+            "install refused: openairouter state present in %s "
+            "(connected=%s section=%s backup=%s); config.toml has "
+            "a single owner. Run ococrouter off first, then "
+            "ococ-compat install. Nothing written."
+            % (codex_config_path(), state["connected"],
+               state["section"], state["backup"]))
     config, _ = load_opencode_config()
     block = emit_gateway_config() if gateway else \
         emit_config(config, inline_key=inline_key)[0]
@@ -459,28 +593,38 @@ def main(argv):
     config, source = load_opencode_config()
     if cmd == "mcp":
         run_mcp()
-    elif cmd == "models":
-        print(json.dumps(list(iter_models(config)),
-                         ensure_ascii=False, indent=2))
-    elif cmd == "catalog":
-        print(json.dumps(emit_catalog(config),
-                         ensure_ascii=False, indent=2))
-    elif cmd == "config":
-        block, _ = emit_config(config,
-                               inline_key="--inline-key" in flags)
-        sys.stdout.write(block)
-    elif cmd == "gateway-config":
-        sys.stdout.write(emit_gateway_config())
+    elif cmd in ("models", "catalog", "config", "gateway-config",
+                 "profile"):
+        refusal = static_surface_refusal(cmd)
+        if refusal:
+            sys.stderr.write("ococ-compat: " + refusal + "\n")
+            return 1
+        if cmd == "models":
+            print(json.dumps(list(iter_models(config)),
+                             ensure_ascii=False, indent=2))
+        elif cmd == "catalog":
+            print(json.dumps(emit_catalog(config),
+                             ensure_ascii=False, indent=2))
+        elif cmd == "config":
+            block, _ = emit_config(config,
+                                   inline_key="--inline-key" in flags)
+            sys.stdout.write(block)
+        elif cmd == "gateway-config":
+            sys.stdout.write(emit_gateway_config())
+        else:
+            sys.stdout.write(profile_text())
     elif cmd == "slash":
         result = slash(args[1] if len(args) > 1 else "help",
                        config, source)
         print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0 if result.get("ok") else 1
-    elif cmd == "profile":
-        sys.stdout.write(profile_text())
     elif cmd == "install":
-        path = install(inline_key="--inline-key" in flags,
-                       gateway="--gateway" in flags)
+        try:
+            path = install(inline_key="--inline-key" in flags,
+                           gateway="--gateway" in flags)
+        except ValueError as exc:
+            sys.stderr.write("ococ-compat: %s\n" % exc)
+            return 1
         print("installed ococ-compat block into %s" % path)
     elif cmd == "uninstall":
         print("removed ococ-compat block from %s" % uninstall())

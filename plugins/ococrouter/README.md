@@ -30,6 +30,18 @@ Other user config is preserved. `off` byte-restores from backup and
 removes it; no alias/env is ever installed, so current and new shells
 need no cleanup. Token is masked in all output.
 
+Dual-plugin conflict: `config.toml` has a single owner. `connect`
+writes an ococrouter ownership marker and refuses (nothing written,
+no backup made) while an ococ-compat managed block is present —
+compat's static models/catalog/profile would double-source free
+labeling and double-inject prompt/tools against the router. `off`
+likewise refuses to byte-restore over a compat block added after
+connect. Remediation is explicit: `ococ-compat uninstall` first.
+While connected, ococ-compat's static surface refuses on its side
+and router discovery is the single free-labeling source. `status`
+reports the config owner (none / ococrouter / ococ-compat /
+CONFLICT).
+
 Build: `dune build --root . -j 2` in this directory; binary at
 `_build/default/src/ococrouter.exe` (copy/symlink to `bin/ococrouter`).
 

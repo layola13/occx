@@ -42,6 +42,23 @@ default; an `env_key` name is emitted instead (`--inline-key`
 opts in explicitly). Gateway mode keeps real keys on the ococ
 side; only the gateway token reaches occx.
 
+## Dual-plugin conflict (ococrouter)
+
+`config.toml` has a single owner. While ococrouter is connected
+(`model_provider = "openairouter"`), openairouter discovery is the
+single source for models/free labeling and it injects prompt/tools
+itself, so this plugin's static `models`/`catalog`/`config`/
+`gateway-config`/`profile`/`install` refuse explicitly (nothing
+written) instead of double-sourcing or double-injecting. MCP/slash
+state commands that do not duplicate router state keep working
+(`ococ_status`, slash agents/mcps/plugins/…; `ococ_models`,
+`ococ_profile`, `ococ_config`, slash models/connect refuse), and
+`uninstall` always stays available as remediation. Symmetrically,
+`ococrouter connect`/`off` refuse while this plugin's managed
+block is present. To switch owners: `ococ-compat uninstall` then
+`ococrouter connect`, or `ococrouter off` then
+`ococ-compat install`.
+
 ## Test
 
 ```sh

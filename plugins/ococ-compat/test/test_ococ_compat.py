@@ -141,6 +141,97 @@ def main():
         check("mcp status real",
               "myrelay" in replies[3]["result"]["content"][0]["text"])
 
+        # ---- dual-plugin conflict: router connected ----
+        router_cfg = ('# >>> ococrouter (managed by '
+                      'ococrouter/openairouter) >>>\n'
+                      'model = "free:iceman"\n'
+                      'model_provider = "openairouter"\n'
+                      'model_reasoning_effort = "high"\n\n'
+                      '[model_providers.openairouter]\n'
+                      'base_url = "http://127.0.0.1:9/v1"\n'
+                      'wire_api = "responses"\n')
+        with open(cfg_path, "w") as fh:
+            fh.write(router_cfg)
+        out = run(env, "profile")
+        check("router connected: profile refused",
+              out.returncode == 1 and "openairouter" in out.stderr
+              and "System prompt" not in out.stdout)
+        for surface in ("models", "catalog", "config",
+                        "gateway-config", "install"):
+            out = run(env, surface)
+            with open(cfg_path) as fh:
+                unchanged = fh.read() == router_cfg
+            check("router connected: %s refused, nothing written"
+                  % surface,
+                  out.returncode == 1 and "openairouter" in out.stderr
+                  and unchanged)
+        out = run(env, "slash", "models")
+        check("router connected: slash models refused",
+              out.returncode == 1
+              and not json.loads(out.stdout)["ok"])
+        out = run(env, "slash", "connect")
+        check("router connected: slash connect owned by router",
+              out.returncode == 1
+              and "ococrouter" in out.stdout)
+        out = run(env, "slash", "agents")
+        check("router connected: slash state commands remain",
+              out.returncode == 0 and json.loads(out.stdout)["ok"])
+        out = run(env, "doctor")
+        status = json.loads(out.stdout)
+        check("router connected: free labeling single-sourced",
+              status["free_models"] is None
+              and "openairouter" in status["free_models_source"]
+              and status["router_connected"]
+              and status["config_owner"] == "ococrouter/openairouter")
+        requests = "\n".join(json.dumps(r) for r in [
+            {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+             "params": {"name": "ococ_profile", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+             "params": {"name": "ococ_models", "arguments": {}}},
+            {"jsonrpc": "2.0", "id": 3, "method": "tools/call",
+             "params": {"name": "ococ_status", "arguments": {}}},
+        ]) + "\n"
+        out = run(env, "mcp", stdin=requests)
+        replies = [json.loads(l) for l in out.stdout.splitlines()]
+        check("router connected: mcp profile refused",
+              replies[0]["result"]["isError"]
+              and "openairouter" in
+              replies[0]["result"]["content"][0]["text"])
+        check("router connected: mcp models refused",
+              replies[1]["result"]["isError"])
+        check("router connected: mcp status remains",
+              not replies[2]["result"]["isError"])
+
+        # pre-existing conflict state: both markers present
+        with open(cfg_path, "a") as fh:
+            fh.write("# >>> ococ-compat (managed block, do not "
+                     "edit) >>>\n[model_providers.myrelay]\n"
+                     "# <<< ococ-compat <<<\n")
+        out = run(env, "doctor")
+        check("conflict state reported",
+              json.loads(out.stdout)["config_owner"] == "conflict")
+        run(env, "uninstall")
+        with open(cfg_path) as fh:
+            after = fh.read()
+        check("uninstall remediation keeps router state",
+              "ococ-compat" not in after
+              and 'model_provider = "openairouter"' in after)
+        out = run(env, "profile")
+        check("profile still refused until router off",
+              out.returncode == 1)
+
+        # router off simulated: static surface works again
+        with open(cfg_path, "w") as fh:
+            fh.write('model = "mine"\n')
+        out = run(env, "profile")
+        check("router off: profile available again",
+              out.returncode == 0
+              and "System prompt baseline" in out.stdout)
+        out = run(env, "install")
+        check("router off: install allowed again",
+              out.returncode == 0)
+        run(env, "uninstall")
+
     print("FAILURES: %d" % len(FAIL))
     return 1 if FAIL else 0
 

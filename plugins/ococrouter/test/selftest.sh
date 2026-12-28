@@ -68,4 +68,26 @@ $BIN off | grep -q 'byte-restored' && ok "off byte-restore"
 cmp "$CODEX_HOME/config.toml" "$TMP/orig.toml" && ok "config identical after off"
 test ! -f "$CODEX_HOME/config.toml.openairouter.bak" && ok "backup removed"
 $BIN off >/dev/null && cmp "$CODEX_HOME/config.toml" "$TMP/orig.toml" && ok "off idempotent"
+
+# ---- dual-plugin conflict: single config.toml owner ----
+printf '# >>> ococ-compat (managed block, do not edit) >>>\n[model_providers.myrelay]\n# <<< ococ-compat <<<\n' >> "$CODEX_HOME/config.toml"
+cp "$CODEX_HOME/config.toml" "$TMP/compat.toml"
+if $BIN connect free:iceman --effort high 2>"$TMP/err"; then echo "FAIL connect over compat block accepted"; exit 1; else ok "connect refused while ococ-compat block present"; fi
+grep -q 'single owner' "$TMP/err" && grep -q 'ococ-compat uninstall' "$TMP/err" && ok "connect refusal names remediation"
+cmp "$CODEX_HOME/config.toml" "$TMP/compat.toml" && ok "refused connect writes nothing"
+test ! -f "$CODEX_HOME/config.toml.openairouter.bak" && ok "refused connect makes no backup"
+$BIN status | grep -q 'config owner: ococ-compat' && ok "status reports compat owner"
+cp "$TMP/orig.toml" "$CODEX_HOME/config.toml"
+$BIN connect free:iceman --effort high >/dev/null && ok "connect allowed after compat uninstall"
+grep -q '>>> ococrouter' "$CODEX_HOME/config.toml" && ok "router ownership marker written"
+$BIN connect relay:myrelay/default/some/model >/dev/null
+test "$(grep -c '>>> ococrouter' "$CODEX_HOME/config.toml")" = 1 && ok "reconnect keeps single marker"
+$BIN status | grep -q 'config owner: ococrouter/openairouter' && ok "status reports router owner"
+printf '# >>> ococ-compat (managed block, do not edit) >>>\n# <<< ococ-compat <<<\n' >> "$CODEX_HOME/config.toml"
+cp "$CODEX_HOME/config.toml" "$TMP/conflict.toml"
+if $BIN off 2>"$TMP/err"; then echo "FAIL off wiped compat block"; exit 1; else ok "off refused over compat block added after connect"; fi
+cmp "$CODEX_HOME/config.toml" "$TMP/conflict.toml" && ok "refused off writes nothing"
+$BIN status | grep -q 'config owner: CONFLICT' && ok "status reports conflict"
+grep -v 'ococ-compat' "$TMP/conflict.toml" > "$CODEX_HOME/config.toml"
+$BIN off >/dev/null && cmp "$CODEX_HOME/config.toml" "$TMP/orig.toml" && ok "off byte-restores after compat uninstall"
 echo "selftest: $pass passed"

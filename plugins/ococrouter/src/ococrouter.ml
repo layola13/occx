@@ -222,6 +222,35 @@ let discover r =
 let trim = String.trim
 let starts_with s p = String.length s >= String.length p && String.sub s 0 (String.length p) = p
 
+(* Single-owner rule for config.toml (lion dual-plugin conflict table):
+   ococrouter and ococ-compat must never write over each other.
+   Ownership markers: our managed comment + [model_providers.openairouter]
+   section here; the ococ-compat managed block there. connect refuses
+   while the compat block is present (its static model/catalog/profile
+   surface would double-inject against router prompt/tool mapping);
+   off refuses to byte-restore over a compat block added after connect.
+   Remediation is explicit: ococ-compat uninstall first, then retry. *)
+let router_marker = "# >>> ococrouter (managed by ococrouter/openairouter) >>>"
+let compat_marker = "# >>> ococ-compat"
+
+let contains_sub s sub =
+  let n = String.length s and m = String.length sub in
+  let rec go i = i + m <= n && (String.sub s i m = sub || go (i + 1)) in
+  m = 0 || go 0
+
+let current_config () =
+  let cfg = config_path () in
+  if file_exists cfg then read_file cfg else ""
+
+let refuse_compat_present action =
+  if contains_sub (current_config ()) compat_marker then
+    fail (action ^ " refused: ococ-compat managed block present in "
+          ^ config_path ()
+          ^ " — config.toml has a single owner; ococ-compat static "
+          ^ "models/catalog/profile must be off while openairouter owns "
+          ^ "model selection (double prompt/tool injection otherwise). "
+          ^ "Run ococ-compat uninstall first, then retry. Nothing written.")
+
 let strip_managed content =
   (* Remove top-level model/model_provider/model_reasoning_effort keys and
      the [model_providers.openairouter] section; keep everything else. *)
@@ -229,7 +258,8 @@ let strip_managed content =
   let in_top = ref true and in_ours = ref false in
   let kept = List.filter (fun line ->
     let t = trim line in
-    if starts_with t "[" then begin
+    if t = router_marker then false
+    else if starts_with t "[" then begin
       in_top := false;
       in_ours := (t = "[model_providers.openairouter]");
       not !in_ours
@@ -249,6 +279,7 @@ let toml_escape s =
   Buffer.contents b
 
 let write_config r ~model ~effort =
+  refuse_compat_present "connect";
   let cfg = config_path () in
   let dir = codex_home () in
   if not (file_exists dir) then Unix.mkdir dir 0o755;
@@ -256,7 +287,8 @@ let write_config r ~model ~effort =
   let bak = backup_path () in
   if file_exists cfg && not (file_exists bak) then write_file bak original;
   let rest = strip_managed original in
-  let head = Printf.sprintf "model = \"%s\"\nmodel_provider = \"openairouter\"\n%s"
+  let head = Printf.sprintf "%s\nmodel = \"%s\"\nmodel_provider = \"openairouter\"\n%s"
+      router_marker
       (toml_escape model)
       (match effort with Some e -> Printf.sprintf "model_reasoning_effort = \"%s\"\n" e | None -> "") in
   let section = Printf.sprintf
@@ -269,12 +301,19 @@ let write_config r ~model ~effort =
 
 let cmd_off () =
   let cfg = config_path () and bak = backup_path () in
+  (* Never byte-restore over a compat block added after connect: that
+     would silently wipe the other plugin's managed state. *)
+  if contains_sub (current_config ()) compat_marker
+     && not (file_exists bak && contains_sub (read_file bak) compat_marker)
+  then fail ("off refused: ococ-compat managed block present in " ^ cfg
+             ^ " but not in the openairouter backup; byte-restore would "
+             ^ "silently wipe it. Run ococ-compat uninstall first, then "
+             ^ "ococrouter off. Nothing written.");
   if file_exists bak then begin
     write_file cfg (read_file bak); Unix.unlink bak;
     print_endline "off: config.toml byte-restored from backup, backup removed, no alias/env residue"
-  end else if file_exists cfg && (let c = read_file cfg in
-      let rec has i = i + 31 <= String.length c &&
-        (String.sub c i 31 = "[model_providers.openairouter]" || has (i+1)) in has 0) then begin
+  end else if file_exists cfg && contains_sub (read_file cfg)
+                "[model_providers.openairouter]" then begin
     write_file cfg (strip_managed (read_file cfg));
     print_endline "off: no backup found; removed openairouter section and model keys (not a byte restore)"
   end else print_endline "off: not connected, nothing to do (idempotent)"
@@ -386,6 +425,16 @@ let cmd_status args =
   Printf.printf "config: %s (%s)\nbackup: %s\n" cfg
     (if file_exists cfg then "present" else "absent")
     (if file_exists (backup_path ()) then "present (off will byte-restore)" else "absent");
+  let content = current_config () in
+  let ours = contains_sub content router_marker
+             || contains_sub content "[model_providers.openairouter]" in
+  let theirs = contains_sub content compat_marker in
+  Printf.printf "config owner: %s\n"
+    (match ours, theirs with
+     | true, true -> "CONFLICT (ococrouter + ococ-compat both present; uninstall one)"
+     | true, false -> "ococrouter/openairouter"
+     | false, true -> "ococ-compat (connect will refuse until uninstall)"
+     | false, false -> "none");
   if file_exists cfg then
     List.iter (fun line ->
       let t = trim line in
