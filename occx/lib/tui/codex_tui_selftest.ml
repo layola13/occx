@@ -6173,4 +6173,8 @@ let () =
   check "close-out line a name-level bridge registry"
     Codex_unit_test_verdicts
     .close_out_line_a_bridge_registry_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("keymap statusline config wiring " ^ name) ok)
+    Codex_keymap_statusline_config_wiring_checks.all_pins;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

@@ -219,6 +219,18 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
        Codex_markdown.set_visualization_context ~codex_home:home
          ~session_id:id
    | _ -> ());
+  (* keymap/statusline/title config readback (closing
+     line D): persisted setup values take effect at
+     startup; an invalid keymap config keeps defaults
+     and surfaces a notice below, never a silent
+     winner. *)
+  let keymap_config_error =
+    match
+      Codex_keymap_statusline_config_wiring.load_from_config ()
+    with
+    | Ok () -> None
+    | Error message -> Some message
+  in
   let width, height = Codex_terminal.terminal_size fd_in in
   let app = Codex_app.create ~width ~height in
   let chat = app.chat in
@@ -230,11 +242,42 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
             (if options.model_label = "" then None
              else Some options.model_label);
           thread_id = options.session_id;
+          status_line_items =
+            Codex_keymap_statusline_config_wiring
+            .configured_status_line_items ();
           composer =
             { chat.composer with
               file_candidates = options.file_candidates;
               skill_candidates = options.skill_candidates;
               slash_visible = options.slash_visible_commands } } }
+  in
+  (* setup pickers open on the configured items, not
+     hard-coded defaults (closing line D readback) *)
+  let picker_items configured catalog_ids =
+    List.map (fun id -> (id, true)) configured
+    @ List.filter_map
+        (fun id ->
+          if List.mem id configured then None
+          else Some (id, false))
+        catalog_ids
+  in
+  let dispatch_title_items =
+    picker_items
+      (Option.value
+         (Codex_keymap_statusline_config_wiring
+          .configured_title_items ())
+         ~default:
+           Codex_keymap_statusline_config_wiring
+           .default_title_items)
+      (List.map fst Codex_dispatch_surfaces.title_catalog)
+  in
+  let dispatch_statusline_items =
+    picker_items
+      (Codex_keymap_statusline_config_wiring
+       .configured_status_line_items ())
+      (List.map
+         (fun (item : Codex_status_items.item) -> item.id)
+         Codex_status_items.all)
   in
   let session =
     { options;
@@ -284,6 +327,8 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
           toggles =
             Codex_session_supply.dispatch_toggles
               ~cwd:options.cwd ();
+          title_items = dispatch_title_items;
+          statusline_items = dispatch_statusline_items;
           current_theme =
             Option.value options.current_theme
               ~default:"Automatic" };
@@ -312,6 +357,11 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
         (Codex_history_cell.Warning
            { text = entry.Codex_picker_surfaces.warning_text }))
     options.warnings;
+  (match keymap_config_error with
+   | Some message ->
+       commit_cell session
+         (Codex_history_cell.Warning { text = message })
+   | None -> ());
   if options.first_run then
     commit_cell session
       (Codex_history_cell.Session_info

@@ -374,13 +374,43 @@ let set_title session working =
     | Some title -> title
     | None -> title_base session
   in
+  let spinner =
+    spinner_frames.(
+      session.spinner_frame mod Array.length spinner_frames)
+  in
   let title =
-    if session.approval_active && approval_title <> title_base session
-    then approval_title
-    else if working && base <> "" then
-      spinner_frames.(session.spinner_frame mod Array.length spinner_frames)
-      ^ " " ^ base
-    else base
+    match title_override session with
+    | Some _ ->
+        (* inline /title override wins over config *)
+        if
+          session.approval_active
+          && approval_title <> title_base session
+        then approval_title
+        else if working && base <> "" then
+          spinner ^ " " ^ base
+        else base
+    | None -> (
+        match
+          Codex_keymap_statusline_config_wiring
+          .configured_title_items ()
+        with
+        | Some items ->
+            Codex_keymap_statusline_config_wiring
+            .title_of_items items ~working
+              ~approval_pending:session.approval_active
+              ~spinner ~project:(title_base session)
+              ~cwd_display:session.options.cwd_display
+              ~model_label:session.options.model_label
+              ~thread_name:session.app.chat.thread_name
+              ~thread_id:session.app.chat.thread_id
+        | None ->
+            if
+              session.approval_active
+              && approval_title <> title_base session
+            then approval_title
+            else if working && base <> "" then
+              spinner ^ " " ^ base
+            else base)
   in
   if title <> session.last_title then (
     session.last_title <- title;

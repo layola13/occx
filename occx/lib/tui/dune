@@ -693,6 +693,7 @@
   codex_unit_test_app_backend_reconnect_exit_checks
   codex_list_picker_selection_state
   codex_bottom_pane_live_dispatch
+  codex_keymap_statusline_config_wiring
   codex_unit_test_list_picker_selection_census
   codex_unit_test_list_picker_selection_checks
   codex_chatwidget_goal_model_permission_usage_state
@@ -885,7 +886,9 @@
   codex_live_paint_wiring_ledger
   codex_ui_tree_list_icon_table_state
   codex_unit_test_ui_tree_list_icon_table_census
-  codex_unit_test_ui_tree_list_icon_table_checks))
+  codex_unit_test_ui_tree_list_icon_table_checks
+  codex_keymap_statusline_config_wiring
+  codex_keymap_statusline_config_wiring_checks))
 
 (executable
  (name codex_tui_selftest)

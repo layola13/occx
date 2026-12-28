@@ -78,14 +78,17 @@ let footer_line_of_app (app : Codex_app.t) =
           status_line_value =
             Some
               (Codex_status.render_status_line chat.status_line_items
-                 [
-                   ( "model-with-reasoning",
-                     match chat.model with Some m -> m | None -> "" );
-                   ( "thread-name",
-                     match chat.thread_name with
-                     | Some n -> n
-                     | None -> "" );
-                 ]);
+                 (List.map
+                    (fun item ->
+                      ( item,
+                        Codex_keymap_statusline_config_wiring
+                        .status_item_value
+                          ~model_label:
+                            (match chat.model with
+                             | Some m -> m
+                             | None -> "")
+                          ~cwd_display:"" chat item ))
+                    chat.status_line_items));
           status_line_enabled = true;
           active_agent_label = None;
         }
@@ -545,10 +548,16 @@ let status_screen_line ~model_label ~cwd_display (app : Codex_app.t) =
       if parts = [] then ""
       else "  " ^ String.concat " \xc2\xb7 " parts
   | None ->
-      "  "
-      ^ Codex_keymap_terminal_theme_statusline_wiring
-        .statusline_line ~model_label ~cwd_display
-          ~thread_name:app.chat.thread_name
+      (* config tui.status_line readback (closing D);
+         inline override above wins, defaults keep
+         historical bytes *)
+      let parts =
+        Codex_keymap_statusline_config_wiring
+        .status_line_parts ~model_label ~cwd_display
+          app.chat
+        |> List.map snd
+      in
+      "  " ^ String.concat " \xc2\xb7 " parts
 
 let status_styled_line ~model_label ~cwd_display (app : Codex_app.t)
     : styled_line =
@@ -566,33 +575,18 @@ let status_styled_line ~model_label ~cwd_display (app : Codex_app.t)
               text)
           parts
     | None ->
-        List.filter_map
-          (fun (text, style) ->
-            if text = "" then None else Some (span ~style text))
-          [ (model_label, status_model_style);
-            (cwd_display, status_path_style);
-            ( (match app.chat.thread_name with
-               | Some n -> n
-               | None -> ""),
-              default_style ) ]
-  in
-  let segments =
-    match status_override_parts ~model_label ~cwd_display app with
-    | Some _ -> segments
-    | None ->
-  let style_of_id = function
-    | "model-with-reasoning" -> status_model_style
-    | "current-dir" -> status_path_style
-    | _ -> default_style
-  in
-  let segments =
-    List.map
-      (fun (id, text) -> span ~style:(style_of_id id) text)
-      (Codex_keymap_terminal_theme_statusline_wiring
-       .statusline_segments ~model_label ~cwd_display
-         ~thread_name:app.chat.thread_name)
-  in
-  segments
+        let style_of_id = function
+          | "model" | "model-with-reasoning" ->
+              status_model_style
+          | "current-dir" | "project-name" ->
+              status_path_style
+          | _ -> default_style
+        in
+        Codex_keymap_statusline_config_wiring
+        .status_line_parts ~model_label ~cwd_display
+          app.chat
+        |> List.map (fun (id, text) ->
+               span ~style:(style_of_id id) text)
   in
   if segments = [] then pair_of_plain ""
   else

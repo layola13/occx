@@ -90,6 +90,60 @@ let config_bool section key =
   | Some "false" -> Some false
   | _ -> None
 
+(* TOML string-array value: ["a", "b"] (single string
+   accepted as a one-item list, as upstream keymap specs
+   allow).  Malformed arrays yield [] rather than a
+   guessed item; callers distinguish "unset" (None)
+   from an explicit empty list (Some []). *)
+let string_list_of_value value =
+  let value = trim value in
+  let n = String.length value in
+  if n >= 2 && value.[0] = '[' && value.[n - 1] = ']' then
+    String.sub value 1 (n - 2)
+    |> String.split_on_char ','
+    |> List.map (fun item -> unquote (trim item))
+    |> List.filter (fun item -> item <> "")
+  else if value = "" then []
+  else [ unquote value ]
+
+let config_string_list_of_text text section key =
+  Option.map string_list_of_value
+    (config_value (config_entries text) section key)
+
+let config_string_list section key =
+  config_string_list_of_text (config_text ()) section key
+
+(* [tui.keymap.<context>] entries as (context, action,
+   specs) in file order; the readback side of the
+   /keymap capture persistence in [persist_report]
+   below (closing wiring-debt line D: persisted
+   rebinds were never read by dispatch). *)
+let keymap_entries_of_text text =
+  let prefix = "tui.keymap." in
+  config_entries text
+  |> List.filter_map (fun (section, key, value) ->
+         if starts_with section prefix then
+           let context =
+             String.sub section (String.length prefix)
+               (String.length section - String.length prefix)
+           in
+           if context = "" || String.contains context '.' then
+             None
+           else Some (context, key, string_list_of_value value)
+         else None)
+
+let keymap_config_entries () =
+  keymap_entries_of_text (config_text ())
+
+(* [tui] status_line / terminal_title item lists; the
+   readback side of the setup-picker persistence in
+   [persist_report] (unset = None, explicit [] kept). *)
+let status_line_config_items () =
+  config_string_list "tui" "status_line"
+
+let terminal_title_config_items () =
+  config_string_list "tui" "terminal_title"
+
 (* ---- retained warnings ---- *)
 
 (* Deprecated feature aliases (features/src/lib.rs):

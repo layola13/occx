@@ -1536,6 +1536,11 @@ let handle_surface_key session ev =
              ignore
                (Codex_session_supply.persist_report "keymap"
                   (row.context ^ "." ^ row.action ^ "=" ^ spec));
+             (* readback: the rebind takes effect now,
+                not only after a restart (closing line D) *)
+             ignore
+               (Codex_keymap_statusline_config_wiring
+                .load_from_config ());
              commit_notice session
                (Printf.sprintf
                   "Shortcut for %s set to `%s`."
@@ -1801,8 +1806,30 @@ let copy_selection_confirmed session text ~clear_after =
     session.selection <-
       Codex_selection_surface.clear session.selection
 
-let rec handle_input session event =
+let rec handle_input_gen ~translated session event =
   match event with
+  | Codex_terminal.Key ev
+    when (not translated) && session.surface = None
+         && session.picker = None && session.copy_mode = None
+         && not session.browsing
+         && not session.leader_pending
+         && Codex_selection_surface.is_empty session.selection
+    -> (
+      (* keymap config readback (closing line D): a
+         rebound global shortcut translates to the
+         default key the live handlers dispatch on; the
+         old default is suppressed once rebound/unbound.
+         Main view only; overlays keep their own keys. *)
+      match
+        Codex_keymap_statusline_config_wiring.key_decision ev
+      with
+      | Codex_keymap_statusline_config_wiring.Suppress ->
+          `Continue
+      | Codex_keymap_statusline_config_wiring.Translate ev' ->
+          handle_input_gen ~translated:true session
+            (Codex_terminal.Key ev')
+      | Codex_keymap_statusline_config_wiring.Pass ->
+          handle_input_gen ~translated:true session event)
   | Codex_terminal.Resize ->
       refresh_size session;
       paint session;
@@ -1894,7 +1921,8 @@ let rec handle_input session event =
             `Continue
         | _ ->
             (* fall through: re-dispatch as a normal key *)
-            handle_input session (Codex_terminal.Key ev))
+            handle_input_gen ~translated:false session
+              (Codex_terminal.Key ev))
       else if
         Codex_keymap_terminal_theme_statusline_wiring
         .leader_decision ~pending:false ev
@@ -2270,6 +2298,9 @@ let rec handle_input session event =
       session.terminal_focused <- false;
       `Continue
   | Codex_terminal.Unknown _ -> `Continue
+
+let handle_input session event =
+  handle_input_gen ~translated:false session event
 
 let () = turn_input_handler := handle_input
 
