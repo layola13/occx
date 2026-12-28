@@ -1,0 +1,1 @@
+{"description":"Connect occx (codex) to openairouter: discover all ococ relays/free models, /connect picks model and reasoning effort, on/off byte-restores config.toml. Written in OCaml.","name":"ococrouter","version":"0.1.0"}

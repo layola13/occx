@@ -1,0 +1,9 @@
+#!/bin/sh
+# Launcher for the OCaml ococrouter plugin binary; builds on first use.
+set -eu
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BIN="$ROOT/_build/default/src/ococrouter.exe"
+if [ ! -x "$BIN" ]; then
+  (cd "$ROOT" && dune build --root . -j 2 src/ococrouter.exe)
+fi
+exec "$BIN" "$@"
