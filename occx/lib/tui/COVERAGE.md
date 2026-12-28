@@ -13896,3 +13896,49 @@ statusline MCP reader lifecycle (no live provider
 IO), keymap chord/leader capture modes beyond
 single-key, theme side-by-side wide preview geometry.
 Assertions not weakened; not pushed.
+
+### Close-out integration: name-level 29 -> 0, wiring debt three buckets (2026-12-28)
+
+User approved continuing in occx-close-a.  Line A
+registered the last name-unregistered pool (ui_tree_tests
+tail 17 + table_detect 12 name-registered, already in
+arithmetic; A 21 / B 0 / D 8 / C 0, A+B 21 vs D 8 dual
+caliber, pin/live 29/0, new wiring debt 17) and corrected
+the ui-tree node cap pin 127 -> 256 per upstream decode.rs.
+Dual ledger per lion: old arithmetic sequence frozen
+unrevised at registered 7,024 / residual 383; bridge
+383 = name-level 29 + arithmetic-only inflation 354 is one
+sealed bucket, neither true residual nor cleared work, and
+no cleared-354 may be reported by differencing; new
+sequence is name-level only, 29 -> 0, trends not connected.
+Name-level zero proves names registered, not connected:
+decision numbers stay name-level unregistered 0 /
+pin-only wiring debt (below) / journey-unverified, side by
+side; 29 -> 0 is not tui cleared.
+
+Wiring debt three buckets (lion), audited per domain with
+bucket 1 cleared live this round: B approval/composer
+(WIRING_DEBT.md: bucket1 side slash/no-shell gate and
+paste-into-history-query connected, catalog gate early,
+12 bucket2, bucket3 platform sub-arms only); C
+history/transcript/bottom_pane
+(WIRING_DEBT_HISTORY_BOTTOM_PANE.md: bucket1 5 clusters
+live -- delayed approval/question typing-idle surfacing,
+queued preview paint, ctrl-o copy strip+cap, copy
+confirmed-delivery, /export clipboard+file no-overwrite;
+bucket2/3 ledgered); D chatwidget/keymap/terminal/theme/
+statusline/markdown/widgets
+(WIRING_DEBT_CHATWIDGET_MARKDOWN.md: 81 modules audited,
+23 reachable, 58 pin-only; bucket1 keymap config
+resolution and statusline/title config readback connected
+-- persisted rebinds/setup were silent no-ops; bucket2 48
+modules + partials, bucket3 9 D/blocked/artifact).
+Integration merge priority: inline /statusline and /title
+override over config readback over defaults (defaults
+byte-identical).  Bucket 2 is the registered first batch
+after closing; bucket 3 (D snapshot frozen, blocked native
+arms) stays separate and outside the closing criterion.
+The debt list must be shown to the user before any closing
+claim; the user unit-tests-pass criterion then stands with
+caliber labelled.  Central dune build -j 2 ok, tui
+selftest 8,108 checks ok.  Not pushed by workers.
