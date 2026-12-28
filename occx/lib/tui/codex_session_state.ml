@@ -276,6 +276,11 @@ type session = {
        the next turn (upstream tip is not history) *)
   mutable leader_pending : bool;
     (* ctrl-x leader chord awaiting completion *)
+  mutable last_composer_activity_ms : int option;
+    (* last editor-context key/paste time; delayed
+       approval/question prompts surface only after the
+       typing-idle delay (bottom_pane shell/status
+       state approval_placement, close round C bucket 1) *)
   paint_lock : Mutex.t;
     (* serialises paints: the turn worker paints the
        approval overlay while the main thread paints the
@@ -283,6 +288,33 @@ type session = {
        corrupt last_painted_lines and drop rows *)
 }
 let write session s = Codex_terminal.write_all session.fd_out s
+let now_ms () = int_of_float (Unix.gettimeofday () *. 1000.0)
+let record_composer_activity session =
+  session.last_composer_activity_ms <- Some (now_ms ())
+(* Live wiring (close round C bucket 1): prompt placement
+   delegates to the pinned bottom-pane shell/status
+   decision; Delayed means shortcut letters are still
+   composer text, never an approval decision. *)
+let prompt_placement session =
+  Codex_bottom_pane_shell_status_state.approval_placement
+    ~last_activity_ms:session.last_composer_activity_ms
+    ~now_ms:(now_ms ())
+(* Live wiring (close round C bucket 1): queued follow-up
+   preview paint delegates to the pinned pending-input
+   preview (wrap, 3-row limit with ellipsis, header and
+   edit hint); the previous inline paint put a multiline
+   or overlong queued message on one frame row, losing
+   content past the width and breaking the frame. *)
+let queued_preview_lines ~width queued_messages =
+  match queued_messages with
+  | [] -> []
+  | msgs ->
+      "" :: Codex_bottom_pane_popup_preview_status_state.preview_lines
+              ~width
+              { Codex_bottom_pane_popup_preview_status_state
+                .empty_preview with
+                queued_messages = msgs;
+                edit_binding = Some "shift+\xe2\x86\x90" }
 let title_base session =
   let cwd = session.options.cwd in
   let base = Filename.basename cwd in
@@ -858,13 +890,8 @@ let paint session =
                        working_label elapsed
                  in
                  let queued =
-                   match session.queued_messages with
-                   | [] -> []
-                   | msgs ->
-                       "" :: "\xe2\x80\xa2 Queued follow-up inputs"
-                       :: List.map
-                            (fun m -> "  \xe2\x86\xb3 " ^ m) msgs
-                       @ [ "    shift+\xe2\x86\x90 edit last queued message" ]
+                   queued_preview_lines ~width:session.width
+                     session.queued_messages
                  in
                  let tip =
                    match working_tip_line session with

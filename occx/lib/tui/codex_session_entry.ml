@@ -303,6 +303,7 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
       turn_tips = Codex_tooltip_pool.empty_turn_tips;
       turn_tip_text = None;
       leader_pending = false;
+      last_composer_activity_ms = None;
       paint_lock = Mutex.create () }
   in
   List.iter

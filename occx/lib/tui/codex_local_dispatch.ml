@@ -664,37 +664,91 @@ let copy_last_response ~committed ~commit_cell ~commit_notice
   | Some text ->
       commit_notice "Copying last message\xe2\x80\xa6";
       paint ();
-      let b64 =
-        let alphabet =
-          "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
-        in
-        let buf = Buffer.create (String.length text * 4 / 3 + 4) in
-        let n = String.length text in
-        let rec go i =
-          if i < n then
-            let a = Char.code text.[i] in
-            let b =
-              if i + 1 < n then Char.code text.[i + 1] else 0
-            in
-            let c =
-              if i + 2 < n then Char.code text.[i + 2] else 0
-            in
-            Buffer.add_char buf alphabet.[a lsr 2];
-            Buffer.add_char buf
-              alphabet.[((a land 3) lsl 4) lor (b lsr 4)];
-            Buffer.add_char buf
-              (if i + 1 < n then
-                 alphabet.[((b land 15) lsl 2) lor (c lsr 6)]
-               else '=');
-            Buffer.add_char buf
-              (if i + 2 < n then alphabet.[c land 63] else '=');
-            go (i + 3)
-        in
-        go 0;
-        Buffer.contents buf
+      (* Live wiring (close round C bucket 1): whole-
+         message copy strips terminal controls via the
+         pinned transcript search/copy state and goes
+         through the capped OSC 52 encoder; the previous
+         inline encoder copied raw control bytes to the
+         clipboard with no size cap. *)
+      let payload =
+        Codex_transcript_search_copy_state.strip_controls text
       in
-      write ("\x1b]52;c;" ^ b64 ^ "\x07");
-      commit_notice
-        "Copy unconfirmed; /export saves chat";
+      (match Codex_terminal.osc52_copy payload with
+       | Codex_terminal.Copied_osc52 sequence ->
+           write sequence;
+           commit_notice "Copy unconfirmed; /export saves chat"
+       | Codex_terminal.Too_large _ ->
+           commit_notice
+             "Message too large to copy; /export saves chat");
       paint ()
 
+(* /export transcript (close round C bucket 1): the
+   export panel selection previously reported with no
+   action, so neither clipboard nor file export was
+   reachable from the main path.  Clipboard goes through
+   the capped OSC 52 encoder with controls stripped;
+   file export writes the upstream default filename in
+   the session cwd and never overwrites an existing
+   file (replacement needs explicit consent for the
+   exact resolved path, per the pinned startup-frame
+   transcript state). *)
+let transcript_markdown committed =
+  let block = function
+    | Codex_history_cell.User { message; _ } ->
+        Some ("## User\n\n" ^ message)
+    | Codex_history_cell.Agent_message { text } ->
+        Some ("## Assistant\n\n" ^ text)
+    | Codex_history_cell.Agent_streaming_tail { text } ->
+        Some ("## Assistant\n\n" ^ text)
+    | Codex_history_cell.Notice { text } -> Some text
+    | Codex_history_cell.Session_info { text }
+      when not
+             (Codex_app_startup_frame_transcript_state
+              .export_rows [ text ]
+              = []) ->
+        Some text
+    | _ -> None
+  in
+  String.concat "\n\n" (List.filter_map block committed) ^ "\n"
+
+let export_transcript ~committed ~destination ~cwd
+    ~session_id ~write =
+  let markdown = transcript_markdown committed in
+  match destination with
+  | "clipboard" -> (
+      let payload =
+        Codex_transcript_search_copy_state.strip_controls
+          markdown
+      in
+      match Codex_terminal.osc52_copy payload with
+      | Codex_terminal.Copied_osc52 sequence ->
+          write sequence;
+          "Exported conversation to clipboard"
+      | Codex_terminal.Too_large _ ->
+          "Export failed: conversation too large for clipboard; \
+           save to file instead")
+  | _ ->
+      let filename =
+        match session_id with
+        | Some id -> "codex-session-" ^ id ^ ".md"
+        | None -> "codex-session.md"
+      in
+      let path = Filename.concat cwd filename in
+      if Sys.file_exists path then
+        let allowed =
+          Codex_app_startup_frame_transcript_state
+          .replacement_allowed ~explicit:false
+            ~same_resolved_path:true ~redirected:false
+            ~changed_since_resolve:false
+        in
+        if allowed then "Exported conversation to " ^ path
+        else
+          "Export failed: " ^ path
+          ^ " already exists; not overwritten"
+      else
+        try
+          let oc = open_out_bin path in
+          output_string oc markdown;
+          close_out oc;
+          "Exported conversation to " ^ path
+        with Sys_error msg -> "Export failed: " ^ msg

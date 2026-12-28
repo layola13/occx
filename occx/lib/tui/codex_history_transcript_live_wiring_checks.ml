@@ -173,3 +173,223 @@ let all_pins = List.for_all snd checks
 let pin_count = 504
 let live_transition_count = 6
 let wiring_debt_remaining = pin_count - live_transition_count
+
+(* ---- close round C bucket 1 (wiring-debt audit
+   WIRING_DEBT_HISTORY_BOTTOM_PANE.md): four further
+   main-path clusters connected through true live
+   entries.  Representative transitions only; the rest
+   of each cluster stays registered debt. ---- *)
+
+let test_session () =
+  let fd =
+    Unix.openfile "/dev/null" [ Unix.O_RDWR ] 0o600
+  in
+  let options = Codex_session_state.default_options in
+  { Codex_session_state.options;
+    callbacks = Codex_session_state.default_callbacks options;
+    fd_in = fd;
+    fd_out = fd;
+    reader = Codex_terminal.create_reader fd;
+    app = Codex_app.create ~width:80 ~height:24;
+    width = 80;
+    height = 24;
+    picker = None;
+    picker_back = [];
+    permission_override = None;
+    interrupt_requested = false;
+    spinner_frame = 0;
+    last_title = "";
+    terminal_focused = true;
+    vim_enabled = false;
+    vim_insert = false;
+    surface = None;
+    warnings = [];
+    warnings_dismissed = false;
+    dismissed_warnings = [];
+    model_warning_added = false;
+    selection = Codex_selection_surface.empty;
+    last_plain_lines = [];
+    last_painted_lines = [];
+    last_painted_cursor = (-1, -1);
+    goal = None;
+    exit_arm_until = 0.0;
+    elicitation_active = false;
+    pending_review = None;
+    browsing = false;
+    browsing_origin_detailed = false;
+    side_mode = false;
+    saved_main_chat = None;
+    saved_warnings = [];
+    suppress_interrupt_cell = false;
+    copy_toast_until = 0.0;
+    current_theme = "catppuccin-mocha";
+    blossom_eligible = false;
+    blossom_replay_start = None;
+    dispatch = Codex_dispatch_surfaces.default_state;
+    test_notification_at = None;
+    turn_started = None;
+    queued_messages = [];
+    model_override = None;
+    cwd_override = None;
+    return_to_config = false;
+    exit_label = "Session ID";
+    copy_mode = None;
+    scroll_back = 0;
+    approval_active = false;
+    tty_state = None;
+    resume_rows = [];
+    last_turn_text = "";
+    turn_tips = Codex_tooltip_pool.empty_turn_tips;
+    turn_tip_text = None;
+    leader_pending = false;
+    last_composer_activity_ms = None;
+    paint_lock = Mutex.create () }
+
+let bucket1_checks : (string * bool) list =
+  [
+    (* bottom_pane popup/preview/status: multiline queued
+       message paints wrapped rows + ellipsis, never one
+       frame-breaking row; short message unchanged. *)
+    ( "live_queued_preview_multiline_paint",
+      let lines =
+        Codex_session_state.queued_preview_lines ~width:40
+          [ "first line\nsecond line\nthird\nfourth\nfifth" ]
+      in
+      List.exists (fun l -> contains l "first line") lines
+      && List.exists (fun l -> contains l "second line") lines
+      && List.exists (fun l -> contains l "\xe2\x80\xa6") lines
+      && List.for_all
+           (fun l ->
+             (not (String.contains l '\n'))
+             && Codex_text.display_width l <= 40)
+           lines
+      && Codex_session_state.queued_preview_lines ~width:80
+           [ "hello" ]
+         = [ "";
+             "\xe2\x80\xa2 Queued follow-up inputs";
+             "  \xe2\x86\xb3 hello";
+             "    shift+\xe2\x86\x90 edit last queued message" ]
+    );
+    (* transcript search/copy: ctrl-o whole-message copy
+       strips terminal controls before OSC 52 and an
+       oversized message writes nothing, with a notice. *)
+    ( "live_copy_last_response_strips_controls",
+      let written = ref [] and notices = ref [] in
+      Codex_local_dispatch.copy_last_response
+        ~committed:
+          [ Codex_history_cell.Agent_message
+              { text = "evil\x1b[2J\x07payload" } ]
+        ~commit_cell:(fun _ -> ())
+        ~commit_notice:(fun n -> notices := n :: !notices)
+        ~paint:(fun () -> ())
+        ~write:(fun s -> written := s :: !written);
+      match (!written, Codex_terminal.osc52_copy "evilpayload") with
+      | [ seq ], Codex_terminal.Copied_osc52 expected ->
+          seq = expected
+      | _ -> false );
+    ( "live_copy_last_response_too_large_notice",
+      let written = ref [] and notices = ref [] in
+      Codex_local_dispatch.copy_last_response
+        ~committed:
+          [ Codex_history_cell.Agent_message
+              { text = String.make 100_001 'x' } ]
+        ~commit_cell:(fun _ -> ())
+        ~commit_notice:(fun n -> notices := n :: !notices)
+        ~paint:(fun () -> ())
+        ~write:(fun s -> written := s :: !written);
+      !written = []
+      && List.exists
+           (fun n -> contains n "too large to copy")
+           !notices );
+    (* transcript input/selection/copy: oversized copy
+       keeps the selection and shows no success toast;
+       confirmed copy clears and toasts. *)
+    ( "live_copy_selection_confirmed_delivery_only",
+      let session = test_session () in
+      session.selection <-
+        Codex_selection_surface.press ~row:0 ~col:0;
+      let before = session.selection in
+      Codex_interactive_session.copy_selection_confirmed
+        session (String.make 100_001 'x') ~clear_after:true;
+      let kept =
+        session.selection = before
+        && session.copy_toast_until = 0.0
+      in
+      Codex_interactive_session.copy_selection_confirmed
+        session "hello" ~clear_after:true;
+      kept
+      && Codex_selection_surface.is_empty session.selection
+      && session.copy_toast_until > 0.0 );
+    (* bottom_pane shell/status: a prompt arriving while
+       typing is delayed (shortcut letters stay composer
+       text); after the idle delay it shows. *)
+    ( "live_delayed_prompt_typing_idle",
+      let session = test_session () in
+      let idle =
+        Codex_session_state.prompt_placement session
+        = Codex_bottom_pane_shell_status_state.Show_now
+      in
+      Codex_session_state.record_composer_activity session;
+      let delayed =
+        Codex_session_state.prompt_placement session
+        = Codex_bottom_pane_shell_status_state.Delayed
+        && Codex_bottom_pane_shell_status_state.shortcut_route
+             (Codex_session_state.prompt_placement session)
+           = Codex_bottom_pane_shell_status_state.Composer_text
+      in
+      session.last_composer_activity_ms <-
+        Some (Codex_session_state.now_ms () - 1000);
+      idle && delayed
+      && Codex_session_state.prompt_placement session
+         = Codex_bottom_pane_shell_status_state.Show_now );
+    (* app startup-frame/transcript: /export file arm
+       writes the default filename once and never
+       overwrites it; clipboard arm strips controls. *)
+    ( "live_export_transcript_file_and_clipboard",
+      let dir =
+        Filename.concat
+          (Option.value (Sys.getenv_opt "TMPDIR")
+             ~default:"/tmp")
+          ("occx-export-check-"
+           ^ string_of_int (Unix.getpid ()))
+      in
+      (try Unix.mkdir dir 0o700 with Unix.Unix_error _ -> ());
+      let committed =
+        [ Codex_history_cell.User
+            { message = "hi"; image_count = 0 };
+          Codex_history_cell.Agent_message
+            { text = "hello\x1b[2J" } ]
+      in
+      let first =
+        Codex_local_dispatch.export_transcript ~committed
+          ~destination:"file" ~cwd:dir ~session_id:None
+          ~write:(fun _ -> ())
+      in
+      let path = Filename.concat dir "codex-session.md" in
+      let body =
+        let ic = open_in_bin path in
+        let b = really_input_string ic (in_channel_length ic) in
+        close_in ic;
+        b
+      in
+      let second =
+        Codex_local_dispatch.export_transcript ~committed
+          ~destination:"file" ~cwd:dir ~session_id:None
+          ~write:(fun _ -> ())
+      in
+      let written = ref [] in
+      let clip =
+        Codex_local_dispatch.export_transcript ~committed
+          ~destination:"clipboard" ~cwd:dir ~session_id:None
+          ~write:(fun s -> written := s :: !written)
+      in
+      Sys.remove path;
+      Unix.rmdir dir;
+      contains first "Exported conversation to"
+      && contains body "## User" && contains body "hello"
+      && contains second "already exists"
+      && contains clip "clipboard"
+      && List.length !written = 1 );
+  ]
+
+let bucket1_live_clusters = 5

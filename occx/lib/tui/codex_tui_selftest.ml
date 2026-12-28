@@ -5915,7 +5915,9 @@ let () =
   List.iter
     (fun (name, ok) ->
       check ("history transcript live wiring " ^ name) ok)
-    Codex_history_transcript_live_wiring_checks.checks;
+    (Codex_history_transcript_live_wiring_checks.checks
+     @ Codex_history_transcript_live_wiring_checks
+       .bucket1_checks);
   check "history transcript live wiring counts"
     (Codex_history_transcript_live_wiring_checks.all_pins
      && Codex_history_transcript_live_wiring_checks.pin_count = 504

@@ -357,12 +357,18 @@ let apply_panel_action session action =
              | "2" -> "commit"
              | _ -> "custom");
       let lines =
-        if cmd = "export"
-           && session.app.chat.transcript.committed = []
-        then
-          Codex_dispatch_surfaces.error_notice
-            ~width:session.width
-            "Export failed: No conversation content to export."
+        if cmd = "export" then
+          if session.app.chat.transcript.committed = [] then
+            Codex_dispatch_surfaces.error_notice
+              ~width:session.width
+              "Export failed: No conversation content to export."
+          else
+            [ Codex_local_dispatch.export_transcript
+                ~committed:
+                  session.app.chat.transcript.committed
+                ~destination:args ~cwd:session.options.cwd
+                ~session_id:session.options.session_id
+                ~write:(write session) ]
         else lines
       in
       commit_notice_lines session lines;
@@ -1767,6 +1773,34 @@ let copy_last_response session =
     ~commit_notice:(commit_notice session)
     ~paint:(fun () -> paint session) ~write:(write session)
 
+(* Copy delivery (close round C bucket 1, transcript
+   input/selection/copy state): the copy toast and
+   selection clearing happen only after confirmed
+   delivery of that same selection; an oversized copy
+   that never reached the terminal must not claim
+   success or drop the selection. *)
+let copy_text_confirmed session text =
+  match Codex_terminal.osc52_copy text with
+  | Codex_terminal.Copied_osc52 sequence ->
+      write session sequence;
+      session.copy_toast_until <- Unix.gettimeofday () +. 3.0;
+      true
+  | Codex_terminal.Too_large _ -> false
+
+let copy_selection_confirmed session text ~clear_after =
+  let status =
+    if copy_text_confirmed session text then
+      Codex_transcript_input_selection_copy_state.Confirmed
+    else Codex_transcript_input_selection_copy_state.Failed
+  in
+  if
+    clear_after
+    && Codex_transcript_input_selection_copy_state
+       .copy_clears_selection ~status ~same_selection:true
+  then
+    session.selection <-
+      Codex_selection_surface.clear session.selection
+
 let rec handle_input session event =
   match event with
   | Codex_terminal.Resize ->
@@ -1774,6 +1808,7 @@ let rec handle_input session event =
       paint session;
       `Continue
   | Codex_terminal.Paste text ->
+      if text <> "" then record_composer_activity session;
       let chat = session.app.chat in
       session.app <-
         { session.app with
@@ -1784,6 +1819,15 @@ let rec handle_input session event =
       `Continue
   | Codex_terminal.Key ev -> (
       let open Codex_key in
+      (* editor-context activity for delayed prompt
+         surfacing: main-view keys (no surface/picker/
+         copy-mode/approval modal) count as typing *)
+      if
+        session.surface = None && session.picker = None
+        && session.copy_mode = None
+        && not session.approval_active
+        && not session.elicitation_active
+      then record_composer_activity session;
       if ev = with_ctrl (Char 'z') then (
         (* suspend (tui/job_control.rs SUSPEND_KEY,
            intercepted in the event stream before app
@@ -1871,15 +1915,8 @@ let rec handle_input session event =
             Codex_selection_surface.selected_text
               session.selection session.last_plain_lines
           in
-          (match Codex_terminal.osc52_copy text with
-           | Codex_terminal.Copied_osc52 sequence ->
-               write session sequence
-           | Codex_terminal.Too_large _ -> ());
-          session.copy_toast_until <-
-            Unix.gettimeofday () +. 3.0;
-          if ev.code = Enter then
-            session.selection <-
-              Codex_selection_surface.clear session.selection);
+          copy_selection_confirmed session text
+            ~clear_after:(ev.code = Enter));
         paint session;
         `Continue)
       else if
@@ -1983,14 +2020,8 @@ let rec handle_input session event =
                 (oracle copyenter2 frame) *)
              (match Codex_copy_mode_surface.current state with
               | Some target ->
-                  (match
-                     Codex_terminal.osc52_copy target.payload
-                   with
-                   | Codex_terminal.Copied_osc52 sequence ->
-                       write session sequence
-                   | Codex_terminal.Too_large _ -> ());
-                  session.copy_toast_until <-
-                    Unix.gettimeofday () +. 3.0
+                  ignore
+                    (copy_text_confirmed session target.payload)
               | None -> ())
          | _ -> ());
         paint session;
@@ -2224,19 +2255,11 @@ let rec handle_input session event =
             Codex_selection_surface.selected_text
               session.selection session.last_plain_lines
           in
-          if text <> "" then (
-            (match Codex_terminal.osc52_copy text with
-             | Codex_terminal.Copied_osc52 sequence ->
-                 write session sequence
-             | Codex_terminal.Too_large _ -> ());
-            session.copy_toast_until <-
-              Unix.gettimeofday () +. 3.0;
-            if
-              Codex_dispatch_surfaces.toggle_of session.dispatch
-                "deselect-after-copy"
-            then
-              session.selection <-
-                Codex_selection_surface.clear session.selection);
+          if text <> "" then
+            copy_selection_confirmed session text
+              ~clear_after:
+                (Codex_dispatch_surfaces.toggle_of
+                   session.dispatch "deselect-after-copy");
           paint session;
           `Continue
       | _ -> `Continue)
