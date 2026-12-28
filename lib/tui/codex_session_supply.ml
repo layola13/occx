@@ -273,29 +273,65 @@ let thread_names () =
          | Some id, Some name -> Some (id, name)
          | _ -> None)
 
+(* First real user prompt in a rollout, across format
+   generations: response_item user messages (any key
+   order, not only timestamp-first lines) and legacy
+   event_msg user_message records.  Harness context
+   (environment/AGENTS/skills) is never a title. *)
 let rollout_title lines =
+  let is_harness text =
+    starts_with text "<environment_context"
+    || starts_with text "# AGENTS.md"
+    || starts_with text "<skills_instructions"
+    || starts_with text "<user_instructions"
+  in
+  let first_line text =
+    match String.split_on_char '\n' text with
+    | head :: _ -> trim head
+    | [] -> ""
+  in
   let rec go = function
     | [] -> None
     | line :: rest ->
-        if
-          starts_with line "{\"timestamp\""
-          && (contains_sub line "\"role\":\"user\""
-              || contains_sub line "\"role\": \"user\"")
-        then
-          match json_string_field line "text" with
-          | Some text
-            when not (starts_with text "<environment_context")
-                 && not (starts_with text "# AGENTS.md") ->
-              let first =
-                match String.split_on_char '\n' text with
-                | head :: _ -> trim head
-                | [] -> ""
-              in
-              if first = "" then go rest else Some first
-          | _ -> go rest
-        else go rest
+        let candidate =
+          if
+            contains_sub line "\"role\":\"user\""
+            || contains_sub line "\"role\": \"user\""
+          then json_string_field line "text"
+          else if
+            contains_sub line "\"type\":\"user_message\""
+            || contains_sub line "\"type\": \"user_message\""
+          then json_string_field line "message"
+          else None
+        in
+        (match candidate with
+         | Some text when not (is_harness text) ->
+             let first = first_line text in
+             if first = "" then go rest else Some first
+         | _ -> go rest)
   in
   go lines
+
+(* history.jsonl fallback titles by session id: a session
+   whose rollout head carries no readable prompt (old
+   format, prompt deep in a long first turn) must still
+   be listed, not silently dropped from /resume. *)
+let history_titles () =
+  let path = Filename.concat (codex_home ()) "history.jsonl" in
+  first_lines path 10000
+  |> List.filter_map (fun line ->
+         match
+           ( json_string_field line "session_id",
+             json_string_field line "text" )
+         with
+         | Some id, Some text ->
+             let first =
+               match String.split_on_char '\n' text with
+               | head :: _ -> trim head
+               | [] -> ""
+             in
+             if first = "" then None else Some (id, first)
+         | _ -> None)
 
 let rec collect_rollouts depth dir acc =
   if depth < 0 then acc
@@ -321,6 +357,7 @@ let rec collect_rollouts depth dir acc =
    first user message. *)
 let resume_entries ~cwd =
   let names = thread_names () in
+  let history = history_titles () in
   let home = codex_home () in
   let active =
     collect_rollouts 4 (Filename.concat home "sessions") []
@@ -332,7 +369,7 @@ let resume_entries ~cwd =
   in
   (active @ archived)
   |> List.filter_map (fun (path, is_archived) ->
-         let lines = first_lines path 60 in
+         let lines = first_lines path 2000 in
          let meta = match lines with head :: _ -> head | [] -> "" in
          let id = json_string_field meta "id" in
          let recorded_cwd = json_string_field meta "cwd" in
@@ -341,7 +378,10 @@ let resume_entries ~cwd =
            | Some id -> (
                match List.assoc_opt id names with
                | Some name -> Some name
-               | None -> rollout_title lines)
+               | None -> (
+                   match rollout_title lines with
+                   | Some _ as title -> title
+                   | None -> List.assoc_opt id history))
            | None -> None
          in
          (* empty startup sessions are not listed *)
@@ -1176,8 +1216,23 @@ let resume_replay session_id =
                         ~default:"")
              | _ -> ())
           else if
-            contains_sub line
-              "\"type\":\"function_call_output\""
+            contains_json line "type" "custom_tool_call"
+            && not has_item_exec
+          then
+            (* apply_patch arrives as a custom tool call with
+               the patch in [input], not [arguments] *)
+            (match
+               ( json_string_field line "name",
+                 json_string_field line "call_id",
+                 json_string_field line "input" )
+             with
+             | Some "apply_patch", Some call_id, Some input ->
+                 Hashtbl.replace pending_calls call_id
+                   ("patch:" ^ input)
+             | _ -> ())
+          else if
+            (contains_json line "type" "function_call_output"
+             || contains_json line "type" "custom_tool_call_output")
             && not has_item_exec
           then
             (match
@@ -1270,6 +1325,26 @@ let resume_replay session_id =
                      push_exec command
                        (trim_trailing_newlines body) exit_code
                  | None -> ())
+             | _ -> ())
+          else if
+            contains_json line "type" "user_message"
+            || contains_json line "type" "agent_message"
+          then
+            (* legacy event_msg records (pre-response_item
+               rollouts): message text, no role/content *)
+            (match json_string_field line "message" with
+             | Some text
+               when not (starts_with text "<environment_context")
+                    && not (starts_with text "# AGENTS.md") ->
+                 let text = trim_trailing_newlines text in
+                 if text <> "" then
+                   push
+                     (if contains_json line "type" "user_message"
+                      then
+                        Codex_history_cell.User
+                          { message = text; image_count = 0 }
+                      else
+                        Codex_history_cell.Agent_message { text })
              | _ -> ())
           else
             let role =

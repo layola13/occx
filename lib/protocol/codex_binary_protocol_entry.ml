@@ -697,7 +697,7 @@ let thread_settings_applied_entry ~thread_id ~model_provider
                  tss_extra = [] };
           extra = [] }
 
-let synthesize_turn_inputs recorder inputs =
+let synthesize_turn_inputs ?turn_id_override recorder inputs =
   if recorder.recorder_history_mode <> Proto.History_paginated then
     inputs
   else
@@ -713,7 +713,11 @@ let synthesize_turn_inputs recorder inputs =
           Int64.mul secs 1000L
       | _ -> now_ms ()
     in
-    let turn_id = turn_id_of_inputs inputs in
+    let turn_id =
+      match turn_id_override with
+      | Some id -> id
+      | None -> turn_id_of_inputs inputs
+    in
     let create_time = create_time_now_string () in
     (* Prompt items move out of the initial block (oracle
        persists them after thread_settings_applied) and
@@ -931,8 +935,10 @@ let synthesize_turn_inputs recorder inputs =
       token_count;
       turn_items = prompt_items @ turn_items }
 
-let record_turn recorder inputs =
-  let inputs = synthesize_turn_inputs recorder inputs in
+let record_inputs ?turn_id_override recorder inputs =
+  let inputs =
+    synthesize_turn_inputs ?turn_id_override recorder inputs
+  in
   match
     List.fold_left
       (fun acc item ->
@@ -945,6 +951,21 @@ let record_turn recorder inputs =
       project_recorder recorder;
       Ok ()
   | Error _ as e -> e
+
+let record_turn recorder inputs = record_inputs recorder inputs
+
+(* Incremental persistence (upstream record_conversation_items):
+   completed response items are appended + flushed as they
+   occur during a turn, not batched at turn end, so closing
+   the window mid-turn loses at most the in-flight item.
+   Each append opens, flushes and closes the rollout file
+   (append_envelope), so a killed process cannot strand
+   completed items in a userspace buffer. *)
+let record_turn_items recorder ~turn_id items =
+  record_inputs ~turn_id_override:turn_id recorder
+    { turn_record_inputs_empty with
+      turn_items =
+        List.map (fun item -> (item, None, None)) items }
 
 (* Serialization entry: one JSONL line exactly as persisted
    (timestamp, ordinal, type, payload, metadata order). *)

@@ -1088,12 +1088,38 @@ let run_exec_turn (m : Clap.matches) ~prompt ~cwd ~resume_id ~fork =
           prerr_endline
             (Printf.sprintf "MCP server '%s' failed to start: %s" name err))
         (Codex_tools_runtime.startup_errors runtime);
+      (* Incremental rollout persistence: prompt durable at
+         turn start, each completed item as it occurs, so
+         killing/closing mid-turn keeps the partial history
+         (upstream record_conversation_items). *)
+      let turn_id = Codex_turn.new_turn_id () in
+      let turn_recorder =
+        match
+          Codex_session.begin_turn session ~turn_id ~prompt ~cwd
+            ~model:target.model
+            ~approval_policy:(approval_policy_proto config)
+            ~user_items:[ user_item ] ~started_at_ms:started_ms
+        with
+        | Ok tr -> Some tr
+        | Error e ->
+            prerr_endline ("rollout: " ^ e);
+            None
+      in
+      let record_item item =
+        match turn_recorder with
+        | None -> ()
+        | Some tr -> (
+            match Codex_session.record_turn_item tr item with
+            | Ok () -> ()
+            | Error e -> prerr_endline ("rollout: " ^ e))
+      in
       let result =
-        Codex_turn.run_turn ~target ~thread_id ~input
+        Codex_turn.run_turn ~target ~thread_id ~input ~turn_id
           ~tools:(Codex_tools_runtime.tools_json runtime)
           ~run_tool:(Some (Codex_tools_runtime.dispatch runtime))
           ~on_text_delta:(fun _ -> ())
           ~on_tool_call:(fun _ -> ())
+          ~on_output_item:record_item
           ~on_retry:(fun message ->
             if json then
               emit (Events.Error { Events.message })
@@ -1103,6 +1129,16 @@ let run_exec_turn (m : Clap.matches) ~prompt ~cwd ~resume_id ~fork =
       Codex_tools_runtime.close runtime;
       (match result with
       | Error err ->
+          (match turn_recorder with
+           | Some tr ->
+               ignore
+                 (Codex_session.finish_turn tr ~output_items:[]
+                    ~agent_text:"" ~usage:None ~response_id:None
+                    ~completed_at_ms:
+                      (Int64.of_float
+                         (Unix.gettimeofday () *. 1000.0))
+                    ~error_message:err ())
+           | None -> ());
           emit (Events.Turn_failed { error = { Events.message = err } });
           Codex_session.close session;
           anyhow_fatal err
@@ -1110,25 +1146,19 @@ let run_exec_turn (m : Clap.matches) ~prompt ~cwd ~resume_id ~fork =
           let completed_ms =
             Int64.of_float (Unix.gettimeofday () *. 1000.0)
           in
-          (match
-             Codex_session.record_turn session
-               {
-                 Codex_session.turn_id = turn.Codex_turn.turn_id;
-                 prompt;
-                 cwd;
-                 model = target.model;
-                 approval_policy = approval_policy_proto config;
-                 user_items = [ user_item ];
-                 output_items = turn.output_items;
-                 agent_text = turn.text;
-                 usage = Option.map usage_proto turn.usage;
-                 response_id = turn.response_id;
-                 started_at_ms = started_ms;
-                 completed_at_ms = completed_ms;
-               }
-           with
-          | Ok () -> ()
-          | Error e -> prerr_endline ("rollout: " ^ e));
+          (match turn_recorder with
+           | Some tr -> (
+               match
+                 Codex_session.finish_turn tr
+                   ~output_items:turn.output_items
+                   ~agent_text:turn.text
+                   ~usage:(Option.map usage_proto turn.usage)
+                   ~response_id:turn.response_id
+                   ~completed_at_ms:completed_ms ()
+               with
+               | Ok () -> ()
+               | Error e -> prerr_endline ("rollout: " ^ e))
+           | None -> ());
           Codex_session.close session;
           incr item_counter;
           emit
@@ -1695,6 +1725,18 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
         (thread_id, session, [])
   in
   let input = ref prior_input in
+  (* Live session identity is mutable: /resume switches the
+     recorder, thread and model input to the selected
+     rollout.  Previously the picker only repainted the
+     transcript while turns kept appending to the fresh
+     startup session, splitting history across files. *)
+  let session_ref = ref session in
+  let thread_id_ref = ref thread_id in
+  let initial_resume_id =
+    match resumed with
+    | Some r -> Some r.session.thread_id
+    | None -> None
+  in
   let total_usage = ref 0L in
   let model_label =
     Option.value config.model ~default:"gpt-6.3-astra"
@@ -1822,7 +1864,7 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
                 Codex_tools_runtime.create
                   {
                     Codex_tools_runtime.cwd;
-                    thread_id;
+                    thread_id = !thread_id_ref;
                     codex_home = home;
                     config;
                     permission = permission_session;
@@ -1846,7 +1888,7 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
                           match
                             ctx.request_approval
                               (A.Exec
-                                 { thread_id;
+                                 { thread_id = !thread_id_ref;
                                    id = "";
                                    command = [ cmd ];
                                    reason = None;
@@ -1872,8 +1914,36 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
               let started_ms =
                 Int64.of_float (Unix.gettimeofday () *. 1000.0)
               in
+              (* Incremental rollout persistence: prompt durable
+                 at turn start, completed items as they occur;
+                 closing the window mid-turn keeps partial
+                 history instead of losing the whole turn. *)
+              let turn_id = Codex_turn.new_turn_id () in
+              let turn_recorder =
+                match
+                  Codex_session.begin_turn !session_ref ~turn_id
+                    ~prompt ~cwd ~model:target.model
+                    ~approval_policy:(approval_policy_proto config)
+                    ~user_items:[ user_item ]
+                    ~started_at_ms:started_ms
+                with
+                | Ok tr -> Some tr
+                | Error _ -> None
+              in
+              let record_error = ref None in
+              let record_item item =
+                match turn_recorder with
+                | None -> ()
+                | Some tr -> (
+                    match Codex_session.record_turn_item tr item with
+                    | Ok () -> ()
+                    | Error e ->
+                        if !record_error = None then
+                          record_error := Some e)
+              in
               let result =
-                Codex_turn.run_turn ~target ~thread_id
+                Codex_turn.run_turn ~target
+                  ~thread_id:!thread_id_ref ~turn_id
                   ~input:(!input @ [ user_item ])
                   ~tools:(Codex_tools_runtime.tools_json runtime)
                   ~run_tool:
@@ -1892,43 +1962,63 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
                       ~namespace:call.namespace ~name:call.name
                       ~arguments:call.arguments
                       ~custom_input:call.custom_input)
+                  ~on_output_item:record_item
                   ~on_retry:(fun message ->
                     ctx.emit_delta ("\n" ^ message ^ "\n"))
                   ~poll_input:ctx.poll_input ()
               in
               Codex_tools_runtime.close runtime;
+              let completed_ms =
+                Int64.of_float (Unix.gettimeofday () *. 1000.0)
+              in
               (match result with
-              | Error msg -> Error msg
+              | Error msg ->
+                  (match turn_recorder with
+                   | Some tr ->
+                       ignore
+                         (Codex_session.finish_turn tr
+                            ~output_items:[] ~agent_text:""
+                            ~usage:None ~response_id:None
+                            ~completed_at_ms:completed_ms
+                            ~error_message:msg ())
+                   | None -> ());
+                  (* keep the prompt in model context: it is
+                     already durable in the rollout *)
+                  input := !input @ [ user_item ];
+                  Error msg
               | Ok r ->
                   input := !input @ [ user_item ] @ r.output_items;
                   (match r.usage with
                   | Some u ->
                       total_usage := Int64.add !total_usage u.total_tokens
                   | None -> ());
-                  (match
-                     Codex_session.record_turn session
-                       {
-                         Codex_session.turn_id = r.turn_id;
-                         prompt;
-                         cwd;
-                         model = target.model;
-                         approval_policy = approval_policy_proto config;
-                         user_items = [ user_item ];
-                         output_items = r.output_items;
-                         agent_text = r.text;
-                         usage = Option.map usage_proto r.usage;
-                         response_id = r.response_id;
-                         started_at_ms = started_ms;
-                         completed_at_ms =
-                           Int64.of_float
-                             (Unix.gettimeofday () *. 1000.0);
-                       }
-                   with
-                  | Ok () -> ()
-                  | Error _ -> ());
+                  let finish_error =
+                    match turn_recorder with
+                    | None -> !record_error
+                    | Some tr -> (
+                        match
+                          Codex_session.finish_turn tr
+                            ~output_items:r.output_items
+                            ~agent_text:r.text
+                            ~usage:(Option.map usage_proto r.usage)
+                            ~response_id:r.response_id
+                            ~completed_at_ms:completed_ms
+                            ?error_message:
+                              (if ctx.interrupted () then
+                                 Some "turn interrupted"
+                               else None)
+                            ()
+                        with
+                        | Ok () -> !record_error
+                        | Error e -> Some e)
+                  in
                   if ctx.interrupted () then
                     Error "turn interrupted"
-                  else Ok ()));
+                  else
+                    match finish_error with
+                    | Some e ->
+                        Error ("failed to persist history: " ^ e)
+                    | None -> Ok ()));
       run_shell =
         (fun command ->
           let ic = Unix.open_process_in (command ^ " 2>&1") in
@@ -1946,8 +2036,53 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
           in
           (Buffer.contents buf, code));
       run_slash =
-        (fun cmd _args ->
+        (fun cmd args ->
           match cmd.command with
+          | "resume" when String.trim args <> "" -> (
+              (* Picker selection (synthetic run_slash "resume"
+                 <id>) and typed /resume <id>: switch the live
+                 recorder/thread/model-input to the selected
+                 rollout, then return Slash_unhandled so the
+                 TUI replays its transcript cells.  Bare
+                 /resume stays unhandled and opens the picker. *)
+              let id = String.trim args in
+              if id = !thread_id_ref then Session.Slash_unhandled
+              else
+                let path =
+                  if id = "--last" then
+                    Codex_session.latest_rollout ~codex_home:home
+                  else
+                    Codex_session.resolve_session ~codex_home:home
+                      ~archived:false id
+                in
+                match path with
+                | None ->
+                    Session.Slash_notice
+                      [ "  No rollout found for session " ^ id ]
+                | Some path -> (
+                    (* close first: resuming the currently open
+                       rollout would trip the writer lock *)
+                    Codex_session.close !session_ref;
+                    match Codex_session.resume ~codex_home:home ~path with
+                    | Ok r ->
+                        session_ref := r.session;
+                        thread_id_ref := r.session.thread_id;
+                        input := r.input;
+                        Session.Slash_unhandled
+                    | Error e ->
+                        (* reopen the previous session so the
+                           TUI keeps a live recorder *)
+                        (match
+                           Codex_session.resume ~codex_home:home
+                             ~path:!session_ref.path
+                         with
+                         | Ok r ->
+                             session_ref := r.session;
+                             thread_id_ref := r.session.thread_id;
+                             input := r.input
+                         | Error _ -> ());
+                        Session.Slash_notice
+                          [ "  Failed to resume session: " ^ e ]))
           | "status" -> Session.Slash_done status_lines
           | "logout" -> (
               match Codex_turn.logout_removed ~codex_home:home config with
@@ -1983,10 +2118,11 @@ let run_interactive (m : Clap.matches) ~resume_id ~fork =
         file_candidates = file_candidates ~cwd;
         slash_visible_commands = Some slash_visible;
         status_lines;
+        initial_resume_id;
       }
       callbacks
   in
-  Codex_session.close session;
+  Codex_session.close !session_ref;
   exit_code
 
 (* ---- login status / logout (provider + protocol entries) ---- *)

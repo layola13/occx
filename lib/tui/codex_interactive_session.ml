@@ -105,6 +105,7 @@ type options = Codex_session_state.options = {
   first_run : bool;
   tooltip : string option;
   usage_notice : Codex_usage_notice.notice option;
+  initial_resume_id : string option;
 }
 
 let default_options = Codex_session_state.default_options

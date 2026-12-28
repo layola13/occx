@@ -157,125 +157,209 @@ type turn_record = {
   completed_at_ms : int64;
 }
 
-let record_turn session (turn : turn_record) =
+(* Incremental turn persistence: upstream records the user
+   item at turn start and each completed response item as
+   it occurs (record_conversation_items), flushing the
+   rollout writer per item.  Batching the whole turn at
+   turn end lost the entire in-flight turn -- prompt,
+   tool calls and outputs -- when the window was closed
+   mid-turn (user report 2026-12-28), and lost it all on
+   a provider error too.  begin_turn persists
+   task_started + turn_context + user items immediately;
+   record_turn_item appends each completed item as it
+   arrives (deduplicated by serialized form, so stream
+   retries and the finish pass cannot double-write);
+   finish_turn persists any remainder plus usage and
+   task_complete, including on error/interrupt. *)
+type turn_recorder = {
+  tr_session : session;
+  tr_turn_id : string;
+  tr_model : string;
+  tr_started_at_ms : int64;
+  tr_persisted : (string, unit) Hashtbl.t;
+  mutable tr_finished : bool;
+}
+
+let begin_turn session ~turn_id ~prompt ~cwd ~model
+    ~approval_policy ~user_items ~started_at_ms =
   session.turn_count <- session.turn_count + 1;
   if not session.ephemeral then
     Rollout.append_history_entry session.codex_home session.thread_id
-      turn.prompt;
-  match
-    ( response_items_of_provider_json turn.user_items,
-      response_items_of_provider_json turn.output_items )
-  with
-  | Error e, _ | _, Error e -> Error e
-  | Ok user_items, Ok output_items ->
-      let usage_record =
-        match (turn.usage, turn.response_id) with
-        | Some usage, Some response_id ->
-            Some
-              {
-                Proto.thread_id = session.thread_id;
-                turn_id = turn.turn_id;
-                session_id = session.thread_id;
-                root_turn_id = turn.turn_id;
-                response_id;
-                model = Some turn.model;
-                usage;
-                turn_token_usage = usage;
-                thread_token_usage = usage;
-              }
-        | _ -> None
-      in
-      let token_count =
-        match turn.usage with
-        | Some usage ->
-            Some
-              ( Some
-                  {
-                    Proto.total_token_usage = usage;
-                    last_token_usage = usage;
-                    last_usage_includes_reasoning = None;
-                    model_context_window = None;
-                  },
-                None )
-        | None -> None
-      in
-      let agent_event =
-        Proto.Agent_message_event
+      prompt;
+  match response_items_of_provider_json user_items with
+  | Error e -> Error e
+  | Ok user_items -> (
+      match
+        Entry.record_turn session.recorder
           {
-            Proto.agent_message_event_default with
-            message = turn.agent_text;
-            phase = Some Models.Phase_final_answer;
+            Entry.turn_record_inputs_empty with
+            Entry.turn_started =
+              Some
+                {
+                  Proto.turn_id;
+                  client_turn_id = None;
+                  root_turn_id = Some turn_id;
+                  trace_id = None;
+                  started_at = Some (Int64.div started_at_ms 1000L);
+                  model_context_window = None;
+                  collaboration_mode_kind = Proto_cfg.Mode_default;
+                  turn_attribution = None;
+                };
+            initial_response_items =
+              List.map (fun item -> (item, None)) user_items;
+            turn_context =
+              Some
+                {
+                  Proto.turn_id = Some turn_id;
+                  root_turn_id = Some turn_id;
+                  direct_only_tool_namespaces = None;
+                  disabled_plugin_ids = None;
+                  cwd;
+                  approval_policy;
+                  approvals_reviewer = None;
+                  permission_profile = None;
+                  legacy_sandbox_policy = None;
+                  active_permission_profile = None;
+                  model;
+                  comp_hash = None;
+                  collaboration_mode = None;
+                  multi_agent_version = None;
+                  realtime_active = None;
+                  cyber_access_program = None;
+                  effort = None;
+                  summary = None;
+                };
           }
-      in
-      let turn_items =
-        List.mapi
-          (fun i item ->
-            ( item,
-              None,
-              if i = List.length output_items - 1 then Some agent_event
-              else None ))
-          output_items
-      in
+      with
+      | Error e -> Error e
+      | Ok () ->
+          Ok
+            {
+              tr_session = session;
+              tr_turn_id = turn_id;
+              tr_model = model;
+              tr_started_at_ms = started_at_ms;
+              tr_persisted = Hashtbl.create 32;
+              tr_finished = false;
+            })
+
+(* Persist one completed output item now.  A conversion
+   failure is reported for this item only and does not
+   poison the rest of the turn (the old all-or-nothing
+   conversion dropped the whole turn silently). *)
+let record_turn_item tr item_json =
+  let key = Codex_provider.Codex_json.to_string item_json in
+  if Hashtbl.mem tr.tr_persisted key then Ok ()
+  else (
+    Hashtbl.replace tr.tr_persisted key ();
+    match response_item_of_provider_json item_json with
+    | Error e -> Error e
+    | Ok item ->
+        Entry.record_turn_items tr.tr_session.recorder
+          ~turn_id:tr.tr_turn_id [ item ])
+
+let finish_turn tr ~output_items ~agent_text ~usage ~response_id
+    ~completed_at_ms ?error_message () =
+  if tr.tr_finished then Ok ()
+  else (
+    tr.tr_finished <- true;
+    let session = tr.tr_session in
+    (* remainder items, one by one: a single bad item must
+       not drop usage/task_complete or its neighbours *)
+    let first_error = ref None in
+    List.iter
+      (fun item ->
+        match record_turn_item tr item with
+        | Ok () -> ()
+        | Error e ->
+            if !first_error = None then first_error := Some e)
+      output_items;
+    let usage_record =
+      match (usage, response_id) with
+      | Some usage, Some response_id ->
+          Some
+            {
+              Proto.thread_id = session.thread_id;
+              turn_id = tr.tr_turn_id;
+              session_id = session.thread_id;
+              root_turn_id = tr.tr_turn_id;
+              response_id;
+              model = Some tr.tr_model;
+              usage;
+              turn_token_usage = usage;
+              thread_token_usage = usage;
+            }
+      | _ -> None
+    in
+    let token_count =
+      match usage with
+      | Some usage ->
+          Some
+            ( Some
+                {
+                  Proto.total_token_usage = usage;
+                  last_token_usage = usage;
+                  last_usage_includes_reasoning = None;
+                  model_context_window = None;
+                },
+              None )
+      | None -> None
+    in
+    match
       Entry.record_turn session.recorder
         {
-          Entry.turn_started =
-            Some
-              {
-                Proto.turn_id = turn.turn_id;
-                client_turn_id = None;
-                root_turn_id = Some turn.turn_id;
-                trace_id = None;
-                started_at = Some (Int64.div turn.started_at_ms 1000L);
-                model_context_window = None;
-                collaboration_mode_kind = Proto_cfg.Mode_default;
-                turn_attribution = None;
-              };
-          initial_response_items =
-            List.map (fun item -> (item, None)) user_items;
-          world_state = None;
-          turn_context =
-            Some
-              {
-                Proto.turn_id = Some turn.turn_id;
-                root_turn_id = Some turn.turn_id;
-                direct_only_tool_namespaces = None;
-                disabled_plugin_ids = None;
-                cwd = turn.cwd;
-                approval_policy = turn.approval_policy;
-                approvals_reviewer = None;
-                permission_profile = None;
-                legacy_sandbox_policy = None;
-                active_permission_profile = None;
-                model = turn.model;
-                comp_hash = None;
-                collaboration_mode = None;
-                multi_agent_version = None;
-                realtime_active = None;
-                cyber_access_program = None;
-                effort = None;
-                summary = None;
-              };
-          thread_settings_applied = None;
-          turn_items;
-          token_usage_record = usage_record;
+          Entry.turn_record_inputs_empty with
+          Entry.token_usage_record = usage_record;
           token_count;
           turn_complete =
             Some
               {
-                Proto.root_turn_id = Some turn.turn_id;
-                turn_id = turn.turn_id;
+                Proto.root_turn_id = Some tr.tr_turn_id;
+                turn_id = tr.tr_turn_id;
                 client_turn_id = None;
                 last_agent_message =
-                  (if turn.agent_text = "" then None
-                   else Some turn.agent_text);
-                error = None;
-                started_at = Some (Int64.div turn.started_at_ms 1000L);
-                completed_at = Some (Int64.div turn.completed_at_ms 1000L);
+                  (if agent_text = "" then None else Some agent_text);
+                error =
+                  Option.map
+                    (fun message ->
+                      {
+                        Proto.message;
+                        codex_error_info = None;
+                        misalignment = None;
+                      })
+                    error_message;
+                started_at =
+                  Some (Int64.div tr.tr_started_at_ms 1000L);
+                completed_at = Some (Int64.div completed_at_ms 1000L);
                 duration_ms =
-                  Some (Int64.sub turn.completed_at_ms turn.started_at_ms);
+                  Some (Int64.sub completed_at_ms tr.tr_started_at_ms);
                 time_to_first_token_ms = None;
               };
         }
+    with
+    | Error e -> Error e
+    | Ok () -> (
+        match !first_error with
+        | Some e -> Error e
+        | None -> Ok ()))
+
+(* Whole-turn wrapper kept for callers that already have
+   the completed turn; same on-disk sequence as the
+   incremental path. *)
+let record_turn session (turn : turn_record) =
+  match
+    begin_turn session ~turn_id:turn.turn_id ~prompt:turn.prompt
+      ~cwd:turn.cwd ~model:turn.model
+      ~approval_policy:turn.approval_policy
+      ~user_items:turn.user_items
+      ~started_at_ms:turn.started_at_ms
+  with
+  | Error e -> Error e
+  | Ok tr ->
+      finish_turn tr ~output_items:turn.output_items
+        ~agent_text:turn.agent_text ~usage:turn.usage
+        ~response_id:turn.response_id
+        ~completed_at_ms:turn.completed_at_ms ()
 
 (* Find a rollout file by thread id (filename contains it) or the
    most recent one, scanning sessions/YYYY/MM/DD. *)
@@ -324,8 +408,43 @@ let find_rollout ~codex_home ~thread_id =
 let find_archived_rollout ~codex_home ~thread_id =
   find_rollout_in (list_archived_rollout_files codex_home) ~thread_id
 
+(* Most recent rollout with actual conversation content.
+   Startup creates a session_meta-only file before the
+   first turn; picking that for --last resumed an empty
+   session and made real history look lost. *)
+let rollout_has_content path =
+  try
+    let ic = open_in_bin path in
+    let rec go () =
+      match input_line ic with
+      | line ->
+          if
+            String.length line > 0
+            && (let contains needle =
+                  let n = String.length line
+                  and m = String.length needle in
+                  let rec find i =
+                    i + m <= n
+                    && (String.sub line i m = needle || find (i + 1))
+                  in
+                  find 0
+                in
+                contains "\"role\":\"user\""
+                || contains "\"role\": \"user\""
+                || contains "\"user_message\"")
+          then true
+          else go ()
+      | exception End_of_file -> false
+    in
+    let result = go () in
+    close_in ic;
+    result
+  with _ -> false
+
 let latest_rollout ~codex_home =
-  match list_rollout_files codex_home with
+  match
+    List.filter rollout_has_content (list_rollout_files codex_home)
+  with
   | [] -> None
   | files -> Some (List.nth files (List.length files - 1))
 

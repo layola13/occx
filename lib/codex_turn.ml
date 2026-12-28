@@ -457,9 +457,9 @@ let new_turn_id () =
    (Esc/Ctrl-C interrupt, resize) while blocked. *)
 let run_turn ~target ~thread_id ~input ~tools ~run_tool ~on_text_delta
     ~on_tool_call ?(on_retry = fun _ -> ()) ?(poll_input = fun () -> ())
-    () =
+    ?(on_output_item = fun _ -> ()) ?turn_id () =
   resolve_sqrequest_companion ();
-  let turn_id = new_turn_id () in
+  let turn_id = Option.value turn_id ~default:(new_turn_id ()) in
   let installation_id =
     match Auth.resolve_installation_id target.codex_home with
     | Ok id -> id
@@ -495,7 +495,11 @@ let run_turn ~target ~thread_id ~input ~tools ~run_tool ~on_text_delta
       | Sse.Output_text_delta delta ->
           Buffer.add_string text delta;
           on_text_delta delta
-      | Sse.Output_item_done item -> output_items := item :: !output_items
+      | Sse.Output_item_done item ->
+          output_items := item :: !output_items;
+          (* incremental rollout persistence hook: completed
+             items are durable as they occur, not at turn end *)
+          on_output_item item
       | Sse.Completed c ->
           usage := c.token_usage;
           response_id := Some c.response_id
@@ -559,8 +563,12 @@ let run_turn ~target ~thread_id ~input ~tools ~run_tool ~on_text_delta
                   (fun call ->
                     on_tool_call call;
                     let output = run call in
-                    Resp.function_call_output_item ~call_id:call.call_id
-                      ~output)
+                    let output_item =
+                      Resp.function_call_output_item
+                        ~call_id:call.call_id ~output
+                    in
+                    on_output_item output_item;
+                    output_item)
                   calls
               in
               (match round (input @ items @ outputs) with

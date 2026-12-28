@@ -362,6 +362,21 @@ let run ~handle_input ~run_turn ?(fd_in = Unix.stdin)
        commit_cell session
          (Codex_history_cell.Warning { text = message })
    | None -> ());
+  (* resumed/forked startup: replay the rollout transcript
+     into the waterfall (upstream chatwidget_init_for_
+     forked_or_resumed_thread); model input alone left a
+     blank history that looked like lost sessions *)
+  (match options.initial_resume_id with
+   | Some id ->
+       let replay = Codex_session_supply.resume_replay id in
+       session.dispatch <-
+         { session.dispatch with
+           plan_mode = replay.replay_plan_mode };
+       (match replay.replay_model_label with
+        | Some label -> session.model_override <- Some label
+        | None -> ());
+       List.iter (commit_cell session) replay.replay_cells
+   | None -> ());
   if options.first_run then
     commit_cell session
       (Codex_history_cell.Session_info

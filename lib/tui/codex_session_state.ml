@@ -128,6 +128,10 @@ type options = {
     (* startup tooltip text supplied by the integrator *)
   usage_notice : Codex_usage_notice.notice option;
     (* rate-limit quota notice supply (entry 150) *)
+  initial_resume_id : string option;
+    (* resumed/forked thread whose rollout transcript is
+       replayed into the waterfall at startup; without it
+       codex resume showed a blank history *)
 }
 let default_options =
   {
@@ -148,6 +152,7 @@ let default_options =
     first_run = false;
     tooltip = None;
     usage_notice = None;
+    initial_resume_id = None;
   }
 
 (* Local slash handling (dispatch module); unhandled

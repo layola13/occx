@@ -1626,6 +1626,50 @@ let () =
               resume_show_archived = true }
           ~cwd:"/w" []
         |> List.mem "  No sessions yet");
+  check "resume legacy rollout listed and replayed"
+    (* old-format rollout (event_msg only, no response_item)
+       must appear in /resume and replay its history;
+       dropping it made previous sessions look lost *)
+    (let home =
+       Filename.concat (Filename.get_temp_dir_name ())
+         (Printf.sprintf "occx-tui-resume-probe-%d" (Unix.getpid ()))
+     in
+     let dir = home ^ "/sessions/2025/01/02" in
+     let rec mkdir_p d =
+       if d <> "" && d <> "." && not (Sys.file_exists d) then (
+         mkdir_p (Filename.dirname d);
+         try Unix.mkdir d 0o755 with _ -> ())
+     in
+     mkdir_p dir;
+     let id = "01900000-0000-7000-8000-0000000000dd" in
+     let oc =
+       open_out_bin
+         (dir ^ "/rollout-2025-01-02T03-04-05-" ^ id ^ ".jsonl")
+     in
+     output_string oc
+       ("{\"timestamp\":\"2025-01-02T03:04:05.000Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\""
+        ^ id
+        ^ "\",\"cwd\":\"/w\",\"originator\":\"codex_cli_rs\"}}\n"
+        ^ "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":\"legacy probe prompt\"}}\n"
+        ^ "{\"type\":\"event_msg\",\"payload\":{\"type\":\"agent_message\",\"message\":\"legacy probe reply\"}}\n");
+     close_out oc;
+     let previous = Sys.getenv_opt "CODEX_HOME" in
+     Unix.putenv "CODEX_HOME" home;
+     let entries = Codex_session_supply.resume_entries ~cwd:"/w" in
+     let replay = Codex_session_supply.resume_replay id in
+     let transcript = Codex_session_supply.resume_transcript id in
+     (match previous with
+      | Some value -> Unix.putenv "CODEX_HOME" value
+      | None -> Unix.putenv "CODEX_HOME" "");
+     List.exists
+       (fun e ->
+         e.Codex_picker_surfaces.resume_id = id
+         && e.resume_title = "legacy probe prompt")
+       entries
+     && List.length replay.replay_cells = 2
+     && transcript
+        = [ (`User, "legacy probe prompt");
+            (`Assistant, "legacy probe reply") ]);
   check "copy nested blockquote ancestry"
     (let cells =
        [ Codex_history_cell.Agent_message

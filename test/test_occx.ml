@@ -292,4 +292,106 @@ let () =
      with
      | Error _ -> true
      | Ok _ -> false);
+  (* Incremental rollout persistence probe (2026-12-28):
+     prompt durable at turn start, completed items as they
+     occur, error finish keeps them, resume replays them,
+     and --last skips a newer empty startup session.
+     Closing the window mid-turn must not lose the turn. *)
+  let probe_home =
+    Filename.concat (Filename.get_temp_dir_name ())
+      (Printf.sprintf "occx-resume-probe-%d" (Unix.getpid ()))
+  in
+  let rec mkdir_p dir =
+    if dir <> "" && dir <> "." && not (Sys.file_exists dir) then (
+      mkdir_p (Filename.dirname dir);
+      try Unix.mkdir dir 0o755 with _ -> ())
+  in
+  mkdir_p probe_home;
+  let read_all path =
+    let ic = open_in_bin path in
+    let text = really_input_string ic (in_channel_length ic) in
+    close_in ic;
+    text
+  in
+  let contains text needle =
+    let n = String.length text and m = String.length needle in
+    let rec go i =
+      i + m <= n && (String.sub text i m = needle || go (i + 1))
+    in
+    go 0
+  in
+  (match
+     Codex_session.create ~codex_home:probe_home
+       ~thread_id:"01900000-0000-7000-8000-0000000000bb"
+       ~cwd:probe_home ~model_provider:"mock"
+       ~originator:"codex-tui"
+       ~source:Codex_protocol.Codex_protocol_types.Source_cli
+       ~ephemeral:false
+   with
+   | Error e -> check ("resume probe create: " ^ e) false
+   | Ok session -> (
+       let user_item =
+         Codex_turn.Resp.user_message "probe-marker-prompt"
+       in
+       match
+         Codex_session.begin_turn session ~turn_id:"turn-probe-1"
+           ~prompt:"probe-marker-prompt" ~cwd:probe_home
+           ~model:"gpt-mock"
+           ~approval_policy:
+             Codex_protocol.Codex_config_types.On_request
+           ~user_items:[ user_item ] ~started_at_ms:1000L
+       with
+       | Error e -> check ("resume probe begin: " ^ e) false
+       | Ok tr ->
+           check "probe prompt durable at turn start"
+             (contains (read_all session.path) "probe-marker-prompt");
+           let agent_item =
+             match
+               Codex_provider.Codex_json.of_string
+                 "{\"type\":\"message\",\"role\":\"assistant\",\
+                  \"content\":[{\"type\":\"output_text\",\
+                  \"text\":\"probe-marker-reply\"}]}"
+             with
+             | Ok j -> j
+             | Error _ -> user_item
+           in
+           ignore (Codex_session.record_turn_item tr agent_item);
+           check "probe item durable as it occurs"
+             (contains (read_all session.path) "probe-marker-reply");
+           ignore
+             (Codex_session.finish_turn tr ~output_items:[]
+                ~agent_text:"" ~usage:None ~response_id:None
+                ~completed_at_ms:2000L
+                ~error_message:"window closed" ());
+           Codex_session.close session;
+           (* newer empty startup session must not win --last *)
+           (match
+              Codex_session.create ~codex_home:probe_home
+                ~thread_id:"01900000-0000-7000-8000-0000000000cc"
+                ~cwd:probe_home ~model_provider:"mock"
+                ~originator:"codex-tui"
+                ~source:
+                  Codex_protocol.Codex_protocol_types.Source_cli
+                ~ephemeral:false
+            with
+            | Ok empty -> Codex_session.close empty
+            | Error _ -> ());
+           check "probe latest rollout skips empty startup session"
+             (Codex_session.latest_rollout ~codex_home:probe_home
+              = Some session.path);
+           (match
+              Codex_session.resume ~codex_home:probe_home
+                ~path:session.path
+            with
+            | Ok resumed ->
+                let input_text =
+                  String.concat "\n"
+                    (List.map Codex_provider.Codex_json.to_string
+                       resumed.input)
+                in
+                check "probe resume replays prompt and reply"
+                  (contains input_text "probe-marker-prompt"
+                   && contains input_text "probe-marker-reply");
+                Codex_session.close resumed.session
+            | Error e -> check ("resume probe resume: " ^ e) false)));
   if !failures > 0 then exit 1
