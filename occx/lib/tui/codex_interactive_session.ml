@@ -887,18 +887,37 @@ and handle_effects session effects =
                       Codex_session_supply.startup_warnings ();
                     session.model_warning_added <- false;
                     let chat = session.app.chat in
+                    let question =
+                      Codex_markdown_table_render
+                        .trim_whitespace args
+                    in
                     session.app <-
                       { session.app with
                         chat =
                           { chat with
+                            active_side_conversation = true;
                             transcript =
                               Codex_history_cell.empty_transcript;
                             composer =
                               { chat.composer with
                                 placeholder_text =
-                                  "Ask a follow-up question";
+                                  Codex_composer
+                                  .side_placeholder;
+                                side_conversation_active = true;
+                                shell_mode = false;
+                                popup = None;
+                                dismissed_token = None;
+                                pending_pastes = [];
+                                image_count = 0;
+                                history_index = None;
+                                draft_saved = "";
+                                history_search = None;
+                                (* a /side <question> is
+                                   preserved as the side
+                                   draft, never dropped *)
                                 editor =
-                                  Codex_textarea.of_text "" } } };
+                                  Codex_textarea.of_text
+                                    question } } };
                     session.side_mode <- true;
                     paint session;
                     `Continue)

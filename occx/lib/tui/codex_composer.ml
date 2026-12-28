@@ -50,6 +50,7 @@ type input_result =
   | Command_with_args of Codex_slash.command * string
   | Unknown_command of string
   | Parent_owned_input_blocked
+  | Side_unavailable of string
   | None_
 
 type config = {
@@ -129,6 +130,9 @@ type t = {
   is_task_running : bool;
   queue_submissions : bool;
   blocks_direct_input : bool; (* parent-owned thread *)
+  side_conversation_active : bool;
+    (* side thread: slash availability + no-shell gate
+       (Codex_chatwidget_composer_side_state) *)
   popup : popup option;
   (* token dismissed with Esc: (start, query); the popup
      stays closed while the token is unchanged *)
@@ -156,6 +160,7 @@ let create ?(config = default_config) () =
     is_task_running = false;
     queue_submissions = false;
     blocks_direct_input = false;
+    side_conversation_active = false;
     popup = None;
     dismissed_token = None;
     file_candidates = [];
@@ -192,7 +197,7 @@ let expand_pastes t s =
 (* Paste: >1000 chars becomes an atomic placeholder;
    numbering: first paste of a size is "[Pasted Content N
    chars]", repeats get a suffix (upstream doc comment). *)
-let paste t s =
+let paste_draft t s =
   (* blockquote paste (blockquote_paste_tests.rs): pasting
      multiline text on a "> " line quotes every following
      line and ends the quote with a blank line, so the
@@ -391,21 +396,13 @@ type submit_outcome =
    commands only with empty args.  Everything else on a
    parent-owned thread is blocked, never submitted. *)
 let parent_owned_command_is_allowed command args =
-  if
-    List.mem command [ "export"; "title"; "statusline"; "rc" ]
-  then true
-  else
-    args = ""
-    && List.mem command
-         [ "feedback"; "new"; "clear"; "resume"; "app"; "side";
-           "btw"; "agents"; "subagents"; "vim"; "keymap";
-           "config"; "setup-default-sandbox"; "experimental";
-           "memories"; "quit"; "exit"; "logout"; "copy"; "raw";
-           "diff"; "mention"; "skills"; "import"; "hooks";
-           "status"; "warnings"; "daemon"; "usage"; "ide";
-           "debug-config"; "theme"; "pets"; "ps"; "stop";
-           "memory-drop"; "memory-update"; "mcp"; "apps";
-           "plugins"; "rollout" ]
+  (* Live seam (close round B follow-up): the allowlist is
+     decided by Codex_composer_config_catalog, the
+     transcribed chat_composer.rs catalog gate (keyed by
+     command name: subagents / setup-default-sandbox);
+     one list, no local copy to drift. *)
+  Codex_composer_config_catalog.parent_owned_command_is_allowed
+    command args
 
 let submit ?(queue = false) t =
   let raw = expand_pastes t (text t) in
@@ -422,8 +419,48 @@ let submit ?(queue = false) t =
         not (parent_owned_command_is_allowed c.command args)
     | _ -> true
   in
+  let side_blocked_command =
+    if
+      (not t.side_conversation_active)
+      || not t.config.slash_commands_enabled
+    then None
+    else
+      let trimmed =
+        Codex_markdown_table_render.trim_whitespace raw
+      in
+      match Codex_slash.parse_input trimmed with
+      | Codex_slash.Bare c
+        when c.command = "rename"
+             || not c.available_in_side_conversation ->
+          Some c.command
+      | Codex_slash.With_args (c, _)
+        when c.command = "rename"
+             || not c.available_in_side_conversation ->
+          Some c.command
+      | _ -> None
+  in
   if parent_owned_blocked then
     Result (t, Parent_owned_input_blocked)
+  else if side_blocked_command <> None then
+    (* Side gate (chatwidget side_slash_decision): a slash
+       command without the side flag, /side itself and
+       /rename are rejected with upstream wording, the
+       draft is retained and nothing is dispatched or
+       queued (a queued Parse_slash would bypass the gate
+       at drain time). *)
+    let command = Option.get side_blocked_command in
+    let message =
+      match
+        Codex_chatwidget_composer_side_state.side_slash_decision
+          ~side_active:true ~review_mode:false
+          ~session_started:true ~command ~args:None
+      with
+      | Codex_chatwidget_composer_side_state.Side_error m -> m
+      | _ ->
+          Codex_chatwidget_composer_side_state.side_unavailable
+            command
+    in
+    Result (t, Side_unavailable message)
   else if
     (* reject_slash_command_if_unavailable: DuringTask::Disable
        commands are refused while a task runs; the draft is
@@ -462,6 +499,7 @@ let submit ?(queue = false) t =
     in
     let result =
       if t.config.shell_commands_enabled && was_shell_mode
+         && not t.side_conversation_active
          && String.length trimmed > 0 && trimmed.[0] = '!'
       then
         let cmd =
@@ -520,6 +558,13 @@ let popup_entries_for t (trig : Codex_mentions.trigger) =
       else
         Codex_mentions.slash_entries trig.query
         |> List.filter (fun (c : Codex_slash.command) ->
+               (* side popup offers only side-available
+                  commands; rename is flag-available but
+                  special-blocked in side threads *)
+               (not t.side_conversation_active
+                || (c.available_in_side_conversation
+                    && c.command <> "rename"))
+               &&
                (* oracle popup hides gated/debug/usage even
                   when root supplies them (tui8 slash probes:
                   /us no matches, /usage no popup) *)
@@ -657,6 +702,16 @@ let sync_popup t =
     match
       Codex_mentions.detect ~text:(text t) ~cursor:t.editor.cursor
     with
+    | Some trig
+      when trig.kind = Codex_mentions.Skill_popup
+           && not
+                (Codex_composer_completion_paste
+                 .dollar_query_is_completable trig.query) ->
+        (* $HOME / $1 / $- are shell variables/parameters,
+           not skill mentions (completion_target.rs dollar
+           classification): no popup may open over them and
+           eat the token on Enter. *)
+        { t with popup = None }
     | None -> { t with popup = None; dismissed_token = None }
     | Some trig ->
         if t.dismissed_token = Some (trig.start, trig.query) then
@@ -999,6 +1054,30 @@ let hs_apply t hs (session : Hs_state.search_session) =
 
 let hs_preview t hs = hs_apply t hs (hs_session t hs)
 
+(* Paste entry (paste_input.rs classification via
+   Codex_composer_completion_paste.classify_paste): a
+   paste during history search goes into the search
+   query (sanitized, full text, no placeholder), never
+   into the preview editor where the next search key
+   would silently overwrite it; other pastes land in the
+   draft and re-sync the popup so a stale popup cannot
+   accept over the pasted text. *)
+let paste t s =
+  match
+    Codex_composer_completion_paste.classify_paste
+      ~history_search:(t.history_search <> None)
+      ~vim_query:false
+      ~image_paste_enabled:t.config.image_paste_enabled
+      (Codex_textarea.char_count s)
+  with
+  | Codex_composer_completion_paste.Paste_history_query -> (
+      match t.history_search with
+      | Some hs ->
+          hs_apply t hs
+            (Hs_state.paste_query (hs_session t hs) s)
+      | None -> sync_popup (paste_draft t s))
+  | _ -> sync_popup (paste_draft t s)
+
 let begin_history_search t =
   { t with
     popup = None;
@@ -1225,7 +1304,8 @@ let handle_key t (ev : Codex_key.event) =
              literal_on_submission); it persists while the
              leading bang remains. *)
           let entered =
-            ev.code = Char '!' && t.editor.cursor = 1
+            (not t.side_conversation_active)
+            && ev.code = Char '!' && t.editor.cursor = 1
             && String.length (text t) >= 1 && (text t).[0] = '!'
             && (String.length (text t) = 1 || t.shell_mode)
           in

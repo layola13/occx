@@ -275,9 +275,18 @@ let handle_input_result t result =
   match result with
   | Codex_composer.None_ | Codex_composer.Parent_owned_input_blocked ->
       (t, [])
+  | Codex_composer.Side_unavailable message ->
+      (* side slash gate: upstream error cell, no op, the
+         draft stays in the composer *)
+      ( { t with
+          transcript =
+            Codex_history_cell.commit t.transcript
+              (Codex_history_cell.Notice { text = message }) },
+        [ Redraw ] )
   | Codex_composer.Submitted text ->
       if
         t.composer.config.shell_commands_enabled
+        && (not t.active_side_conversation)
         && String.length text > 0 && text.[0] = '!'
         (* composer shell mode: "!cmd" is a user shell
            command (Run_shell), not a model prompt; the
@@ -362,6 +371,19 @@ let on_turn_complete t =
     | q :: rest -> (
         let t = { t with input_queue = rest } in
         match q.action with
+        | Codex_composer.Run_shell when t.active_side_conversation ->
+            (* queued before entering side (or by a path
+               that bypassed the composer gate): a side
+               thread never runs shell commands, the bang
+               text submits literally *)
+            ( { t with
+                turn = Running;
+                transcript =
+                  Codex_history_cell.commit t.transcript
+                    (Codex_history_cell.User
+                       { message = "!" ^ q.text; image_count = 0 }) }
+              |> sync_composer,
+              [ Start_turn ("!" ^ q.text) ] )
         | Codex_composer.Run_shell ->
             let cmd =
               Codex_markdown_table_render.trim_whitespace q.text
@@ -377,6 +399,30 @@ let on_turn_complete t =
               (sync_composer t, [ Run_shell cmd ])
         | Codex_composer.Parse_slash -> (
             match Codex_slash.parse_input q.text with
+            | Codex_slash.Bare c
+              when t.active_side_conversation
+                   && (c.command = "rename"
+                       || not c.available_in_side_conversation) ->
+                drain
+                  { t with
+                    transcript =
+                      Codex_history_cell.commit t.transcript
+                        (Codex_history_cell.Notice
+                           { text =
+                               Codex_chatwidget_composer_side_state
+                               .side_unavailable c.command }) }
+            | Codex_slash.With_args (c, _)
+              when t.active_side_conversation
+                   && (c.command = "rename"
+                       || not c.available_in_side_conversation) ->
+                drain
+                  { t with
+                    transcript =
+                      Codex_history_cell.commit t.transcript
+                        (Codex_history_cell.Notice
+                           { text =
+                               Codex_chatwidget_composer_side_state
+                               .side_unavailable c.command }) }
             | Codex_slash.Bare c ->
                 (sync_composer t, [ Dispatch_slash (c, "") ])
             | Codex_slash.With_args (c, args) -> (

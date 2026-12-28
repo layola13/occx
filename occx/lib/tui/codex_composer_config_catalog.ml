@@ -8,15 +8,18 @@
    composer; catalog gating is codex. *)
 
 (* Commands a parent-owned (spawned child) thread may run
-   with arguments, and the wider bare-command allowlist. *)
+   with arguments, and the wider bare-command allowlist.
+   Names are slash command names (MultiAgents =
+   "subagents", ElevateSandbox = "setup-default-sandbox"),
+   not variant names. *)
 let parent_owned_command_is_allowed command args =
   if List.mem command [ "export"; "title"; "statusline"; "rc" ] then true
   else
     args = ""
     && List.mem command
          [ "feedback"; "new"; "clear"; "resume"; "app"; "side";
-           "btw"; "agents"; "multi-agents"; "vim"; "keymap";
-           "config"; "elevate-sandbox"; "experimental"; "memories";
+           "btw"; "agents"; "subagents"; "vim"; "keymap";
+           "config"; "setup-default-sandbox"; "experimental"; "memories";
            "quit"; "exit"; "logout"; "copy"; "raw"; "diff";
            "mention"; "skills"; "import"; "hooks"; "status";
            "warnings"; "daemon"; "usage"; "ide"; "debug-config";

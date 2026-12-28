@@ -209,6 +209,150 @@ let warning_notice_paint () =
   && contains narrow "\xe2\x9a\xa0 2 \xc2\xb7 f2"
   && not (contains narrow "warnings")
 
+
+(* --- close round B follow-up: bucket-1 wiring --- *)
+
+let type_text c text =
+  let c = ref c in
+  String.iter
+    (fun ch -> c := fst (Codex_composer.handle_key !c (key ch)))
+    text;
+  !c
+
+let side_composer () =
+  { (Codex_composer.create ()) with
+    side_conversation_active = true }
+
+(* Side slash gate through handle_key: /rename and /model
+   are rejected with upstream wording, draft retained,
+   nothing dispatched; /copy (side-available) dispatches. *)
+let side_slash_gate () =
+  let c = type_text (side_composer ()) "/rename x" in
+  let c', result = Codex_composer.handle_key c enter in
+  result
+  = Codex_composer.Side_unavailable
+      "Side conversations are ephemeral and cannot be renamed."
+  && Codex_composer.text c' = "/rename x"
+  &&
+  let c = type_text (side_composer ()) "/model" in
+  let _, result = Codex_composer.handle_key c enter in
+  (match result with
+   | Codex_composer.Side_unavailable m ->
+       contains m "'/model' is unavailable in side conversations"
+   | _ -> false)
+  &&
+  let c = type_text (side_composer ()) "/copy" in
+  let _, result = Codex_composer.handle_key c enter in
+  match result with
+  | Codex_composer.Command cmd -> cmd.command = "copy"
+  | _ -> false
+
+(* Side popup offers only side-available commands. *)
+let side_popup_filter () =
+  let c = type_text (side_composer ()) "/mo" in
+  c.popup = None
+  || (match c.popup with
+      | Some p ->
+          List.for_all
+            (fun (name, _) -> name <> "model" && name <> "rename")
+            p.popup_entries
+      | None -> true)
+
+(* Side shell: !ls submits literally, never Run_shell,
+   at both composer and chatwidget entries. *)
+let side_shell_literal () =
+  let c = type_text (side_composer ()) "!ls" in
+  (not c.shell_mode)
+  &&
+  let _, result = Codex_composer.handle_key c enter in
+  result = Codex_composer.Submitted "!ls"
+  &&
+  let chat =
+    { (Codex_chatwidget.create ()) with
+      active_side_conversation = true }
+  in
+  let _, effects =
+    Codex_chatwidget.handle_input_result chat
+      (Codex_composer.Submitted "!ls")
+  in
+  effects = [ Codex_chatwidget.Start_turn "!ls" ]
+
+(* Side_unavailable commits the upstream error cell. *)
+let side_unavailable_notice () =
+  let chat = Codex_chatwidget.create () in
+  let chat, effects =
+    Codex_chatwidget.handle_input_result chat
+      (Codex_composer.Side_unavailable
+         "'/model' is unavailable in side conversations. Press \
+          Ctrl+C to return to the main thread first.")
+  in
+  effects = [ Codex_chatwidget.Redraw ]
+  && List.exists
+       (fun cell ->
+         match cell with
+         | Codex_history_cell.Notice { text } ->
+             contains text "unavailable in side conversations"
+         | _ -> false)
+       chat.transcript.committed
+
+(* Paste during history search lands in the query
+   (sanitized), previews the match, and survives the
+   next search key instead of being overwritten. *)
+let paste_into_history_query () =
+  let c = Codex_composer.create () in
+  let c = Codex_composer.record_history c "git status" in
+  let c = fst (Codex_composer.handle_key c (ctrl 'r')) in
+  let c = Codex_composer.paste c "\x1b[31mgit" in
+  Codex_composer.text c = "git status"
+  && (match Codex_composer.history_search_footer c with
+      | Some footer -> contains footer "git"
+      | None -> false)
+  &&
+  let c = fst (Codex_composer.handle_key c (key ' ')) in
+  Codex_composer.text c = "git status"
+
+(* $HOME is a shell variable: no skill popup opens over
+   it even with a matching skill candidate; $hom does. *)
+let dollar_shell_var_no_popup () =
+  let c =
+    { (Codex_composer.create ()) with
+      skill_candidates = [ ("home skill", Some "x") ] }
+  in
+  let c = type_text c "$HOME" in
+  c.popup = None
+  && Codex_composer.text c = "$HOME"
+  &&
+  let c =
+    { (Codex_composer.create ()) with
+      skill_candidates = [ ("home skill", Some "x") ] }
+  in
+  let c = type_text c "$hom" in
+  c.popup <> None
+
+(* Parent-owned allowlist is the catalog gate, keyed by
+   command name: /setup-default-sandbox (ElevateSandbox)
+   and /agents bare are allowed, /model is blocked. *)
+let parent_owned_catalog_gate () =
+  let parent () =
+    { (Codex_composer.create ()) with blocks_direct_input = true }
+  in
+  let c = type_text (parent ()) "/setup-default-sandbox" in
+  let _, result = Codex_composer.handle_key c enter in
+  (match result with
+   | Codex_composer.Command cmd ->
+       cmd.command = "setup-default-sandbox"
+   | _ -> false)
+  &&
+  let c = type_text (parent ()) "/model" in
+  let _, result = Codex_composer.handle_key c enter in
+  result = Codex_composer.Parent_owned_input_blocked
+  &&
+  let c = type_text (parent ()) "/agents" in
+  let _, result = Codex_composer.handle_key c enter in
+  match result with
+  | Codex_composer.Command cmd -> cmd.command = "agents"
+  | _ -> false
+
 let all_pins =
   [ ("approval queue transitions", approval_queue_transitions ());
     ("approval esc clears queue", approval_esc_clears_queue ());
@@ -219,4 +363,11 @@ let all_pins =
       composer_history_search_transitions () );
     ( "composer history search no match",
       composer_history_search_no_match () );
-    ("warning notice paint", warning_notice_paint ()) ]
+    ("warning notice paint", warning_notice_paint ());
+    ("side slash gate", side_slash_gate ());
+    ("side popup filter", side_popup_filter ());
+    ("side shell literal", side_shell_literal ());
+    ("side unavailable notice", side_unavailable_notice ());
+    ("paste into history query", paste_into_history_query ());
+    ("dollar shell var no popup", dollar_shell_var_no_popup ());
+    ("parent owned catalog gate", parent_owned_catalog_gate ()) ]
