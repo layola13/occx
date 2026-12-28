@@ -3,12 +3,12 @@ _build/
 .opam/
 dist/
 .tmp/
-sqrequest/sqrequest
+ococref/sqrequest/sqrequest
 *.cmi
 *.cmx
 *.o
 test_spawn-diag.log
-sla/crates/tui_message/tests/work/
+ococref/sla/crates/tui_message/tests/work/
 
 # local Termux build artifacts (not source)
 stage-local/

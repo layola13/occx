@@ -1,0 +1,5 @@
+opam-version: "2.0"
+name: "occx"
+version: "1.0.0"
+synopsis: "OCaml 1:1 replica of openai/codex"
+depends: ["ocaml" "dune" "uutf"]

@@ -28,15 +28,15 @@ jobs:
         run: |
           # apt dune 3.14 cannot parse sqrequest test stanzas (overlapping
           # modules); drop them in the CI checkout only.
-          awk '/^\(test$/{skip=1} skip&&/\)\)$/{skip=0;next} !skip' sqrequest/dune > /tmp/dune && mv /tmp/dune sqrequest/dune
-          OCC_NO_EXPORT_DYNAMIC=1 dune build --profile release -j 2 occx/bin/main.exe sqrequest/sqrequest.exe
+          awk '/^\(test$/{skip=1} skip&&/\)\)$/{skip=0;next} !skip' ococref/sqrequest/dune > /tmp/dune && mv /tmp/dune ococref/sqrequest/dune
+          OCC_NO_EXPORT_DYNAMIC=1 dune build --profile release -j 2 bin/main.exe ococref/sqrequest/sqrequest.exe
 
       - name: Package DEMO
         run: |
           mkdir -p occx-demo-linux-x64
-          cp _build/default/occx/bin/main.exe occx-demo-linux-x64/codex
-          cp _build/default/sqrequest/sqrequest.exe occx-demo-linux-x64/sqrequest
-          cp _build/default/sqrequest/sqrequest.exe occx-demo-linux-x64/sqrequest-linux-x64
+          cp _build/default/bin/main.exe occx-demo-linux-x64/codex
+          cp _build/default/ococref/sqrequest/sqrequest.exe occx-demo-linux-x64/sqrequest
+          cp _build/default/ococref/sqrequest/sqrequest.exe occx-demo-linux-x64/sqrequest-linux-x64
           strip occx-demo-linux-x64/codex occx-demo-linux-x64/sqrequest occx-demo-linux-x64/sqrequest-linux-x64 || true
           cat > occx-demo-linux-x64/README.md <<'EOF'
           # occx DEMO (linux-x64)
