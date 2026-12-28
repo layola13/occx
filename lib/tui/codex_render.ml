@@ -1523,6 +1523,23 @@ let bottom_styled_lines ~width ~model_label ~cwd_display
         in
         (lines, List.length above + List.length gap + crow, ccol)
 
+(* Adjacent tool cells fold into one summary row when
+   collapse_turn_details is on (turn_details.rs ToolGroup);
+   every other cell is its own group. *)
+let group_adjacent_tool_cells collapse is_tool cells =
+  let rec go acc = function
+    | [] -> List.rev acc
+    | cell :: rest when collapse && is_tool cell ->
+        let rec span group = function
+          | c :: tl when is_tool c -> span (c :: group) tl
+          | tl -> (List.rev group, tl)
+        in
+        let group, rest = span [] (cell :: rest) in
+        go (group :: acc) rest
+    | cell :: rest -> go ([ cell ] :: acc) rest
+  in
+  go [] cells
+
 let transcript_screen_lines ~width ~version ~cwd_display
     ?(hide_warnings = false) (app : Codex_app.t) =
   let header =
@@ -1558,11 +1575,22 @@ let transcript_screen_lines ~width ~version ~cwd_display
                    | Codex_history_cell.Warning _ -> true
                    | _ -> false))
     in
-    visible
-    |> List.mapi (fun pos cell ->
+    let collapse = app.chat.collapse_turn_details in
+    let groups =
+      group_adjacent_tool_cells collapse
+        Codex_history_render.is_tool_cell visible
+    in
+    groups
+    |> List.mapi (fun pos group ->
+           let cell = List.hd group in
            let prev =
              if pos = 0 then None
-             else List.nth_opt visible (pos - 1)
+             else
+               match List.nth_opt groups (pos - 1) with
+               | Some prev_group ->
+                   List.nth_opt prev_group
+                     (List.length prev_group - 1)
+               | None -> None
            in
            let lead =
              match (prev, cell) with
@@ -1576,9 +1604,16 @@ let transcript_screen_lines ~width ~version ~cwd_display
                  []
              | _ -> lead cell
            in
-           lead
-           @ Codex_history_render.render_plain ~width cell
-           @ [ "" ])
+           let lines =
+             if collapse && Codex_history_render.is_tool_cell cell
+             then
+               [ Codex_text.truncate_to_width
+                   (Codex_history_render.tool_group_summary
+                      group)
+                   width ]
+             else Codex_history_render.render_plain ~width cell
+           in
+           lead @ lines @ [ "" ])
     |> List.concat
   in
   let streaming =
@@ -1751,22 +1786,46 @@ let transcript_styled_lines_with_spans ~width ~version
         && String.sub text 0 11 = "  \xe2\x94\x94 Tip: "
     | _ -> false
   in
+  let collapse =
+    app.chat.collapse_turn_details && not raw_mode
+    && app.overlay <> Codex_app.Transcript
+  in
+  let cell_groups =
+    group_adjacent_tool_cells collapse
+      (fun (_, cell) -> Codex_history_render.is_tool_cell cell)
+      visible_cells
+  in
   let cell_rows =
-    visible_cells
-    |> List.mapi (fun pos (i, cell) ->
+    cell_groups
+    |> List.mapi (fun pos group ->
+           let i, cell = List.hd group in
            let next_is_tip =
-             match List.nth_opt visible_cells (pos + 1) with
-             | Some (_, next) -> is_turn_tip next
-             | None -> false
+             match List.nth_opt cell_groups (pos + 1) with
+             | Some ((_, next) :: _) -> is_turn_tip next
+             | _ -> false
+           in
+           let prev =
+             if pos = 0 then None
+             else
+               match List.nth_opt cell_groups (pos - 1) with
+               | Some prev_group ->
+                   Option.map snd
+                     (List.nth_opt prev_group
+                        (List.length prev_group - 1))
+               | None -> None
+           in
+           let lines =
+             if
+               collapse
+               && Codex_history_render.is_tool_cell cell
+             then
+               Codex_history_render.render_tool_group ~width
+                 (List.map snd group)
+               |> List.map pair_of_spans
+             else cell_lines cell
            in
            ( i,
-             lead_after
-               (if pos = 0 then None
-                else
-                  Option.map snd
-                    (List.nth_opt visible_cells (pos - 1)))
-               cell
-             @ cell_lines cell
+             lead_after prev cell @ lines
              @ (if next_is_tip then [] else [ pair_of_plain "" ]) ))
   in
   let cells = List.concat_map snd cell_rows in

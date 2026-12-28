@@ -36,6 +36,10 @@ type t = {
   input_queue : queued_message list;
   collaboration_mode : collaboration_mode;
   raw_output_mode : bool;
+  collapse_turn_details : bool;
+    (* config tui.collapse_turn_details, default true:
+       adjacent tool calls fold into one summary row in
+       the main transcript (turn_details.rs) *)
   active_side_conversation : bool;
   thread_id : string option;
   thread_name : string option;
@@ -68,6 +72,7 @@ let create () =
     input_queue = [];
     collaboration_mode = Default;
     raw_output_mode = false;
+    collapse_turn_details = true;
     active_side_conversation = false;
     thread_id = None;
     thread_name = None;

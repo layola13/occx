@@ -2174,13 +2174,16 @@ let () =
              ~thread_id:"thread-1" ~command:"echo hi"
              ~reason:None ~prefix:[ "echo" ]));
 
-  (* --- tool waterfall probe (user screenshot
-     2026-12-28): agent text, then folded tool cells,
-     then later agent text, in that order; long exec
-     output folds to the 3-line preview + expand row,
-     never the full output.  The live entry wiring
-     (bin/main on_command + tool feed) is verified by
-     PTY/mock against the real binary. --- *)
+  (* --- tool waterfall probe (user screenshots
+     2026-12-28): agent text, then tool cells, then
+     later agent text, in that order; collapse_turn_
+     details (default on, turn_details.rs) folds tool
+     cells into one summary row with no output preview
+     in the main transcript -- the old expanded
+     3-line preview + expand row is only the expanded
+     presentation.  The live entry wiring (bin/main
+     on_command + tool feed) is verified by PTY/mock
+     against the real binary. --- *)
   check "probe tool cells in waterfall order folded"
     (let module H = Codex_history_cell in
      let tr = H.stream_delta H.empty_transcript "making games" in
@@ -2218,15 +2221,76 @@ let () =
        go 0 lines
      in
      index_of "making games" >= 0
-     && index_of "making games" < index_of "Ran mkdir -p games"
-     && index_of "Ran mkdir -p games"
+     && index_of "making games"
+        < index_of "\xe2\x96\xb8 Ran mkdir -p games"
+     && index_of "\xe2\x96\xb8 Ran mkdir -p games"
         < index_of "Edited games/index.html"
      && index_of "Edited games/index.html"
         < index_of "game written"
-     && index_of "+ 17 lines (^t to expand)" >= 0
-     && index_of "20" >= 0
-     && not (List.mem "    1" lines)
-     && List.length lines < 14);
+     && index_of "+ 17 lines" < 0
+     && not (List.mem "    20" lines)
+     && List.length lines < 8);
+  (* --- collapse grouping probe (turn_details.rs
+     ToolGroup label): consecutive successful commands
+     fold to one row, exploration mixes, failures fall
+     back to the tool-calls label, agent text breaks
+     the group, collapse off keeps the old preview --- *)
+  check "probe collapse tool group summaries"
+    (let module H = Codex_history_cell in
+     let exec command status =
+       H.Exec
+         { command; output = "out"; status; duration_ms = None }
+     in
+     let render cells =
+       Codex_history_render.render_transcript ~width:80
+         { H.committed = cells; streaming = None }
+       |> Codex_style.lines_text
+     in
+     render
+       [ exec "cd x && tail -120 README.md" (H.Completed 0);
+         exec "cd x && cat a.sh" (H.Completed 0);
+         exec "cd x && sed -n 1,120p build.sh" (H.Completed 0);
+         exec "cd x && sed -n 1,80p SA.md" (H.Completed 0) ]
+     = [ "\xe2\x96\xb8 Ran 4 commands" ]
+     && render
+          [ H.Exec_group
+              { calls =
+                  [ ("Read", "a.rs", H.Completed 0);
+                    ("Search", "foo in src", H.Completed 0) ] };
+            exec "cargo test" (H.Completed 0) ]
+        = [ "\xe2\x96\xb8 Explored files \xc2\xb7 ran 1 command" ]
+     && render
+          [ H.Exec_group
+              { calls =
+                  [ ("Read", "a.rs", H.Completed 0);
+                    ("Read", "b.rs", H.Completed 0) ] } ]
+        = [ "\xe2\x96\xb8 Explored files" ]
+     && render
+          [ exec "cargo build" (H.Completed 0);
+            exec "cargo test" (H.Failed 101) ]
+        = [ "\xe2\x96\xb8 2 tool calls \xc2\xb7 Ran cargo test \
+             (exit 101)" ]
+     && render
+          [ exec "grep -n foo README.md" (H.Completed 0) ]
+        = [ "\xe2\x8c\x95 Searched for foo in README.md" ]
+     && render
+          [ exec "echo a" (H.Completed 0);
+            H.Agent_message { text = "between" };
+            exec "echo b" (H.Completed 0) ]
+        = [ "\xe2\x96\xb8 Ran echo a"; "\xe2\x80\xa2 between";
+            "\xe2\x96\xb8 Ran echo b" ]
+     &&
+     let lines =
+       Codex_history_render.render_transcript ~width:80
+         ~collapse:false
+         { H.committed =
+             [ exec "seq 1 20" (H.Completed 0) ];
+           streaming = None }
+       |> Codex_style.lines_text
+     in
+     List.exists
+       (fun l -> l = "\xe2\x80\xa2 Ran seq 1 20")
+       lines);
 
   (* --- subagent waterfall probe: spawn/wait/close cells
      visible with status, upstream multi_agents.rs

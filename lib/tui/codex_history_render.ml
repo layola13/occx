@@ -516,10 +516,150 @@ let render_cell_detailed ?(width = 80) cell =
              [ span ~style:(dim (italic default_style)) l ])
   | cell -> render_cell ~width cell
 
-let render_transcript ?width (tr : transcript) =
-  List.concat_map (render_cell ?width) tr.committed
+(* Collapsed tool activity (transcript_view/turn_details.rs
+   ToolGroup, config tui.collapse_turn_details default
+   true): adjacent tool cells fold into one disclosure row
+   in the main transcript -- single call "▸ Ran <cmd>",
+   several successful commands "▸ Ran N commands",
+   exploration "▸ Explored files", mixed "▸ Explored
+   files · ran N commands", anything else "{count} tool
+   calls · {last call}".  Output previews only appear
+   when expanded (ctrl-t detailed transcript here; the
+   compact 3-line preview is the expanded group's member
+   presentation upstream, not the default row).  Patch
+   cells break the group (upstream keeps the inline diff
+   disclosure), as does any non-tool cell. *)
+let is_tool_cell = function
+  | Exec _ | Exec_group _ | Mcp_tool_call _ | Web_search _ ->
+      true
+  | _ -> false
+
+let exec_call_label ~label ~value ~status =
+  let running = status = Running in
+  let base =
+    match label with
+    | "Read" ->
+        (if running then "Reading " else "Read ") ^ value
+    | "Search" ->
+        (if running then "Searching for " else "Searched for ")
+        ^ value
+    | "List" ->
+        (if running then "Listing files in "
+         else "Listed files in ")
+        ^ value
+    | _ -> (if running then "Running " else "Ran ") ^ value
+  in
+  match status with
+  | Completed code | Failed code when code <> 0 ->
+      Printf.sprintf "%s (exit %d)" base code
+  | _ -> base
+
+let tool_call_labels cell =
+  match sanitize_cell cell with
+  | Exec { command; status; _ } ->
+      let label, value =
+        match Codex_exec_cell.parsed_label command with
+        | Some pair -> pair
+        | None -> ("Ran", command)
+      in
+      [ exec_call_label ~label ~value ~status ]
+  | Exec_group { calls } ->
+      List.map
+        (fun (label, value, status) ->
+          exec_call_label ~label ~value ~status)
+        calls
+  | Mcp_tool_call { server; tool; _ } ->
+      [ "Called "
+        ^ (if server = "" then tool else server ^ "." ^ tool) ]
+  | Web_search { query } ->
+      [ if query = "" then "Searched the web"
+        else "Searched the web for " ^ query ]
+  | _ -> []
+
+(* (count, explored, ran, last_call): explored/ran only
+   count exec cells whose calls all exited 0 (upstream
+   ToolGroup push); a failed or non-exec call makes the
+   summary fall back to the tool-calls label. *)
+let tool_group_summary cells =
+  let count, explored, ran, last =
+    List.fold_left
+      (fun (count, explored, ran, _last) cell ->
+        let labels = tool_call_labels cell in
+        let count = count + List.length labels in
+        let last =
+          match List.rev labels with
+          | l :: _ -> l
+          | [] -> _last
+        in
+        let explored, ran =
+          match cell with
+          | Exec { command; status; _ }
+            when status = Completed 0 ->
+              if Codex_exec_cell.parsed_label command <> None
+              then (explored + 1, ran)
+              else (explored, ran + 1)
+          | Exec_group { calls }
+            when List.for_all
+                   (fun (_, _, status) ->
+                     status = Completed 0)
+                   calls ->
+              (explored + List.length calls, ran)
+          | _ -> (explored, ran)
+        in
+        (count, explored, ran, last))
+      (0, 0, 0, "") cells
+  in
+  let label =
+    if count > 1 && explored + ran = count then
+      let noun = if ran = 1 then "command" else "commands" in
+      match (explored, ran) with
+      | 0, _ -> Printf.sprintf "Ran %d %s" ran noun
+      | _, 0 -> "Explored files"
+      | _ ->
+          Printf.sprintf "Explored files \xc2\xb7 ran %d %s"
+            ran noun
+    else
+      let first =
+        match String.split_on_char '\n' last with
+        | [] -> ""
+        | [ line ] -> line
+        | line :: _ -> line ^ " \xe2\x80\xa6"
+      in
+      if count > 1 then
+        Printf.sprintf "%d tool calls \xc2\xb7 %s" count first
+      else first
+  in
+  let arrow =
+    if
+      String.length last >= 6
+      && String.sub last 0 6 = "Search"
+    then "\xe2\x8c\x95" (* ⌕ *)
+    else "\xe2\x96\xb8" (* ▸ *)
+  in
+  arrow ^ " " ^ label
+
+let render_tool_group ?(width = 80) cells =
+  [ [ span ~style:(dim default_style)
+        (Codex_text.truncate_to_width
+           (tool_group_summary cells) width) ] ]
+
+let render_transcript ?width ?(collapse = true)
+    (tr : transcript) =
+  let width = match width with Some w -> w | None -> 80 in
+  let rec go = function
+    | [] -> []
+    | cell :: rest when collapse && is_tool_cell cell ->
+        let rec span acc = function
+          | c :: tl when is_tool_cell c -> span (c :: acc) tl
+          | tl -> (List.rev acc, tl)
+        in
+        let group, rest = span [] (cell :: rest) in
+        render_tool_group ~width group @ go rest
+    | cell :: rest -> render_cell ~width cell @ go rest
+  in
+  go tr.committed
   @ (match tr.streaming with
      | None -> []
-     | Some cell -> render_cell ?width cell)
+     | Some cell -> render_cell ~width cell)
 
 let render_plain ?width cell = lines_text (render_cell ?width cell)
