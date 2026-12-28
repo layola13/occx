@@ -318,9 +318,9 @@ let all_pins =
      && not
           (S.valid_badge_children
              [ String.make (S.max_text_bytes + 1) 'a' ])
-     && S.tree_within_limits ~depth:16 ~nodes:127
+     && S.tree_within_limits ~depth:16 ~nodes:256
      && not (S.tree_within_limits ~depth:17 ~nodes:1)
-     && not (S.tree_within_limits ~depth:1 ~nodes:128));
+     && not (S.tree_within_limits ~depth:1 ~nodes:257));
     ("semantic_badge_paints_its_gutters_and_keeps_the_surrounding_style",
      List.for_all S.badge_role_valid S.badge_roles
      && List.length S.badge_roles = 5

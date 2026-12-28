@@ -372,7 +372,12 @@ let valid_badge_children children =
   | [ s ] -> String.length s <= max_text_bytes
   | _ -> false
 
-let tree_within_limits ~depth ~nodes = depth <= 16 && nodes <= 127
+(* Upstream decode.rs: depth 16, 256 non-null nodes.
+   (Was 127 in the round-11 line D pin; corrected in
+   close-out line A against ui_tree/decode.rs, where
+   128 list items = 257 nodes rejects and 85 badges
+   = 256 nodes parses.) *)
+let tree_within_limits ~depth ~nodes = depth <= 16 && nodes <= 256
 
 (* A clamped line reserves room for a whole trailing
    badge: it paints whole or collapses to the marker. *)

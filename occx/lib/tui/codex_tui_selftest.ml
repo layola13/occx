@@ -6162,4 +6162,13 @@ let () =
     (fun (name, ok) ->
       check ("live paint wiring " ^ name) ok)
     Codex_live_paint_wiring_ledger.all_pins;
+  check "unit ui tree list icon table census registry"
+    Codex_unit_test_ui_tree_list_icon_table_census.census_pin;
+  List.iter
+    (fun (name, ok) ->
+      check ("unit ui tree list icon table " ^ name) ok)
+    Codex_unit_test_ui_tree_list_icon_table_checks.all_pins;
+  check "close-out line a name-level bridge registry"
+    Codex_unit_test_verdicts
+    .close_out_line_a_bridge_registry_pin;
   Printf.printf "codex_tui selftest: %d checks ok\n" !checks)

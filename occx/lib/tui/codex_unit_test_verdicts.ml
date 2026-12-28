@@ -7071,3 +7071,106 @@ let support_round_eleven_integration_registry_pin =
   && registered_total_after_support_round_eleven = 7_024
   && residual_after_support_round_eleven = 383
   && support_round_eleven_name_level_unregistered_after = 29
+(* ---- occx close-out line A: tui name-level 29 -> 0
+   (2026-12-28).  The last name-unregistered pool was
+   ui_tree_tests tail 17 + table_detect 12.  The halves
+   differ arithmetically and are kept distinct: the
+   table_detect 12 were already counted in earlier
+   verdicts arithmetic (executable body-transcription
+   pins existed, names never unit-registered), so they
+   add 0 to the arithmetic ledger; the ui_tree 17 were
+   in neither ledger.  Per lion dual-ledger rule the
+   old arithmetic sequence freezes unrevised at
+   registered 7,024 / residual 383: this round does
+   not revise it, the 17 count only in the new
+   name-level sequence.
+   Lion four-way: A 21 (ui_tree 9 + table 12), B 0,
+   D 8 (painted list/icon rows frozen, state/wording
+   pinned, never auto-accepted), C 0.  Dual caliber
+   A+B 21 versus D 8, never mixed.  Pin/live 29/0;
+   new wiring debt 17 (ui-tree state module has no
+   live caller); table wiring debt pre-dates this
+   round and is not re-counted.  Fail-open first:
+   unknown markers, unsupported icon names, non-empty
+   icon children, positional props/element arrays and
+   duplicate fields truly reject, node cap rejects at
+   257.  True deviation caught and fixed: the round-11
+   line D pin capped ui-tree nodes at 127; upstream
+   decode.rs caps at 256 (128 items = 257 rejects,
+   85 badges = 256 parses) -- state and its pin
+   corrected to 256/257, assertion not weakened.
+   DUAL-LEDGER BRIDGE (lion): the old arithmetic
+   sequence is sealed here.  The bridge line
+   383 = 29 + 354 is kept as one sealed bucket: 383
+   was the arithmetic residual, 29 the name-level
+   unregistered count, and 354 the arithmetic-only
+   inflation from early count-only rounds.  The 354
+   is neither true residual nor cleared work, and no
+   "cleared 354" may be reported by differencing 29
+   against 383.  The arithmetic sequence seals
+   frozen at residual 383, unrevised by this round.
+   The new sequence is name-level only: 29 -> 0.
+   The two sequences' trends are not connected: no
+   line joins 383 to 29/0, and the sealed bucket
+   is not carried into the name-level ledger. *)
+let close_out_line_a_ui_tree_new_names = 17
+let close_out_line_a_table_already_counted_names = 12
+let close_out_line_a_name_registered =
+  close_out_line_a_ui_tree_new_names
+  + close_out_line_a_table_already_counted_names
+let close_out_line_a_semantic_pins = 9 + 12
+let close_out_line_a_snapshot_frozen = 8
+let close_out_line_a_blocked = 0
+let close_out_line_a_live_wired = 0
+let close_out_line_a_new_wiring_debt = 17
+(* Old arithmetic sequence frozen unrevised. *)
+let registered_total_after_close_out_line_a =
+  registered_total_after_support_round_eleven
+let arithmetic_residual_after_close_out_line_a =
+  residual_after_support_round_eleven
+(* Sealed bridge bucket: arithmetic 383 = name-level
+   29 + arithmetic-only inflation 354. *)
+let sealed_bridge_arithmetic_residual = 383
+let sealed_bridge_name_level_unregistered = 29
+let sealed_bridge_arithmetic_only_inflation = 354
+let sealed_arithmetic_sequence_final_residual =
+  arithmetic_residual_after_close_out_line_a
+let name_level_unregistered_before_close_out_line_a = 29
+let name_level_unregistered_after_close_out_line_a =
+  name_level_unregistered_before_close_out_line_a
+  - close_out_line_a_name_registered
+let close_out_line_a_clusters =
+  [ { upstream_file = "src/ui_tree_tests.rs (2133-2429)";
+      upstream_tests = 17; verdict = Consistent;
+      occx_check = "unit ui tree list icon table list_rejects*";
+      note = "unknown marker/icon/positional/duplicate reject; 256 node cap; painted rows D-frozen" };
+    { upstream_file = "src/table_detect.rs segments/delimiter/header";
+      upstream_tests = 12; verdict = Consistent;
+      occx_check = "unit ui tree list icon table parse_table*";
+      note = "already in arithmetic ledger; name-registered now, adds 0 arithmetically" } ]
+let close_out_line_a_bridge_registry_pin =
+  close_out_line_a_name_registered = 29
+  && close_out_line_a_ui_tree_new_names = 17
+  && close_out_line_a_table_already_counted_names = 12
+  && close_out_line_a_semantic_pins = 21
+  && close_out_line_a_snapshot_frozen = 8
+  && close_out_line_a_semantic_pins
+     + close_out_line_a_snapshot_frozen
+     = close_out_line_a_name_registered
+  && close_out_line_a_blocked = 0
+  && close_out_line_a_live_wired = 0
+  && close_out_line_a_new_wiring_debt = 17
+  && List.length close_out_line_a_clusters = 2
+  && registered_total_after_support_round_eleven = 7_024
+  && registered_total_after_close_out_line_a = 7_024
+  && residual_after_support_round_eleven = 383
+  && arithmetic_residual_after_close_out_line_a = 383
+  && sealed_bridge_arithmetic_residual
+     = sealed_bridge_name_level_unregistered
+       + sealed_bridge_arithmetic_only_inflation
+  && sealed_bridge_arithmetic_residual = 383
+  && sealed_bridge_name_level_unregistered = 29
+  && sealed_bridge_arithmetic_only_inflation = 354
+  && sealed_arithmetic_sequence_final_residual = 383
+  && name_level_unregistered_before_close_out_line_a = 29
+  && name_level_unregistered_after_close_out_line_a = 0
