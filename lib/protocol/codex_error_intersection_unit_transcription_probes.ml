@@ -568,10 +568,16 @@ let mkdir path =
   in
   mkdir_p path
 
+(* Top-level checks run at module init in every process,
+   including the read-only sandbox arm where TMPDIR is not
+   writable: a failed scratch write must degrade the pin to
+   false, never crash the process with Fatal error. *)
 let write_file path contents =
-  let oc = open_out_bin path in
-  output_string oc contents;
-  close_out oc
+  try
+    let oc = open_out_bin path in
+    output_string oc contents;
+    close_out oc
+  with Sys_error _ -> ()
 
 let join = Aux.path_join
 

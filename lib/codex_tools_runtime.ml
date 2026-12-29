@@ -201,6 +201,66 @@ let resolved_sandbox_mode ctx =
             (Option.value ctx.config.sandbox_mode
                ~default:Cfg.Workspace_write))
 
+(* Sandbox arm argv carrying the parent's resolved profile.
+   The arm is a fresh process that reloads config.toml from
+   disk, where a CLI -s / -c sandbox_mode (or trust-derived
+   default) is absent -- without explicit overrides it
+   re-derives read-only and the tool round silently runs
+   under the wrong profile (live openairouter journey:
+   -s workspace-write with no config sandbox_mode made every
+   exec_command fail read-only).  Pass the resolved mode and
+   workspace-write settings as -c overrides (the arm's loader
+   applies them over the file); unknown modes fail closed to
+   read-only, danger-full-access needs no arm at all. *)
+let sandbox_prefix_argv ~exe ~mode ~network_access ~writable_roots
+    ~exclude_tmpdir_env_var ~exclude_slash_tmp =
+  match mode with
+  | "danger-full-access" -> []
+  | "workspace-write" ->
+      let roots =
+        String.concat ","
+          (List.map (Printf.sprintf "%S") writable_roots)
+      in
+      [ exe; "sandbox";
+        "-c"; "sandbox_mode=\"workspace-write\"";
+        "-c";
+        Printf.sprintf "sandbox_workspace_write.network_access=%b"
+          network_access;
+        "-c";
+        Printf.sprintf "sandbox_workspace_write.writable_roots=[%s]"
+          roots;
+        "-c";
+        Printf.sprintf
+          "sandbox_workspace_write.exclude_tmpdir_env_var=%b"
+          exclude_tmpdir_env_var;
+        "-c";
+        Printf.sprintf "sandbox_workspace_write.exclude_slash_tmp=%b"
+          exclude_slash_tmp;
+        "--" ]
+  | _ -> [ exe; "sandbox"; "-c"; "sandbox_mode=\"read-only\""; "--" ]
+
+let sandbox_prefix ctx =
+  let ws =
+    Option.value ctx.config.sandbox_workspace_write
+      ~default:Cfg.default_sandbox_workspace_write
+  in
+  let additional =
+    match Sys.getenv_opt "OCCX_RESOLVED_ADDITIONAL_WRITABLE_ROOTS" with
+    | Some raw when raw <> "" -> String.split_on_char '\n' raw
+    | _ -> []
+  in
+  let network_access =
+    match Sys.getenv_opt "OCCX_RESOLVED_NETWORK_ACCESS" with
+    | Some "true" -> true
+    | Some "false" -> false
+    | _ -> ws.network_access
+  in
+  sandbox_prefix_argv ~exe:Sys.executable_name
+    ~mode:(resolved_sandbox_mode ctx) ~network_access
+    ~writable_roots:(ws.writable_roots @ additional)
+    ~exclude_tmpdir_env_var:ws.exclude_tmpdir_env_var
+    ~exclude_slash_tmp:ws.exclude_slash_tmp
+
 let create ctx =
   let approval = approval_policy ctx.config in
   Permission.set_codex_home ctx.permission ctx.codex_home;
@@ -238,9 +298,7 @@ let create ctx =
          own sandbox arm (verified bwrap/seccomp launch) unless
          danger-full-access.  Resolved CLI/config mode wins via
          the OCCX_RESOLVED_SANDBOX_MODE bridge. *)
-      sandbox_prefix =
-        (if resolved_sandbox_mode ctx = "danger-full-access" then []
-         else [ Sys.executable_name; "sandbox"; "--" ]);
+      sandbox_prefix = sandbox_prefix ctx;
       approve_mcp =
         (if ctx.interactive then
            Some

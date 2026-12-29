@@ -394,4 +394,35 @@ let () =
                    && contains input_text "probe-marker-reply");
                 Codex_session.close resumed.session
             | Error e -> check ("resume probe resume: " ^ e) false)));
+  (* Sandbox arm argv must carry the resolved profile: the arm
+     reloads config.toml, where a CLI -s is absent, and used to
+     re-derive read-only (live openairouter journey failure). *)
+  check "probe sandbox prefix carries workspace-write override"
+    (let argv =
+       Codex_tools_runtime.sandbox_prefix_argv ~exe:"codex"
+         ~mode:"workspace-write" ~network_access:true
+         ~writable_roots:[ "/extra" ] ~exclude_tmpdir_env_var:false
+         ~exclude_slash_tmp:true
+     in
+     List.mem "sandbox_mode=\"workspace-write\"" argv
+     && List.mem "sandbox_workspace_write.network_access=true" argv
+     && List.mem "sandbox_workspace_write.writable_roots=[\"/extra\"]"
+          argv
+     && List.mem "sandbox_workspace_write.exclude_slash_tmp=true" argv);
+  check "probe sandbox prefix read-only and unknown fail closed"
+    (Codex_tools_runtime.sandbox_prefix_argv ~exe:"codex"
+       ~mode:"read-only" ~network_access:true ~writable_roots:[]
+       ~exclude_tmpdir_env_var:false ~exclude_slash_tmp:false
+     = [ "codex"; "sandbox"; "-c"; "sandbox_mode=\"read-only\""; "--" ]
+     && Codex_tools_runtime.sandbox_prefix_argv ~exe:"codex"
+          ~mode:"bogus" ~network_access:true ~writable_roots:[]
+          ~exclude_tmpdir_env_var:false ~exclude_slash_tmp:false
+        = [ "codex"; "sandbox"; "-c"; "sandbox_mode=\"read-only\"";
+            "--" ]);
+  check "probe sandbox prefix danger-full-access has no arm"
+    (Codex_tools_runtime.sandbox_prefix_argv ~exe:"codex"
+       ~mode:"danger-full-access" ~network_access:false
+       ~writable_roots:[] ~exclude_tmpdir_env_var:false
+       ~exclude_slash_tmp:false
+     = []);
   if !failures > 0 then exit 1

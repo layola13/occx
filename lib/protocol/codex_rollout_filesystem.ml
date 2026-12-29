@@ -160,9 +160,16 @@ let run_capture_status argv stdin_data =
             ( Error
                 (Printf.sprintf "%s stopped by signal %d" argv.(0) s),
               stdout )
-      with Unix.Unix_error (e, _, _) ->
-        ( Error (Printf.sprintf "%s: %s" argv.(0) (Unix.error_message e)),
-          "" ))
+      with
+      | Unix.Unix_error (e, _, _) ->
+          ( Error
+              (Printf.sprintf "%s: %s" argv.(0) (Unix.error_message e)),
+            "" )
+      (* Temp-file creation under a read-only TMPDIR (read-only
+         sandbox arm) raised Sys_error out of make_tmp and
+         crashed the whole process with Fatal error; the
+         documented contract is Error, never an exception. *)
+      | Sys_error msg -> (Error (Printf.sprintf "%s: %s" argv.(0) msg), ""))
 
 let run_capture argv stdin_data = fst (run_capture_status argv stdin_data)
 

@@ -61,6 +61,21 @@ Build: `dune build --root . -j 2` in this directory; binary at
 - Verified: fixture selftest (`test/selftest.sh`) with a mock router —
   discovery, connect+effort, config preservation, off byte-restore,
   idempotent off, bad effort/model rejection, zero-metadata refusal.
-- Not yet verified: live openairouter + occx real-entry journey
-  (discover → select → real inference → tool round → off restore),
-  free-model upstream. Mock pass does not count as通.
+- Live journey verified 2026-12-29 (`test/live-journey.py`, 25/25):
+  real openairouter Release binary (ococ 0.1.211 asset, checksum
+  verified) + fixture cxu store + mock cxu gateway upstream (no
+  real credentials on that machine) + real occx binary:
+  discovery → connect model+effort → occx exec hi → shell tool
+  round executed in occx under workspace-write sandbox (marker
+  on disk, upstream saw opencode prompt + 99 opencode tools, no
+  occx tools) → off byte-restore, no new-shell residue. The
+  journey caught and fixed a real occx bug: CLI `-s` never
+  reached the sandbox arm (it reloads config.toml and
+  re-derived read-only); the resolved profile now travels in
+  the sandbox argv.
+- Free-model probe 2026-12-29: `free:big-pickle` hi through the
+  real router + real sqrequest returned 429
+  FreeUsageLimitError — not real inference, and quota-by-IP vs
+  shape rejection are indistinguishable. Free upstream is NOT
+  verified通; real relay inference with real credentials is
+  also still unverified (mock gateway only).

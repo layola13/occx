@@ -82,10 +82,16 @@ let mkdir_p path =
   in
   go path
 
+(* Top-level checks run at module init in every process,
+   including the read-only sandbox arm where TMPDIR is not
+   writable: a failed scratch write must degrade the pin to
+   false, never crash the process with Fatal error. *)
 let write_file path contents =
-  let oc = open_out_bin path in
-  output_string oc contents;
-  close_out oc
+  try
+    let oc = open_out_bin path in
+    output_string oc contents;
+    close_out oc
+  with Sys_error _ -> ()
 
 let uri s =
   match Uri.path_uri_parse s with Ok u -> u | Error _ -> Uri.from_abs_path "/"
