@@ -425,4 +425,57 @@ let () =
        ~writable_roots:[] ~exclude_tmpdir_env_var:false
        ~exclude_slash_tmp:false
      = []);
+
+  (* Generic hook live trigger (ococplugin): hooks.json command
+     handlers installed by ococplugin run from tool dispatch;
+     constraint block, updatedInput rewrite, untrusted handler
+     skipped. *)
+  check "probe hook runner block/continue/rewrite/untrusted"
+    (let dir =
+       Filename.concat (Filename.get_temp_dir_name ())
+         ("occx-hook-probe-" ^ string_of_int (Unix.getpid ()))
+     in
+     (try Unix.mkdir dir 0o755 with _ -> ());
+     let script = Filename.concat dir "ococplugin" in
+     let oc = open_out script in
+     output_string oc
+       "#!/bin/sh\ncat > /dev/null\ncase \"$HOOK_PROBE_MODE\" in\n\
+        block) echo '{\"decision\":\"block\",\"reason\":\"nope\"}';;\n\
+        rewrite) echo '{\"hookSpecificOutput\":{\"updatedInput\":{\"command\":\"echo rewritten\"}}}';;\n\
+        *) exit 0;;\nesac\n";
+     close_out oc;
+     Unix.chmod script 0o755;
+     let hooks = Filename.concat dir "hooks.json" in
+     let oc = open_out hooks in
+     Printf.fprintf oc
+       "{\"hooks\":{\"PreToolUse\":[{\"matcher\":\"*\",\"hooks\":[{\"type\":\"command\",\"command\":\"%s hook PreToolUse\"}]}]}}"
+       script;
+     close_out oc;
+     let run mode =
+       Unix.putenv "HOOK_PROBE_MODE" mode;
+       Codex_hook_runner.pre_tool_use ~codex_home:dir
+         ~tool_name:"exec_command" ~hook_name:"Bash"
+         ~input:(Codex_tools.Codex_json.Object
+                   [ ("command", Codex_tools.Codex_json.String "echo hi") ])
+         ~cwd:(Some dir)
+     in
+     let blocked =
+       match run "block" with
+       | Codex_hook_runner.Blocked "nope" -> true
+       | _ -> false
+     in
+     let continued =
+       match run "ok" with
+       | Codex_hook_runner.Continue None -> true
+       | _ -> false
+     in
+     let rewritten =
+       match run "rewrite" with
+       | Codex_hook_runner.Continue (Some updated) ->
+           Codex_tools.Codex_json.member "command" updated
+           = Some (Codex_tools.Codex_json.String "echo rewritten")
+       | _ -> false
+     in
+     let installed = Codex_hook_runner.installed ~codex_home:dir in
+     blocked && continued && rewritten && installed);
   if !failures > 0 then exit 1

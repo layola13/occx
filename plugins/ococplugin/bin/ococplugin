@@ -1,0 +1,9 @@
+#!/bin/sh
+# Launcher for the OCaml ococplugin host-bridge binary; builds on first use.
+set -eu
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+BIN="$ROOT/_build/default/src/ococplugin.exe"
+if [ ! -x "$BIN" ]; then
+  (cd "$ROOT" && dune build --root . -j 2 src/ococplugin.exe)
+fi
+OCOCPLUGIN_BIN="$ROOT/bin/ococplugin" exec "$BIN" "$@"

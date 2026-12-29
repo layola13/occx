@@ -1,0 +1,1 @@
+{"description":"Host bridge: install once, occx reads ococ (opencode) plugins already installed globally/project-locally — tools over MCP, server commands, mapped hooks with trust hash pin; tui/panels/transforms explicitly unsupported. Written in OCaml.","name":"ococplugin","version":"0.1.0"}

@@ -438,6 +438,41 @@ let create ctx =
           Exec.exec_permission_approvals_enabled =
             feature_enabled ctx.config "exec_permission_approvals";
         };
+      (* Generic hook live trigger: when ococplugin installed
+         hooks.json entries, Pre/PostToolUse command handlers run
+         from tool dispatch (constraint fail-closed in the runner).
+         No entries -> None, dispatch unchanged. *)
+      pre_tool_use_hook =
+        (if Codex_hook_runner.installed ~codex_home:ctx.codex_home then
+           Some
+             (fun ~tool_name ~hook_name ~input ~cwd ->
+               match
+                 Codex_hook_runner.pre_tool_use
+                   ~codex_home:ctx.codex_home ~tool_name ~hook_name
+                   ~input ~cwd
+               with
+               | Codex_hook_runner.Continue updated ->
+                   Assembly.Hook_continue updated
+               | Codex_hook_runner.Blocked reason ->
+                   Assembly.Hook_blocked reason)
+         else None);
+      post_tool_use_hook =
+        (if Codex_hook_runner.installed ~codex_home:ctx.codex_home then
+           Some
+             (fun (payload : Assembly.post_tool_use_hook_payload) ->
+               match
+                 Codex_hook_runner.post_tool_use
+                   ~codex_home:ctx.codex_home
+                   ~cwd:payload.hook_cwd
+                   ~tool_name:payload.hook_tool_name
+                   ~tool_use_id:payload.hook_tool_use_id
+                   ~parent_tool_use_id:payload.hook_parent_tool_use_id
+                   ~input:payload.hook_input
+                   ~response:payload.hook_response
+               with
+               | None -> Assembly.Hook_post_continue
+               | Some feedback -> Assembly.Hook_post_blocked (Some feedback))
+         else None);
     }
   in
   { host; assembly = Assembly.build host }
