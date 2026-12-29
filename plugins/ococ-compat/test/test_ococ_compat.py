@@ -208,17 +208,60 @@ def main():
                      "edit) >>>\n[model_providers.myrelay]\n"
                      "# <<< ococ-compat <<<\n")
         out = run(env, "doctor")
+        status = json.loads(out.stdout)
         check("conflict state reported",
-              json.loads(out.stdout)["config_owner"] == "conflict")
+              status["config_owner"] == "conflict")
+        warn = " ".join(status["warnings"])
+        check("conflict remediation order uninstall-then-off",
+              "1) ococ-compat uninstall 2) ococrouter off" in warn)
+        out = run(env, "profile")
+        check("conflict profile refusal same remediation order",
+              out.returncode == 1
+              and "1) ococ-compat uninstall 2) ococrouter off"
+              in out.stderr)
+        with open(cfg_path) as fh:
+            conflict_cfg = fh.read()
+        out = run(env, "install")
+        with open(cfg_path) as fh:
+            unchanged = fh.read() == conflict_cfg
+        check("conflict install refused, same order, nothing written",
+              out.returncode == 1 and unchanged
+              and "1) ococ-compat uninstall 2) ococrouter off"
+              in out.stderr)
+        # a stale compat backup must never revive the block
+        with open(cfg_path + ".bak-ococ-compat", "w") as fh:
+            fh.write("# >>> ococ-compat (managed block, do not "
+                     "edit) >>>\n# <<< ococ-compat <<<\n")
         run(env, "uninstall")
         with open(cfg_path) as fh:
             after = fh.read()
         check("uninstall remediation keeps router state",
               "ococ-compat" not in after
               and 'model_provider = "openairouter"' in after)
+        run(env, "uninstall")
+        with open(cfg_path) as fh:
+            after2 = fh.read()
+        check("uninstall again does not revive compat block",
+              "ococ-compat" not in after2 and after2 == after)
         out = run(env, "profile")
         check("profile still refused until router off",
               out.returncode == 1)
+
+        # single-quoted TOML literal string is connected state too
+        with open(cfg_path, "w") as fh:
+            fh.write("model = 'free:iceman'\n"
+                     "model_provider = 'openairouter'\n")
+        out = run(env, "doctor")
+        status = json.loads(out.stdout)
+        check("single-quoted provider detected connected",
+              status["router_connected"]
+              and status["config_owner"] == "ococrouter/openairouter"
+              and status["free_models"] is None)
+        for surface in ("profile", "models", "catalog", "install"):
+            out = run(env, surface)
+            check("single-quoted connected: %s refused" % surface,
+                  out.returncode == 1
+                  and "openairouter" in out.stderr)
 
         # router off simulated: static surface works again
         with open(cfg_path, "w") as fh:

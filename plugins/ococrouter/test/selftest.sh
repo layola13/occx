@@ -65,9 +65,13 @@ cp "$CODEX_HOME/config.toml" "$TMP/before-bad-effort.toml"
 if $BIN effort turbo 2>/dev/null; then echo "FAIL bad /effort accepted"; exit 1; else ok "bad /effort rejected"; fi
 cmp "$CODEX_HOME/config.toml" "$TMP/before-bad-effort.toml" && ok "bad /effort writes nothing"
 $BIN off | grep -q 'byte-restored' && ok "off byte-restore"
-cmp "$CODEX_HOME/config.toml" "$TMP/orig.toml" && ok "config identical after off"
+printf 'model = "orig-model"\nmodel_provider = "orig"\n\nmodel_reasoning_effort = "medium"\n[mcp_servers.keep]\ncommand = "x"\n' > "$TMP/orig-effort.toml"
+cmp "$CODEX_HOME/config.toml" "$TMP/orig-effort.toml" || { echo "FAIL explicit /effort not preserved across off"; exit 1; }
+ok "explicit /effort while connected survives off (connect-time effort alone would not)"
+grep -q 'model_provider = "orig"' "$CODEX_HOME/config.toml" && ok "off restored original provider"
 test ! -f "$CODEX_HOME/config.toml.openairouter.bak" && ok "backup removed"
-$BIN off >/dev/null && cmp "$CODEX_HOME/config.toml" "$TMP/orig.toml" && ok "off idempotent"
+$BIN off >/dev/null && cmp "$CODEX_HOME/config.toml" "$TMP/orig-effort.toml" || { echo "FAIL off not idempotent"; exit 1; }
+ok "off idempotent"
 
 # ---- dual-plugin conflict: single config.toml owner ----
 printf '# >>> ococ-compat (managed block, do not edit) >>>\n[model_providers.myrelay]\n# <<< ococ-compat <<<\n' >> "$CODEX_HOME/config.toml"
@@ -77,6 +81,9 @@ grep -q 'single owner' "$TMP/err" && grep -q 'ococ-compat uninstall' "$TMP/err" 
 cmp "$CODEX_HOME/config.toml" "$TMP/compat.toml" && ok "refused connect writes nothing"
 test ! -f "$CODEX_HOME/config.toml.openairouter.bak" && ok "refused connect makes no backup"
 $BIN status | grep -q 'config owner: ococ-compat' && ok "status reports compat owner"
+if $BIN effort low 2>"$TMP/err"; then echo "FAIL effort wrote over compat-owned config"; exit 1; else ok "effort refused while ococ-compat owns config"; fi
+grep -q 'ococ-compat owns' "$TMP/err" && grep -q 'uninstall first' "$TMP/err" && ok "effort refusal names owner + remediation"
+cmp "$CODEX_HOME/config.toml" "$TMP/compat.toml" && ok "refused effort writes nothing"
 cp "$TMP/orig.toml" "$CODEX_HOME/config.toml"
 $BIN connect free:iceman --effort high >/dev/null && ok "connect allowed after compat uninstall"
 grep -q '>>> ococrouter' "$CODEX_HOME/config.toml" && ok "router ownership marker written"
@@ -86,8 +93,24 @@ $BIN status | grep -q 'config owner: ococrouter/openairouter' && ok "status repo
 printf '# >>> ococ-compat (managed block, do not edit) >>>\n# <<< ococ-compat <<<\n' >> "$CODEX_HOME/config.toml"
 cp "$CODEX_HOME/config.toml" "$TMP/conflict.toml"
 if $BIN off 2>"$TMP/err"; then echo "FAIL off wiped compat block"; exit 1; else ok "off refused over compat block added after connect"; fi
+grep -q '1) ococ-compat uninstall 2) ococrouter off' "$TMP/err" && ok "off refusal fixes remediation order uninstall-then-off"
 cmp "$CODEX_HOME/config.toml" "$TMP/conflict.toml" && ok "refused off writes nothing"
+if $BIN effort low 2>"$TMP/err"; then echo "FAIL effort wrote in conflict state"; exit 1; else ok "effort refused in conflict state"; fi
+grep -q '1) ococ-compat uninstall 2) ococrouter off' "$TMP/err" && ok "effort conflict refusal same remediation order"
+cmp "$CODEX_HOME/config.toml" "$TMP/conflict.toml" && ok "refused conflict effort writes nothing"
 $BIN status | grep -q 'config owner: CONFLICT' && ok "status reports conflict"
+$BIN status | grep -q '1) ococ-compat uninstall 2) ococrouter off' && ok "status conflict same remediation order"
+# compat block surviving only in the router backup must not revive:
+printf '# >>> ococ-compat (managed block, do not edit) >>>\n[model_providers.myrelay]\n# <<< ococ-compat <<<\n' >> "$CODEX_HOME/config.toml.openairouter.bak"
 grep -v 'ococ-compat' "$TMP/conflict.toml" > "$CODEX_HOME/config.toml"
-$BIN off >/dev/null && cmp "$CODEX_HOME/config.toml" "$TMP/orig.toml" && ok "off byte-restores after compat uninstall"
-echo "selftest: $pass passed"
+$BIN off | grep -q 'does not revive' && ok "off strips compat block left in backup"
+cmp "$CODEX_HOME/config.toml" "$TMP/orig.toml" || { echo "FAIL compat block revived"; exit 1; }
+ok "uninstall + off does not revive compat block"
+# ---- single-quoted TOML connected detection ----
+printf "model = 'free:iceman'\nmodel_provider = 'openairouter'\nmodel_reasoning_effort = 'low'\n" > "$CODEX_HOME/config.toml"
+$BIN status | grep -q 'config owner: ococrouter/openairouter' && ok "single-quoted model_provider detected as connected"
+$BIN effort | grep -q 'current reasoning effort: low' && ok "single-quoted effort value read"
+$BIN effort high >/dev/null && grep -q 'model_reasoning_effort = "high"' "$CODEX_HOME/config.toml" && ok "effort writes while single-quote connected"
+$BIN off >/dev/null && grep -q 'model_reasoning_effort = "high"' "$CODEX_HOME/config.toml" && ok "off without backup keeps explicit effort"
+if grep -q 'openairouter' "$CODEX_HOME/config.toml"; then echo "FAIL off left single-quoted provider"; exit 1; else ok "off removes single-quoted provider keys"; fi
+echo "selftest: $pass passed (with bypass probes)"

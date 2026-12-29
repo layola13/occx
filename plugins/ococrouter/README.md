@@ -28,7 +28,15 @@ high/xhigh, codex vocabulary) and `[model_providers.openairouter]`
 (`wire_api="responses"`, `requires_openai_auth=false`, bearer token).
 Other user config is preserved. `off` byte-restores from backup and
 removes it; no alias/env is ever installed, so current and new shells
-need no cleanup. Token is masked in all output.
+need no cleanup. Token is masked in all output. Effort semantics:
+the `--effort` picked at connect time restores away with `off`, but
+an explicit `effort <level>` change made while connected is mirrored
+into the restore backup and survives `off`. `effort` is a config
+write like `connect`: it refuses (nothing written) while ococ-compat
+owns `config.toml` or in conflict state; it works while
+openairouter is connected or no plugin owns the config.
+Connected detection accepts TOML literal strings too
+(`model_provider = 'openairouter'`).
 
 Dual-plugin conflict: `config.toml` has a single owner. `connect`
 writes an ococrouter ownership marker and refuses (nothing written,
@@ -36,11 +44,14 @@ no backup made) while an ococ-compat managed block is present —
 compat's static models/catalog/profile would double-source free
 labeling and double-inject prompt/tools against the router. `off`
 likewise refuses to byte-restore over a compat block added after
-connect. Remediation is explicit: `ococ-compat uninstall` first.
-While connected, ococ-compat's static surface refuses on its side
-and router discovery is the single free-labeling source. `status`
-reports the config owner (none / ococrouter / ococ-compat /
-CONFLICT).
+connect. Conflict-state remediation order is fixed and identical in
+both plugins' errors: 1) `ococ-compat uninstall` 2) `ococrouter
+off` 3) retry — never `off` first in conflict state. `off` also
+strips any compat block left inside its backup, so uninstall never
+revives it. While connected, ococ-compat's static surface refuses
+on its side and router discovery is the single free-labeling
+source. `status` reports the config owner (none / ococrouter /
+ococ-compat / CONFLICT).
 
 Build: `dune build --root . -j 2` in this directory; binary at
 `_build/default/src/ococrouter.exe` (copy/symlink to `bin/ococrouter`).

@@ -242,16 +242,67 @@ let current_config () =
   let cfg = config_path () in
   if file_exists cfg then read_file cfg else ""
 
+(* Top-level TOML string value; both basic ("...") and literal ('...')
+   strings count — a single-quoted model_provider = 'openairouter'
+   is connected state, not a bypass. *)
+let top_level_string content key =
+  let rec go = function
+    | [] -> None
+    | line :: rest ->
+        let t = trim line in
+        if starts_with t "[" then None
+        else match String.index_opt t '=' with
+          | Some eq when trim (String.sub t 0 eq) = key ->
+              let v = trim (String.sub t (eq + 1)
+                              (String.length t - eq - 1)) in
+              if String.length v >= 2 && (v.[0] = '"' || v.[0] = '\'') then
+                (match String.index_from_opt v 1 v.[0] with
+                 | Some e -> Some (String.sub v 1 (e - 1))
+                 | None -> None)
+              else None
+          | _ -> go rest
+  in go (String.split_on_char '\n' content)
+
+let router_present content =
+  contains_sub content router_marker
+  || contains_sub content "[model_providers.openairouter]"
+  || top_level_string content "model_provider" = Some "openairouter"
+
+let compat_present content = contains_sub content compat_marker
+
+(* Canonical conflict remediation, identical wording on both plugins:
+   uninstall first, off second. Off first would byte-restore over
+   (or refuse on) the compat block; uninstall first leaves clean
+   router state that off can then restore. *)
+let conflict_remediation =
+  "remediation order (both plugins agree): 1) ococ-compat uninstall \
+   2) ococrouter off 3) retry; do not run off first in conflict state"
+
 let refuse_compat_present action =
-  if contains_sub (current_config ()) compat_marker then
+  let content = current_config () in
+  if compat_present content then
     fail (action ^ " refused: ococ-compat managed block present in "
           ^ config_path ()
           ^ " — config.toml has a single owner; ococ-compat static "
           ^ "models/catalog/profile must be off while openairouter owns "
           ^ "model selection (double prompt/tool injection otherwise). "
-          ^ "Run ococ-compat uninstall first, then retry. Nothing written.")
+          ^ (if router_present content then conflict_remediation
+             else "Run ococ-compat uninstall first, then retry")
+          ^ ". Nothing written.")
 
-let strip_managed content =
+let strip_compat_block content =
+  (* Remove the ococ-compat managed block; used so off never revives
+     a compat block that only survives inside the router backup. *)
+  let in_block = ref false in
+  String.concat "\n" (List.filter (fun line ->
+    let t = trim line in
+    if starts_with t compat_marker then (in_block := true; false)
+    else if !in_block then begin
+      if starts_with t "# <<< ococ-compat" then in_block := false;
+      false
+    end else true) (String.split_on_char '\n' content))
+
+let strip_managed ?(keep_effort = false) content =
   (* Remove top-level model/model_provider/model_reasoning_effort keys and
      the [model_providers.openairouter] section; keep everything else. *)
   let lines = String.split_on_char '\n' content in
@@ -267,7 +318,8 @@ let strip_managed content =
     else if !in_top then
       not (List.exists (fun k ->
         starts_with t (k ^ " ") || starts_with t (k ^ "=") || starts_with t (k ^ "\t"))
-        [ "model"; "model_provider"; "model_reasoning_effort" ])
+        (if keep_effort then [ "model"; "model_provider" ]
+         else [ "model"; "model_provider"; "model_reasoning_effort" ]))
     else true) lines in
   String.concat "\n" kept
 
@@ -301,21 +353,27 @@ let write_config r ~model ~effort =
 
 let cmd_off () =
   let cfg = config_path () and bak = backup_path () in
-  (* Never byte-restore over a compat block added after connect: that
-     would silently wipe the other plugin's managed state. *)
-  if contains_sub (current_config ()) compat_marker
-     && not (file_exists bak && contains_sub (read_file bak) compat_marker)
+  (* Never byte-restore over a compat block: that would silently wipe
+     the other plugin's managed state. Canonical order is uninstall
+     first, off second — even when the backup also holds a compat
+     block, which is stripped on restore so uninstall never revives
+     it. Explicit /effort changes made while connected were mirrored
+     into the backup by set_effort, so they survive off; the effort
+     chosen at connect time alone does not. *)
+  if compat_present (current_config ())
   then fail ("off refused: ococ-compat managed block present in " ^ cfg
-             ^ " but not in the openairouter backup; byte-restore would "
-             ^ "silently wipe it. Run ococ-compat uninstall first, then "
-             ^ "ococrouter off. Nothing written.");
+             ^ "; byte-restore would silently wipe it. "
+             ^ conflict_remediation ^ ". Nothing written.");
   if file_exists bak then begin
-    write_file cfg (read_file bak); Unix.unlink bak;
-    print_endline "off: config.toml byte-restored from backup, backup removed, no alias/env residue"
-  end else if file_exists cfg && contains_sub (read_file cfg)
-                "[model_providers.openairouter]" then begin
-    write_file cfg (strip_managed (read_file cfg));
-    print_endline "off: no backup found; removed openairouter section and model keys (not a byte restore)"
+    let saved = read_file bak in
+    let restored = strip_compat_block saved in
+    write_file cfg restored; Unix.unlink bak;
+    print_endline (if restored = saved
+      then "off: config.toml byte-restored from backup (explicit /effort changes made while connected are preserved in it), backup removed, no alias/env residue"
+      else "off: config.toml restored from backup with ococ-compat block stripped (uninstall does not revive it), backup removed, no alias/env residue")
+  end else if file_exists cfg && router_present (read_file cfg) then begin
+    write_file cfg (strip_managed ~keep_effort:true (read_file cfg));
+    print_endline "off: no backup found; removed openairouter section and model keys, kept model_reasoning_effort (not a byte restore)"
   end else print_endline "off: not connected, nothing to do (idempotent)"
 
 let parse_connect_args args =
@@ -354,30 +412,9 @@ let cmd_connect args =
    none/minimal/low/medium/high/xhigh. Here the picker is text: no arg
    shows current + levels, one arg sets model_reasoning_effort. *)
 let current_effort () =
-  let cfg = config_path () in
-  if not (file_exists cfg) then None
-  else
-    let rec go in_top = function
-      | [] -> None
-      | line :: rest ->
-          let t = trim line in
-          if starts_with t "[" then go false rest
-          else if in_top && (starts_with t "model_reasoning_effort " ||
-                             starts_with t "model_reasoning_effort=" ||
-                             starts_with t "model_reasoning_effort\t") then
-            (match String.index_opt t '"' with
-             | Some a -> (match String.index_from_opt t (a + 1) '"' with
-                          | Some b -> Some (String.sub t (a + 1) (b - a - 1))
-                          | None -> None)
-             | None -> None)
-          else go in_top rest
-    in go true (String.split_on_char '\n' (read_file cfg))
+  top_level_string (current_config ()) "model_reasoning_effort"
 
-let set_effort e =
-  let cfg = config_path () in
-  let dir = codex_home () in
-  if not (file_exists dir) then Unix.mkdir dir 0o755;
-  let original = if file_exists cfg then read_file cfg else "" in
+let effort_in_content e original =
   let lines = String.split_on_char '\n' original in
   let in_top = ref true and done_ = ref false in
   let out = List.concat_map (fun line ->
@@ -395,8 +432,40 @@ let set_effort e =
     else (match out with
           | [] | [ "" ] -> [ Printf.sprintf "model_reasoning_effort = \"%s\"" e; "" ]
           | _ -> Printf.sprintf "model_reasoning_effort = \"%s\"" e :: out) in
-  write_file cfg (String.concat "\n" out);
+  String.concat "\n" out
+
+(* Effort write path owner guard (lion bypass review): /effort is an
+   ococrouter write to config.toml like connect, so it obeys the
+   single-owner rule. Compat-owned config: refuse, write nothing.
+   Conflict state: refuse with the canonical remediation order.
+   Router-connected: allowed, and the change is mirrored into the
+   openairouter backup so a later off byte-restore preserves this
+   explicit /effort choice instead of silently wiping it (the effort
+   picked at connect time alone still restores away with off).
+   No owner: allowed as a plain codex config preference. *)
+let set_effort e =
+  let cfg = config_path () in
+  let original = current_config () in
+  if compat_present original && router_present original then
+    fail ("effort refused: config.toml is in conflict state "
+          ^ "(ococrouter + ococ-compat both present). "
+          ^ conflict_remediation ^ ". Nothing written.")
+  else if compat_present original then
+    fail ("effort refused: ococ-compat owns " ^ cfg
+          ^ " (managed block present); /effort writes only while "
+          ^ "openairouter is connected or no plugin owns config.toml. "
+          ^ "Run ococ-compat uninstall first, then ococrouter connect, "
+          ^ "then /effort. Nothing written.");
+  let dir = codex_home () in
+  if not (file_exists dir) then Unix.mkdir dir 0o755;
+  write_file cfg (effort_in_content e original);
   Printf.printf "effort=%s (model_reasoning_effort written to %s; rest of config preserved)\n" e cfg;
+  if router_present original then begin
+    let bak = backup_path () in
+    if file_exists bak then
+      write_file bak (effort_in_content e (read_file bak));
+    print_endline "router connected: this explicit /effort change is preserved across ococrouter off (mirrored into the restore backup)"
+  end;
   print_endline "takes effect for new occx sessions/turns reading config.toml"
 
 let cmd_effort = function
@@ -407,7 +476,13 @@ let cmd_effort = function
       print_endline "pick one (ococ /effort levels):";
       List.iter (fun e -> Printf.printf "  %s%s\n" e
                    (if cur = Some e then "  <- current" else "")) efforts;
-      print_endline "set with: ococrouter effort <level>   (/effort <level> in occx)"
+      print_endline "set with: ococrouter effort <level>   (/effort <level> in occx)";
+      let content = current_config () in
+      if compat_present content && router_present content then
+        print_endline ("note: conflict state; setting effort will refuse. "
+                       ^ conflict_remediation)
+      else if compat_present content then
+        print_endline "note: ococ-compat owns config.toml; setting effort will refuse until uninstall + connect"
   | [ e ] ->
       if not (List.mem e efforts) then
         fail ("bad reasoning effort '" ^ e ^ "'; use one of: " ^ String.concat " " efforts);
@@ -426,14 +501,14 @@ let cmd_status args =
     (if file_exists cfg then "present" else "absent")
     (if file_exists (backup_path ()) then "present (off will byte-restore)" else "absent");
   let content = current_config () in
-  let ours = contains_sub content router_marker
-             || contains_sub content "[model_providers.openairouter]" in
-  let theirs = contains_sub content compat_marker in
+  let ours = router_present content in
+  let theirs = compat_present content in
   Printf.printf "config owner: %s\n"
     (match ours, theirs with
-     | true, true -> "CONFLICT (ococrouter + ococ-compat both present; uninstall one)"
+     | true, true -> "CONFLICT (ococrouter + ococ-compat both present; "
+                     ^ conflict_remediation ^ ")"
      | true, false -> "ococrouter/openairouter"
-     | false, true -> "ococ-compat (connect will refuse until uninstall)"
+     | false, true -> "ococ-compat (connect/effort will refuse until uninstall)"
      | false, false -> "none");
   if file_exists cfg then
     List.iter (fun line ->

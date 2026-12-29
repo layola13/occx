@@ -45,7 +45,8 @@ side; only the gateway token reaches occx.
 ## Dual-plugin conflict (ococrouter)
 
 `config.toml` has a single owner. While ococrouter is connected
-(`model_provider = "openairouter"`), openairouter discovery is the
+(`model_provider = "openairouter"`, single-quoted literal string
+detected too), openairouter discovery is the
 single source for models/free labeling and it injects prompt/tools
 itself, so this plugin's static `models`/`catalog`/`config`/
 `gateway-config`/`profile`/`install` refuse explicitly (nothing
@@ -54,10 +55,15 @@ state commands that do not duplicate router state keep working
 (`ococ_status`, slash agents/mcps/plugins/…; `ococ_models`,
 `ococ_profile`, `ococ_config`, slash models/connect refuse), and
 `uninstall` always stays available as remediation. Symmetrically,
-`ococrouter connect`/`off` refuse while this plugin's managed
-block is present. To switch owners: `ococ-compat uninstall` then
-`ococrouter connect`, or `ococrouter off` then
-`ococ-compat install`.
+`ococrouter connect`/`off`/`effort` refuse while this plugin's
+managed block is present. To switch owners: `ococ-compat
+uninstall` then `ococrouter connect`, or `ococrouter off` then
+`ococ-compat install`. In conflict state (both present) the
+remediation order is fixed and identical in both plugins' errors:
+1) `ococ-compat uninstall` 2) `ococrouter off` 3) retry — never
+`off` first; `uninstall` removes only the block (never restores
+its backup), and `off` strips any compat block left in the router
+backup, so uninstall never revives the block.
 
 ## Test
 

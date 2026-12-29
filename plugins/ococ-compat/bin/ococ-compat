@@ -141,9 +141,15 @@ def top_level_value(text, key):
         stripped = line.strip()
         if stripped.startswith("["):
             break
-        match = re.match(re.escape(key) + r'\s*=\s*"([^"]*)"', stripped)
+        # TOML basic ("...") and literal ('...') strings both
+        # count: model_provider = 'openairouter' is connected
+        # state, not a detection bypass.
+        match = re.match(re.escape(key) +
+                         r"""\s*=\s*(?:"([^"]*)"|'([^']*)')""",
+                         stripped)
         if match:
-            return match.group(1)
+            return match.group(1) if match.group(1) is not None \
+                else match.group(2)
     return None
 
 
@@ -167,17 +173,34 @@ def router_state():
             "owner": owner}
 
 
+# Canonical conflict remediation, identical wording on both
+# plugins: uninstall first, off second. Off first would
+# byte-restore over (or refuse on) the compat block; uninstall
+# first leaves clean router state that off can then restore,
+# and off strips any compat block left in its backup so
+# uninstall never revives it.
+CONFLICT_REMEDIATION = (
+    "remediation order (both plugins agree): "
+    "1) ococ-compat uninstall 2) ococrouter off 3) retry; "
+    "do not run off first in conflict state")
+
+
 def static_surface_refusal(surface):
     """Explicit refusal when router owns the surface, else None."""
-    if not router_state()["connected"]:
+    state = router_state()
+    if not state["connected"]:
         return None
+    if state["owner"] == "conflict":
+        remedy = CONFLICT_REMEDIATION
+    else:
+        remedy = ("Use ococrouter models/connect, or ococrouter "
+                  "off first")
     return ("%s unavailable: config.toml points at openairouter "
             "(model_provider = \"openairouter\"), so openairouter "
             "discovery is the single source for models/free labeling "
             "and it injects prompt/tools itself; ococ-compat static "
-            "%s would double-source/double-inject. Use ococrouter "
-            "models/connect, or ococrouter off first."
-            % (surface, surface))
+            "%s would double-source/double-inject. %s."
+            % (surface, surface, remedy))
 
 
 def providers(config):
@@ -333,8 +356,8 @@ def status_report(config, source):
     if state["owner"] == "conflict":
         warnings.append(
             "config.toml conflict: ococ-compat block and "
-            "openairouter both present; run ococ-compat uninstall "
-            "or ococrouter off (single owner)")
+            "openairouter both present (single owner); "
+            + CONFLICT_REMEDIATION)
     return {
         "config_source": source,
         "providers": sorted(provs.keys()),
@@ -388,13 +411,16 @@ def slash(command, config, source):
                 "mcp_servers": sorted((config.get("mcp") or {}).keys())
                 if isinstance(config.get("mcp"), dict) else []}
     if cmd == "connect":
-        if router_state()["connected"]:
+        state = router_state()
+        if state["connected"]:
+            remedy = (CONFLICT_REMEDIATION
+                      if state["owner"] == "conflict"
+                      else "or ococrouter off first")
             return {"command": cmd, "ok": False,
                     "error": "connect is owned by ococrouter while "
                              "openairouter is connected; use "
                              "/connect (ococrouter) to pick relay/"
-                             "free model + effort, or ococrouter "
-                             "off first"}
+                             "free model + effort, " + remedy}
         return {"command": cmd, "ok": True,
                 "providers": sorted(providers(config).keys()),
                 "note": "auth stays on the ococ side; occx reads "
@@ -541,13 +567,16 @@ def install(inline_key=False, gateway=False):
         # Single owner: writing our block now would be silently
         # wiped by ococrouter off byte-restore, or fight the router
         # provider section. Refuse, write nothing.
+        remedy = (CONFLICT_REMEDIATION + ", then ococ-compat install"
+                  if state["compat_block"]
+                  else "Run ococrouter off first, then "
+                       "ococ-compat install")
         raise ValueError(
             "install refused: openairouter state present in %s "
             "(connected=%s section=%s backup=%s); config.toml has "
-            "a single owner. Run ococrouter off first, then "
-            "ococ-compat install. Nothing written."
+            "a single owner. %s. Nothing written."
             % (codex_config_path(), state["connected"],
-               state["section"], state["backup"]))
+               state["section"], state["backup"], remedy))
     config, _ = load_opencode_config()
     block = emit_gateway_config() if gateway else \
         emit_config(config, inline_key=inline_key)[0]
@@ -576,6 +605,10 @@ def remove_block(text):
 
 
 def uninstall():
+    # Step 1 of the canonical conflict remediation. Removes only
+    # the managed block; never restores config.toml.bak-ococ-compat
+    # (that would revive the block just removed). Router state is
+    # left intact for step 2, ococrouter off.
     path = os.path.join(codex_home(), "config.toml")
     if not os.path.exists(path):
         return path
