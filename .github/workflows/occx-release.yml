@@ -22,7 +22,7 @@ jobs:
       - name: Install OCaml toolchain
         run: |
           sudo apt-get update
-          sudo apt-get install -y ocaml ocaml-dune ocaml-findlib libuutf-ocaml-dev
+          sudo apt-get install -y ocaml ocaml-dune ocaml-findlib libuutf-ocaml-dev binutils
 
       - name: Build codex and sqrequest
         run: |
@@ -37,7 +37,18 @@ jobs:
           cp _build/default/bin/main.exe occx-demo-linux-x64/codex
           cp _build/default/ococref/sqrequest/sqrequest.exe occx-demo-linux-x64/sqrequest
           cp _build/default/ococref/sqrequest/sqrequest.exe occx-demo-linux-x64/sqrequest-linux-x64
-          strip occx-demo-linux-x64/codex occx-demo-linux-x64/sqrequest occx-demo-linux-x64/sqrequest-linux-x64 || true
+          # Strip by default: release binaries must not ship debug info /
+          # symbol tables. No "|| true" here: a strip failure fails the
+          # release instead of silently shipping unstripped binaries.
+          chmod u+w occx-demo-linux-x64/codex occx-demo-linux-x64/sqrequest occx-demo-linux-x64/sqrequest-linux-x64
+          echo "Sizes before strip:"
+          ls -la occx-demo-linux-x64/codex occx-demo-linux-x64/sqrequest occx-demo-linux-x64/sqrequest-linux-x64
+          strip --strip-all occx-demo-linux-x64/codex occx-demo-linux-x64/sqrequest occx-demo-linux-x64/sqrequest-linux-x64
+          echo "Sizes after strip:"
+          ls -la occx-demo-linux-x64/codex occx-demo-linux-x64/sqrequest occx-demo-linux-x64/sqrequest-linux-x64
+          file occx-demo-linux-x64/codex occx-demo-linux-x64/sqrequest occx-demo-linux-x64/sqrequest-linux-x64
+          # Stripped binary must still run.
+          ./occx-demo-linux-x64/codex --version
           cat > occx-demo-linux-x64/README.md <<'EOF'
           # occx DEMO (linux-x64)
 
